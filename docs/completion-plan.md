@@ -1,0 +1,48 @@
+# Completion plan
+
+What is left between the repository on 2026-12-23 and the design spec, in what order, and how it is built. The spec stays the source of truth; each phase's own plan (`docs/phase-N-plan.md`) holds its binding decisions.
+
+## Where the project stands
+
+| Phase | State |
+| --- | --- |
+| 1 Foundation and ledger | Built. Gate suite passes on synthetic data. |
+| 2 Spending plan | Built. Gate suite passes. |
+| 3 Investments | Built. Gate suite passes on a synthetic brokerage account. |
+| 1 to 3 audit fixes | Two rounds done, except the items under W1. |
+| 4 Retirement planner v1 | Engine, schema, services, worker job, API routes and web helpers built (steps 1 to 29). Pages, gate and review are not (steps 30, 31). |
+| 5 Retirement planner v2 | Not started. v1 left hooks F1 to F13 (`docs/design/phase-4/seams.md` §7). |
+| 6 Polish | Not started, except the PWA shell and a restore check that is run by hand. |
+
+## Work, in order
+
+**W1. Close the Phase 1 to 3 audit.** Batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
+
+**W2. Finish Phase 4.** Step 30: the retirement pages, including `settings.*` issues going to the run-settings form instead of the People step. Step 31: the gate (`apps/api/src/retirementGate.test.ts`, `docs/phase-4-gate.md`). Then independent reviews and a fix round.
+
+**W3. Phase 5, retirement planner v2.** Designed while W1 and W2 run; built only after the Phase 4 gate passes. IRMAA, ACA premiums and subsidy, Colorado income tax, bracket-filling and proportional withdrawal orders, the Roth conversion optimizer, the claiming-age grid, the safe-spending and earliest-retirement solvers, sensitivity, scenario comparison with a "what changed" summary. Gate: optimizer results reproduce under a fixed seed and beat the naive strategy on the test scenarios, or the result explains why not.
+
+**W4. Phase 6, polish.** Built after the Phase 5 gate. The six reports with filters and CSV export, the cash-flow Sankey, OFX/QFX import, PWA install, scheduled monthly restore test, performance of the grid and the simulations.
+
+**W5. Whole-spec check.** Every sentence of the spec against the code, the containers built and run with Docker Compose, every page opened in a browser, a final fix round, README and CLAUDE.md made true.
+
+## What only the owner can do
+
+- **Phase 1 gate on real data:** connect SimpleFIN and check three months of real transactions for duplicates and transfer pairing.
+- **Phase 2 gate:** budget one full month here instead of in the current app.
+- **Phase 3 gate:** compare a real account with its statement on a chosen date.
+- Confirm the figures that `docs/phase-4-gate.md` and the Phase 5 gate document list as not checked against a primary source.
+
+These gates are met on synthetic data by automated suites, and the build goes on from there. They are not claimed as met on real data.
+
+## Working rules for every builder
+
+1. Work in your own worktree and local branch. Integrate with `git fetch origin claude/hopeful-brahmagupta-r18aif && git merge --no-edit FETCH_HEAD`, before you start and before each push; push with `git push origin HEAD:claude/hopeful-brahmagupta-r18aif`. Push to no other branch. No rebase, no force-push, no pull request. Containers get replaced: commit and push each finished piece.
+2. Stage by explicit path. Never commit secrets, `.env`, or scratch files.
+3. Tests first or alongside. Money, tax and matching logic needs hand-calculated cases with the derivation in a comment. An expected value is never changed to match the code without a derivation. Never skip or weaken a test to get green.
+4. Before each push: `pnpm typecheck`, `pnpm lint`, the suites you touched, and `pnpm --filter <app> build` when an app changed. Web changes are also checked in headless Chromium, at desktop width and at 390 px.
+5. Database suites need `TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test`; each makes its own throwaway database. Several builders share this 4-core machine: run the suites you touched, shard long ones (`npx vitest run --shard=1/2`), use your own ports and scratch database names, and stop only processes you started.
+6. Generate a migration only on a tree that has just merged the branch.
+7. No figure from memory. Every external figure names its source and carries a `verification` mark (`primary`, `secondary` with two named sources, or `unverified`). Automated requests never pretend to be a browser.
+8. Record what was built, and anything built differently from the design, in the phase's plan document.
+9. Keep `zod` on 3.x; the `deepmerge` advisory is accepted (phase-1 plan, decisions 117 and 118).
