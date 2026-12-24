@@ -20,7 +20,7 @@ const repo = (relative: string) => readFileSync(path.join(root, relative), "utf8
 
 /**
  * The releases the advisories closed by decision 119 name, as the npm advisory database gave
- * them to `pnpm audit` (2026-11-14), merged per package into [from, to) intervals. Zod's and
+ * them to `pnpm audit` (2026-11-14, and again 2026-12-24), merged per package into [from, to) intervals. Zod's and
  * deepmerge's are kept on purpose (decisions 117 and 118) and are not listed.
  */
 const VULNERABLE: Record<string, [string, string][]> = {
@@ -37,8 +37,22 @@ const VULNERABLE: Record<string, [string, string][]> = {
   ],
   // GHSA-3g3m-2fjr-6pw4 >=9.0.0 <=14.0.1
   glob: [["9.0.0", "14.0.2"]],
-  // GHSA-g3hv-75wg-m249
-  minimatch: [["7.0.0", "11.0.1"]],
+  // GHSA-g3hv-75wg-m249, GHSA-3924-r96c-gp9w >=11.0.6 <=11.0.9
+  minimatch: [
+    ["7.0.0", "11.0.1"],
+    ["11.0.6", "11.0.10"],
+  ],
+  // GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj
+  "react-router": [["7.0.0", "7.18.5"]],
+  // GHSA-rfgr-cjwv-66j6, on both lines
+  semver: [
+    ["6.0.0", "6.3.2"],
+    ["7.0.0", "7.8.6"],
+  ],
+  // GHSA-ghv9-86vm-4v8m <7.1.0, GHSA-m6qr-m48x-3xhh >=7.0.4 <7.1.0, GHSA-w3gc-668g-rf8f <7.1.1
+  "cross-spawn": [["7.0.0", "7.1.1"]],
+  // GHSA-6jpm-p5cq-9q44
+  terser: [["5.0.0", "5.51.3"]],
   // GHSA-m5mm-p8h7-m29v
   "serialize-javascript": [["0.0.0", "7.1.3"]],
   // GHSA-67mh-4wv8-2f99 <=0.24.2
