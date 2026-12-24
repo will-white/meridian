@@ -97,7 +97,8 @@ export const UpdateScenarioBody = z
 export type UpdateScenarioBody = z.infer<typeof UpdateScenarioBody>;
 
 /** Route 12. */
-export const RevertScenarioBody = z.object({ auditId: Uuid, expectedRevision: Revision }).strict();
+/** Route 12. `expectedRevision: 0` says the scenario is deleted: the entry is its deletion, and it comes back as it was then. */
+export const RevertScenarioBody = z.object({ auditId: Uuid, expectedRevision: z.number().int().min(0) }).strict();
 export type RevertScenarioBody = z.infer<typeof RevertScenarioBody>;
 
 /** Route 14: `refresh` recomputes the baseline first (inputs decision 4); `force` starts a run even when an identical one exists. */

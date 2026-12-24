@@ -10,6 +10,7 @@ import {
   baselineBanner,
   baselineChangeLines,
   baselineConflictText,
+  deletedScenarios,
   deleteScenarioConfirm,
   effectiveChangeLines,
   issueFieldId,
@@ -431,7 +432,21 @@ describe("§5.3 scenarios", () => {
   it("with only the default scenario, the explaining line; the delete confirmation names the runs", () => {
     expect(scenarioListNote([summaryRow()])).toMatch(/^A scenario is a set of changes on top of your profile/);
     expect(scenarioListNote([summaryRow(), summaryRow({ id: "b0000000-0000-4000-8000-000000000002", isDefault: false })])).toBeNull();
-    expect(deleteScenarioConfirm("Retire at 62")).toBe('Delete "Retire at 62"? Its runs are deleted with it. This cannot be undone.');
+    expect(deleteScenarioConfirm("Retire at 62")).toBe('Delete "Retire at 62"? Its runs and studies are deleted for good. The scenario itself can be restored from the Deleted list on this page.');
+  });
+
+  it("the deleted scenarios: the latest deletion of each, without those brought back since", () => {
+    const X = "b0000000-0000-4000-8000-00000000000a";
+    const entry = (id: string, entityId: string, name: string, at: string) => ({ id, at, userId: null, username: "robin", batchId: id, entity: "scenario" as const, entityId, action: "delete" as const, before: { name }, after: null });
+    const deletions = [
+      entry("e0000000-0000-4000-8000-000000000003", X, "Second name", "2026-10-14T12:00:00.000Z"),
+      entry("e0000000-0000-4000-8000-000000000002", summaryRow().id, "Back again", "2026-10-13T12:00:00.000Z"),
+      entry("e0000000-0000-4000-8000-000000000001", X, "First name", "2026-10-12T12:00:00.000Z"),
+    ];
+    const rows = deletedScenarios(deletions, [summaryRow()]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: X, auditId: "e0000000-0000-4000-8000-000000000003", name: "Second name" });
+    expect(rows[0]!.deletedText).toMatch(/^Deleted .* by robin$/);
   });
 });
 

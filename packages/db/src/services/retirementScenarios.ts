@@ -270,7 +270,7 @@ function sameAuditView(a: unknown, b: unknown): boolean {
   return auditJsonEqual(toAuditJson(a), toAuditJson(b));
 }
 
-/** Route 11: its runs, series and stored paths cascade; the default is `409 default_scenario`. */
+/** Route 11: its runs, their series and stored paths, and its studies cascade; the default is `409 default_scenario`. The scenario itself can come back (`revertScenario`). */
 export async function deleteScenario(db: DbOrTx, id: string, audit: AuditContext): Promise<void> {
   await db.transaction(async (tx) => {
     await requireProfile(tx, { lock: true });
@@ -292,6 +292,12 @@ export interface RevertScenarioInput {
  * scenario, a creation, or settings that no longer parse). The default flag, the archive flag and
  * the position are list state and stay as they are. Saving is lenient: overrides that no longer
  * apply to the profile are kept and show as `override_invalid`.
+ *
+ * With `expectedRevision: 0` and the entry of its deletion, a deleted scenario is inserted again
+ * (spec, Audit: "changes can be reviewed and reverted"): the same id, place in the list and archive
+ * flag, never the default, under the checks of a creation (`409 name_taken`, `too_many_scenarios`;
+ * an archived one needs no room). Its runs and studies are gone. `409 revision_conflict` when it is
+ * already back.
  */
 export async function revertScenario(db: DbOrTx, id: string, input: RevertScenarioInput, q: PlannerQuery, audit: AuditContext): Promise<ScenarioView> {
   checkToday(q.today);
@@ -308,9 +314,22 @@ export async function revertScenario(db: DbOrTx, id: string, input: RevertScenar
   }
   const notes = typeof before["notes"] === "string" ? before["notes"] : null;
   const name = before["name"];
+  const restores = input.expectedRevision === 0;
+  if (restores && entry.action !== "delete") throw new PlanError(409, "revert_invalid", "That history entry is not the deletion of this scenario");
   try {
     return await db.transaction(async (tx) => {
       const profile = await requireProfile(tx, { lock: true });
+      if (restores) {
+        const [present] = await tx.select({ revision: scenario.revision }).from(scenario).where(eq(scenario.id, id));
+        if (present !== undefined) throw new PlanError(409, "revision_conflict", `The scenario is there again (revision ${present.revision}); reload the list`);
+        const archived = before["archived"] === true;
+        if (!archived) await assertRoomForOneMore(tx);
+        await assertNameFree(tx, name);
+        const position = typeof before["position"] === "number" ? before["position"] : 0;
+        const [row] = await tx.insert(scenario).values({ id, name, notes, archived, position, overrides: before["overrides"] as Record<string, unknown>, settings }).returning();
+        await writeAudit(tx, { ...audit, entity: "scenario", entityId: id, action: "create", before: null, after: scenarioAuditJson(row!) });
+        return scenarioView(tx, q, profile, row!);
+      }
       const sc = await loadScenario(tx, id, { lock: true });
       if (input.expectedRevision !== sc.revision) {
         throw new PlanError(409, "revision_conflict", `The scenario changed since it was loaded (revision ${sc.revision}); reload it`);

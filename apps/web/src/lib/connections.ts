@@ -26,7 +26,7 @@ export function syncSummary(
  * What the app is doing about a connection that is not syncing cleanly and what the household
  * can do, under the error text. Null when there is nothing to add.
  */
-export function syncAdvice(c: Pick<ConnectionView, "status" | "syncPaused" | "syncedThrough" | "lastAttemptAt">): string | null {
+export function syncAdvice(c: Pick<ConnectionView, "status" | "syncPaused" | "syncedThrough" | "lastAttemptAt" | "activeJob">): string | null {
   if (c.status === "disabled" || c.status === "claiming") return null;
   if (c.syncPaused) {
     return "Scheduled syncs are paused, because asking again cannot fix this. Once it is sorted out at the Bridge, press Sync now: the schedule resumes when that sync works.";
@@ -35,9 +35,17 @@ export function syncAdvice(c: Pick<ConnectionView, "status" | "syncPaused" | "sy
     const since = c.syncedThrough ? `, and the first complete one fetches everything since ${c.syncedThrough}` : "";
     return `Re-authenticate the bank at the SimpleFIN Bridge. Syncs keep running in the meantime${since}.`;
   }
+  if (c.status === "error" && c.activeJob?.retryAt) {
+    return `Meridian tries again on its own at ${new Date(c.activeJob.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Sync now tries at once.`;
+  }
   // An error with no sync ever tried is a setup token that could not be claimed: the error text says what to do, and nothing is scheduled.
   if (c.status === "error" && c.lastAttemptAt) return "The schedule tries again one sync interval after the last try. Sync now tries at once.";
   return null;
+}
+
+/** The badge of a connection's job: "sync queued", "claim running", "sync waiting to retry". */
+export function jobText(job: NonNullable<ConnectionView["activeJob"]>): string {
+  return `${job.type.replace("simplefin.", "").replaceAll("_", " ")} ${job.retryAt !== null ? "waiting to retry" : job.status}`;
 }
 
 export interface SyncControls {
@@ -47,12 +55,13 @@ export interface SyncControls {
 }
 
 /**
- * Which sync buttons can be pressed. One job per connection at a time; a balances-only
+ * Which sync buttons can be pressed. One job per connection at a time, but one that failed and
+ * waits to be tried again holds nothing up: Sync now makes it due at once. A balances-only
  * refresh only makes sense on a working connection; a full resync needs an access URL, so
  * not while the token is still being claimed.
  */
 export function syncControls(c: Pick<ConnectionView, "status" | "activeJob">): SyncControls {
-  const idle = c.activeJob === null && c.status !== "disabled";
+  const idle = (c.activeJob === null || c.activeJob.retryAt !== null) && c.status !== "disabled";
   return { syncNow: idle, balancesOnly: idle && c.status === "ok", fullResync: idle && c.status !== "claiming" };
 }
 

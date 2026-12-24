@@ -2,10 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { defaultRunSettings, RetirementProfileDoc, RunPathResponse, ScenarioSummary, ScenarioView, SimRunDetail, type SimRunView } from "@meridian/shared";
+import { AuditEntryView, defaultRunSettings, RetirementProfileDoc, RunPathResponse, ScenarioSummary, ScenarioView, SimRunDetail, type SimRunView } from "@meridian/shared";
 import { exampleFanSeries, exampleSimSummary, exampleYearTable, fixtureProfileDoc, fixtureSimInput, IDS } from "@meridian/shared/src/retirement/testFixtures.js";
 import { App } from "../../App.js";
-import { historyKey, metaKey, profileKey, runInputKey, runKey, runPathKey, scenarioHistoryKey, scenarioKey, scenarioRunsKey, scenariosKey } from "../../components/retirement/queries.js";
+import { deletedScenariosKey, historyKey, metaKey, profileKey, runInputKey, runKey, runPathKey, scenarioHistoryKey, scenarioKey, scenarioRunsKey, scenariosKey } from "../../components/retirement/queries.js";
 import { META, savedProfile, signedIn, text, TODAY } from "../../components/retirement/testFixtures.js";
 import { YearDetail } from "../../components/retirement/YearDrawer.js";
 
@@ -72,6 +72,7 @@ function view(patch: Partial<ScenarioView> = {}): ScenarioView {
 interface Loaded {
   role?: "owner" | "viewer";
   scenarios?: ScenarioSummary[];
+  deletions?: AuditEntryView[];
   scenario?: ScenarioView;
   runs?: SimRunDetail[];
   state?: unknown;
@@ -82,6 +83,7 @@ function open(url: string, o: Loaded = {}): string {
   qc.setQueryData(metaKey, META);
   qc.setQueryData(profileKey(TODAY), savedProfile());
   qc.setQueryData(scenariosKey, { items: o.scenarios ?? [summary()] });
+  qc.setQueryData(deletedScenariosKey, { items: o.deletions ?? [], nextCursor: null });
   const s = o.scenario ?? view();
   qc.setQueryData(scenarioKey(s.id, TODAY), s);
   const runs = o.runs ?? [];
@@ -188,6 +190,13 @@ describe("the scenario list (§5.3)", () => {
     const t = text(open("/retirement/scenarios", { scenarios: [summary(), other, summary({ id: OLDER, name: "Old idea", isDefault: false, archived: true })] }));
     expect(t).toContain("Retire at 62 Results 2 changes · No run yet Early Duplicate Rename Make default Archive Delete");
     expect(t).toMatch(/Archived \(1\) Old idea Results .* Duplicate Restore Delete/);
+  });
+
+  it("a deleted scenario is offered back to the owner, not to a viewer", () => {
+    const deletions = [AuditEntryView.parse({ id: RUN, at: "2026-10-14T12:00:00.000Z", userId: null, username: "robin", batchId: RUN, entity: "scenario", entityId: OLDER, action: "delete", before: { name: "Old idea" }, after: null })];
+    expect(text(open("/retirement/scenarios", { deletions }))).toMatch(/Deleted \(1\) Restoring brings back .* not its runs or studies\. Old idea Deleted .* by robin Restore/);
+    expect(text(open("/retirement/scenarios"))).not.toContain("Deleted (");
+    expect(text(open("/retirement/scenarios", { role: "viewer", deletions }))).not.toContain("Old idea");
   });
 
   it("without a profile there is none to list", () => {

@@ -56,6 +56,7 @@ export interface ListAuditQuery {
   /** Any of these entities (the Plan page's history: plan cells, categories, groups, goals, recurring items, settings). */
   entities?: readonly AuditEntity[];
   entityId?: string;
+  action?: AuditAction;
   batchId?: string;
   limit: number;
   cursor?: string;
@@ -131,6 +132,7 @@ export async function listAudit(db: DbOrTx, query: ListAuditQuery): Promise<{ it
     query.entity ? eq(auditLog.entity, query.entity) : undefined,
     query.entities && query.entities.length > 0 ? inArray(auditLog.entity, [...query.entities]) : undefined,
     query.entityId ? eq(auditLog.entityId, query.entityId) : undefined,
+    query.action ? eq(auditLog.action, query.action) : undefined,
     query.batchId ? eq(auditLog.batchId, query.batchId) : undefined,
   );
   const select = (range: SQL | undefined) =>

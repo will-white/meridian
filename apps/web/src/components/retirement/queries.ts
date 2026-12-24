@@ -134,6 +134,18 @@ export function useScenarioHistory(id: string) {
   });
 }
 
+export const deletedScenariosKey = retirementKey("deleted-scenarios");
+
+/** The latest deletions of scenarios, for the owner's Deleted list. */
+export function useScenarioDeletions(enabled: boolean): UseQueryResult<AuditList> {
+  return useQuery({
+    queryKey: deletedScenariosKey,
+    queryFn: () => api<AuditList>(`/audit${query({ entity: "scenario", action: "delete", limit: 200 })}`),
+    enabled,
+    staleTime: RETIREMENT_STALE_MS,
+  });
+}
+
 /** Route 15 for one scenario: every run it still has, newest first. */
 export function useScenarioRuns(scenarioId: string | undefined): UseQueryResult<RunListResponse> {
   return useQuery({

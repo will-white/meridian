@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connection, job } from "@meridian/db";
+import { claimNextJob, connection, failJob, job } from "@meridian/db";
 import { encryptSecret } from "@meridian/shared";
 import { createTestApp, signInOwner, TEST_DATABASE_URL, viewerCookies, type TestApp } from "./test/helpers.js";
 
@@ -87,6 +87,24 @@ describe.skipIf(!TEST_DATABASE_URL)("connections: sync state and the full resync
     expect(after.statusCode).toBe(200);
     expect(after.json()).toMatchObject({ status: "queued", payload: { connectionId, manual: true, fullResync: true } });
     expect(after.json().id).not.toBe(running!.id);
+  });
+
+  it("Sync now makes a failed sync that waits for its next try due at once, and the list says when that try is", async () => {
+    const [queued] = (await syncJobs()).filter((j) => j.status === "queued");
+    await failJob(t.db.db, { id: queued!.id, attempts: 1, maxAttempts: 3 }, "HTTP 500");
+    await t.db.db.update(job).set({ attempts: 1, payload: { connectionId, scheduled: true } }).where(eq(job.id, queued!.id));
+    // failJob's wait after one failed attempt is two minutes.
+    const waiting = (await view()).activeJob;
+    expect(waiting).toMatchObject({ id: queued!.id, status: "queued" });
+    expect(Math.abs(Date.parse(waiting.retryAt) - Date.now() - 120_000)).toBeLessThan(15_000);
+
+    const res = await t.call({ method: "POST", url: `/api/connections/${connectionId}/sync`, payload: {} });
+    expect(res.json()).toMatchObject({ id: queued!.id, status: "queued", payload: { connectionId, scheduled: true } });
+    const [now] = await t.db.db.select().from(job).where(eq(job.id, queued!.id));
+    expect(now!.runAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(now!.attempts).toBe(1);
+    expect((await view()).activeJob).toMatchObject({ id: queued!.id, retryAt: null });
+    expect((await claimNextJob(t.db.db, "test-worker"))?.id).toBe(queued!.id);
   });
 
   it("switching a connection back on lifts the pause, so the schedule tries it again", async () => {

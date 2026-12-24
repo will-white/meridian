@@ -100,6 +100,9 @@ function toConnectionErrorView(e: ConnectionError): ConnectionView["lastErrors"]
 
 const isIsoDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
+/** When a queued job that has failed before is tried again, while that is still ahead. */
+const retryAt = (j: typeof job.$inferSelect): string | null => (j.status === "queued" && j.attempts > 0 && j.runAt.getTime() > Date.now() ? j.runAt.toISOString() : null);
+
 export function toConnectionView(
   r: typeof connection.$inferSelect & { accountCount: number; activeJob: typeof job.$inferSelect | undefined },
 ): ConnectionView {
@@ -123,7 +126,7 @@ export function toConnectionView(
     positionsMapping: positions?.success ? positions.data : null,
     tradesMapping: trades?.success ? trades.data : null,
     accountCount: r.accountCount,
-    activeJob: r.activeJob ? { id: r.activeJob.id, type: r.activeJob.type, status: r.activeJob.status } : null,
+    activeJob: r.activeJob ? { id: r.activeJob.id, type: r.activeJob.type, status: r.activeJob.status, retryAt: retryAt(r.activeJob) } : null,
     createdAt: r.createdAt.toISOString(),
   };
 }

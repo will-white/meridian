@@ -1,8 +1,10 @@
 import {
+  isPlainObject,
   PLANNER_DISCLAIMER,
   STATE_TAX_MODULES,
   STRATEGY_INFO,
   type AllocationSource,
+  type AuditEntryView,
   type BaselineChange,
   type BasisCoverage,
   type EffectiveInputsView,
@@ -542,9 +544,29 @@ export function scenarioListNote(items: readonly ScenarioSummary[]): string | nu
   return "A scenario is a set of changes on top of your profile: retire earlier, spend less, or try another strategy, and compare the results.";
 }
 
-/** The Delete confirmation (§5.3): the scenario's runs go with it. */
+/** The Delete confirmation (§5.3): the scenario's runs and studies go with it, and only they are lost. */
 export function deleteScenarioConfirm(name: string): string {
-  return `Delete "${name}"? Its runs are deleted with it. This cannot be undone.`;
+  return `Delete "${name}"? Its runs and studies are deleted for good. The scenario itself can be restored from the Deleted list on this page.`;
+}
+
+export interface DeletedScenario {
+  id: string;
+  /** The audit entry of the deletion: what the restore names. */
+  auditId: string;
+  name: string;
+  deletedText: string;
+}
+
+/** The scenarios that are deleted now, latest first, from the audit's deletions (newest first): one brought back since is not among them. */
+export function deletedScenarios(deletions: readonly AuditEntryView[], items: readonly ScenarioSummary[]): DeletedScenario[] {
+  const seen = new Set(items.map((s) => s.id));
+  const out: DeletedScenario[] = [];
+  for (const e of deletions) {
+    if (e.action !== "delete" || seen.has(e.entityId) || !isPlainObject(e.before)) continue;
+    seen.add(e.entityId);
+    out.push({ id: e.entityId, auditId: e.id, name: String(e.before["name"] ?? ""), deletedText: `Deleted ${historyTime(e.at)}${e.username ? ` by ${e.username}` : ""}` });
+  }
+  return out;
 }
 
 // ---- §5.6 History ----

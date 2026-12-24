@@ -722,7 +722,7 @@ encodeI64le / decodeI64le / encodeI16le / decodeI16le
 | 9 | `GET /scenarios/:id` | any | `today?` | `ScenarioView` |
 | 10 | `PATCH /scenarios/:id` | owner | `{ expectedRevision, name?, notes?, doc?, profileRevision?, settings?, isDefault?, archived?, position? }` | `ScenarioView` |
 | 11 | `DELETE /scenarios/:id` | owner | | `OkResponse` (runs cascade); `409 default_scenario` |
-| 12 | `POST /scenarios/:id/revert` | owner | `{ auditId, expectedRevision }` | `ScenarioView` |
+| 12 | `POST /scenarios/:id/revert` | owner | `{ auditId, expectedRevision }`; `expectedRevision: 0` with the entry of its deletion brings a deleted scenario back | `ScenarioView` |
 | 13 | `GET /scenarios/:id/input` | any | `today?` | `{ input: SimInput \| null, inputHash: string \| null, issues, effective: EffectiveInputsView \| null, reusableRunId: uuid \| null }` |
 | 14 | `POST /scenarios/:id/runs` | owner | `{ today?, refresh?: boolean = true, force?: boolean = false }` | 202 `RunRequestResponse` (200 when an existing run is returned) |
 | 15 | `GET /runs` | any | `scenarioId?`, `limit?` (1..100, default 20), `cursor?` | `{ items: SimRunView[], nextCursor }`, newest first |

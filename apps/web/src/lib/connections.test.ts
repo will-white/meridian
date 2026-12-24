@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dismissGapPrompt, dismissibleGap, lastAttemptFailed, syncAdvice, syncControls, syncSummary } from "./connections.js";
+import { dismissGapPrompt, dismissibleGap, jobText, lastAttemptFailed, syncAdvice, syncControls, syncSummary } from "./connections.js";
 
 const healthy = {
   status: "ok" as const,
@@ -68,8 +68,17 @@ describe("syncControls", () => {
   });
   it("offers nothing while a job is queued or running, or the connection is switched off", () => {
     const none = { syncNow: false, balancesOnly: false, fullResync: false };
-    expect(syncControls({ ...healthy, activeJob: { id: "00000000-0000-4000-8000-000000000001", type: "simplefin.sync", status: "queued" } })).toEqual(none);
+    expect(syncControls({ ...healthy, activeJob: { id: "00000000-0000-4000-8000-000000000001", type: "simplefin.sync", status: "queued", retryAt: null } })).toEqual(none);
     expect(syncControls({ ...healthy, status: "disabled" })).toEqual(none);
+  });
+  it("offers them while a failed job waits to be tried again, which the message asks for: Sync now makes it due", () => {
+    const waiting = (type: "simplefin.sync" | "simplefin.claim") => ({ id: "00000000-0000-4000-8000-000000000001", type, status: "queued" as const, retryAt: "2026-10-14T12:04:00.000Z" });
+    const failed = { ...healthy, status: "error" as const, activeJob: waiting("simplefin.sync") };
+    expect(syncControls(failed)).toEqual({ syncNow: true, balancesOnly: false, fullResync: true });
+    expect(syncAdvice(failed)).toMatch(/^Meridian tries again on its own at .+\. Sync now tries at once\.$/);
+    expect(jobText(failed.activeJob)).toBe("sync waiting to retry");
+    expect(jobText({ ...failed.activeJob, retryAt: null })).toBe("sync queued");
+    expect(syncControls({ ...failed, activeJob: waiting("simplefin.claim") }).syncNow).toBe(true);
   });
   it("keeps a sync and a full resync available on a connection with a problem, which is when they are needed", () => {
     expect(syncControls({ ...healthy, status: "auth_required" })).toEqual({ syncNow: true, balancesOnly: false, fullResync: true });
