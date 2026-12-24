@@ -199,7 +199,7 @@ Examples: Wed 2026-10-14 15:00 MDT (17:00 ET) → **2026-10-13**; 17:00 MDT (19:
 
 ### 3.4 Price lookup and status (`valuation.ts`)
 
-`priceOn(security, D)` → the latest row with `date ≤ D` (any source) or null. On the lots basis a security with no row on or before `D` is priced at the account's latest trade price on or before `D` (`ValuationInput.tradePrices`, source `txn`: the lots design's §3.6 fallback, so the Portfolio and the Performance page agree; Phase 3 plan audit decision A20). For a position on `D` with `expectedThrough = expectedPriceDate(now)`:
+`priceOn(security, D)` → the latest row with `date ≤ D` (any source) or null. On the lots basis a security with no row on or before `D` is priced at the account's latest trade price on or before `D` (`ValuationInput.tradePrices`, source `txn`: the lots design's §3.6 fallback, so the Portfolio and the Performance page agree; Phase 3 plan audit decision A20), and a price from before one of the account's splits is divided by the split's ratio (`priceAcrossSplits`, A20). For a position on `D` with `expectedThrough = expectedPriceDate(now)`:
 
 | security | row | `priceStatus` | `tradingDaysBehind` |
 | --- | --- | --- | --- |

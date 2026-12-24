@@ -764,6 +764,30 @@ export interface PriceQuote {
   source: HoldingPriceSource;
 }
 
+/** One split of a security: `num` new shares for `den` old ones, from the start of `date`. */
+export interface SplitRatio {
+  date: IsoDate;
+  num: number;
+  den: number;
+}
+
+/**
+ * A price dated `priceDate` as the price of one share held on `date`: divided by the ratio of every
+ * split dated after `priceDate` through `date` (rounded once, half away from zero). Prices are
+ * stored as quoted (unadjusted), so one carried past a split is the old share's. A split applies
+ * before the day's trades (`txnRank`), so a price of the split's own day is already the new share's.
+ */
+export function priceAcrossSplits(price: Fixed8, priceDate: IsoDate, date: IsoDate, splits: readonly SplitRatio[]): Fixed8 {
+  let num = 1n;
+  let den = 1n;
+  for (const s of splits) {
+    if (s.date <= priceDate || s.date > date) continue;
+    num *= BigInt(s.num);
+    den *= BigInt(s.den);
+  }
+  return num === den ? price : roundDivHalfAway(price * den, num);
+}
+
 /** The latest price on or before the valuation date, or null when the security has none. */
 export type PriceLookup = (securityId: string) => PriceQuote | null;
 

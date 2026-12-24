@@ -211,9 +211,11 @@ describe.skipIf(!TEST_DATABASE_URL)("lots service (TC26)", () => {
       [ids[1], 1562500n, 1562500n - 60000n, "long", f8("12")],
     ]);
     expect(listed.accounts).toEqual([{ accountId: A, fidelity: "full_history", lotMethod: "specific", positionCheckDate: null, warnings: [] }]);
-    // As of a date before b2, only b1 exists and it is still short-term.
+    // As of a date before b2, only b1 exists and it is still short-term. No close exists that early, so its
+    // price is b1's own trade price, as in the valuation chain (audit decision A20): 100 × 10.00 = 1,000.00;
+    // against the basis of 1,004.95 (with the 4.95 fee) that is −4.95.
     const early = await computeHoldings(t.db, { accountIds: [A], asOf: "2025-06-01" });
-    expect(early.rows[0]).toMatchObject({ quantity: f8("100"), lotCount: 1, valueCents: null, unrealizedShortCents: 0n });
+    expect(early.rows[0]).toMatchObject({ quantity: f8("100"), lotCount: 1, valueCents: 100000n, priceDate: "2025-03-03", priceSource: "txn", unrealizedShortCents: -495n });
   });
 
   it("TC10's income rows come straight from the stored rows; the reinvest opened a lot", async () => {

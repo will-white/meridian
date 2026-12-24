@@ -117,3 +117,31 @@ Tests:
 - `packages/db/src/services/conformance.audit.test.ts`, "b9-08: without a price provider no account is 'behind'; with one, one trading day is singular".
 - `apps/web/src/components/dashboard/dashboard.test.ts`, the no-feed note.
 - Browser (`check-b9b.cjs` b9-08): no "behind" or "stale" on Portfolio, Holdings, Allocation or the dashboard; the Prices status counts 0 stale.
+
+### Second round, new issue 1 (medium): a position was valued at its pre-split price after a split
+
+Status: fixed.
+
+What was wrong: prices are stored as they were quoted, and a split changes the number of shares. After a split a full-history account's quantity was the new one while its last price could be from before it: 20 shares bought at 300.00, split 2:1, were 40 × 300.00 = 12,000.00 instead of 6,000.00. The trade-price fallback did this until the first close after the split, which without a price feed is the next statement. The same was true of the last close itself (a statement's price, or a feed that had not caught up), and the day change on the split's day showed the halving of the price as a loss. Two other places differed from the chain: Holdings and the lots drawer had no trade-price fallback, so they showed no value where the Portfolio showed one.
+
+What changed: `priceAcrossSplits` (`packages/shared/src/lots.ts`) carries a price across the account's splits dated after the price's day through the valued day, rounded once. A price of the split's own day is already the new share's. It is used at every place that values with a last price: the valuation chain (`valueAccountOn`, its series and the day change), the performance engine's `priceLookup`, the market price of a securities transfer (`marketPriceOn`), and Holdings and the lots drawer (`accountPriceLookups`), which now also fall back to the trade price. The stored price and its date are unchanged. Phase 3 plan decision A20.
+
+Two expected values changed with the behaviour, both `valueCents: null` for a lot with no close yet, now its trade price: db `lots.test.ts` (100 × 10.00 = 1,000.00) and api `investmentImport.test.ts` (5 × 48.123 = 240.615 → 240.62).
+
+Tests, all seven failing on the code before the change:
+- `packages/shared/src/conformance.audit.test.ts`, suite "b9 second round: a price from before a split is not the price after it" (five: the ratio with 2:1, 1:10, 3:2 and two splits that cancel; the trade price; the last close; the day change; the performance engine).
+- `packages/db/src/services/conformance.audit.test.ts`, suite "audit b9, second round: a full-history account whose last price is from before a split" (two: Portfolio, Holdings, lots drawer, transfer and Performance agree, on a trade price and on a close).
+
+### Second round, b9-conformance-plan-investments-08 (incomplete) (low): the statement preview, the Prices page and the chips still spoke of a feed that does not exist
+
+Status: fixed.
+
+What was wrong, with `PRICE_PROVIDER=none`:
+- `POST /reconcile/preview` and `/reconcile/commit` valued the account without saying that no provider is configured, so their `app` block still reported `stale` with a `stalest` security.
+- The Prices status counted a ticker's security with an implied or manual price nowhere, and counted a fetch failure left by a provider since removed as "not found" or "failed", with a retry time.
+- The chip said "implied as of" for a price that was a trade's or an old feed close, although A20 says a trade's is shown as "trade". The Prices page's no-feed note left trade prices out, although this record said it named them.
+- With a provider, the Portfolio's account detail still printed "(1 trading days behind)".
+
+What changed: the reconcile services take `priceFeed` and the routes pass it. Without a provider `pricesStatus` counts each priced security by its own status and nothing as stale or failed; the Prices table sorts by status and shows "no feed" in the Fetch column. The chip says "trade price as of ..." or "feed price as of ...". `tradingDaysText` words the count everywhere in the web app. Phase 3 plan decision A18.
+
+Tests: db `conformance.audit.test.ts`, suite "audit b9, second round: staleness without a price provider, everywhere it is reported" (two) and the counts in the first round's test; api `reconcile.test.ts` "b9-08, second round: without a price provider a statement preview never says the app's prices are behind"; web `lib/investments.test.ts` and `lib/reconcileView.test.ts`.

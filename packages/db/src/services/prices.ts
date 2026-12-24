@@ -618,7 +618,9 @@ export async function lastPriceRun(db: DbOrTx): Promise<PriceRunRecord | null> {
  * queued or running job, and one row per non-archived `provider` security plus the held
  * `implied` / `manual` ones (never the cash security), with the user-facing status of
  * `priceStatusOf` on the expected close. `counts.stale` and `counts.current` cover the fetch
- * set only; a provider security nobody holds is listed but not counted as behind.
+ * set only; a provider security nobody holds is listed but not counted as behind. Without a
+ * provider, `current`, `implied` and `manual` count the fetch set by its status too, and nothing
+ * is stale or failed.
  */
 export async function pricesStatus(db: DbOrTx, opts: { now: Date } & PriceFeedConfig): Promise<PricesStatus> {
   const setting = await getHouseholdSetting(db);
@@ -673,12 +675,19 @@ export async function pricesStatus(db: DbOrTx, opts: { now: Date } & PriceFeedCo
     if (s.priceMode === "implied") counts.implied++;
     if (s.priceMode === "manual") counts.manual++;
     if (s.priceMode !== "provider") continue;
+    if (!configured) {
+      // No feed: nothing failed or is behind (audit decision A18), whatever the last one left on the
+      // row. A priced security counts as its price's own status, like the ones priced that way by choice.
+      if (s.fetched && s.priceStatus === "current") counts.current++;
+      if (s.fetched && s.priceStatus === "implied") counts.implied++;
+      if (s.fetched && s.priceStatus === "manual") counts.manual++;
+      continue;
+    }
     if (s.fetchStatus === "not_found") counts.notFound++;
     if (s.fetchStatus === "error" || s.fetchStatus === "rate_limited") counts.error++;
     if (!s.fetched) continue;
     if (s.priceStatus === "current") counts.current++;
-    // Without a provider nothing is behind a feed (audit decision A18): a missing close is the row's own status.
-    else if (configured && (s.priceStatus === "stale" || s.priceStatus === "missing")) counts.stale++;
+    else if (s.priceStatus === "stale" || s.priceStatus === "missing") counts.stale++;
   }
   const [active] = await db
     .select({ id: job.id, status: job.status, payload: job.payload, runAt: job.runAt })

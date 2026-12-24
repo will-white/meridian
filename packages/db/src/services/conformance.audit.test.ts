@@ -7,9 +7,10 @@ import { INV_SEED_NOW, INV_SEED_TODAY, seedInvestmentFixture, seedInvestmentLots
 import { loadCashFlowInput, projectForHousehold } from "./cashflow.js";
 import { getDashboard } from "./dashboard.js";
 import { getAllocation, getHoldings, getPortfolio } from "./investmentViews.js";
-import { rebuildLotsForAccounts } from "./lots.js";
-import { getPerformance } from "./performance.js";
+import { listLots, rebuildLotsForAccounts } from "./lots.js";
+import { getPerformance, loadFlowRows } from "./performance.js";
 import { pricesStatus } from "./prices.js";
+import { commitReconciliation, previewReconciliation } from "./reconcile.js";
 import { valuationSeries, valueAccountsOn } from "./valuation.js";
 
 /**
@@ -56,8 +57,43 @@ describe.skipIf(!TEST_DATABASE_URL)("audit b9: investments conformance", () => {
     const noFeedStatus = await pricesStatus(db, { now: INV_SEED_NOW, provider: null });
     expect(noFeedStatus.securities.find((s) => s.ticker === "BND")).toMatchObject({ priceStatus: "implied", tradingDaysBehind: 0 });
     expect(noFeedStatus.counts.stale).toBe(0);
+    // The status line counts it as what it is, not as nothing: AAPL, VTI and VXUS current, BND and the 2050 trust implied.
+    expect(noFeedStatus.counts).toEqual({ current: 3, stale: 0, notFound: 0, error: 0, implied: 2, manual: 0 });
     // A close on the expected date is current with or without a feed.
     expect(noFeedStatus.securities.find((s) => s.ticker === "VTI")).toMatchObject({ latestPriceDate: "2026-10-13", priceStatus: "current" });
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)("audit b9, second round: staleness without a price provider, everywhere it is reported", () => {
+  let t: TestDb | undefined;
+  afterEach(async () => {
+    await t?.cleanup();
+    t = undefined;
+  });
+
+  it("b9-08: the reconcile preview and commit report the app's prices by the same rule", async () => {
+    t = await createTestDb();
+    const S = await seedInvestmentFixture(t.db);
+    await seedInvestmentLots(t.db, S);
+    const accountId = S.accounts.roth;
+    await t.db.delete(price).where(and(eq(price.securityId, S.securities.bnd), eq(price.date, "2026-10-13")));
+    const input = { accountId, date: "2026-10-13", rows: [], statementTotalCents: 1_000_000n };
+    const opts = { today: INV_SEED_TODAY, now: INV_SEED_NOW };
+    const withFeed = await previewReconciliation(t.db, input, opts);
+    expect(withFeed.app).toMatchObject({ priceStatus: "stale", stalest: { tradingDaysBehind: 1 } });
+    const noFeed = await previewReconciliation(t.db, input, { ...opts, priceFeed: false });
+    expect(noFeed.app).toMatchObject({ priceStatus: "implied", stalest: null, valueCents: withFeed.app.valueCents });
+    const commit = await commitReconciliation(t.db, { ...input, accept: false }, { ...opts, priceFeed: false, userId: null, batchId: "00000000-0000-4000-8000-0000000000b9" });
+    expect(commit.app).toMatchObject({ priceStatus: "implied", stalest: null });
+  });
+
+  it("b9-08: a fetch failure of a feed that is no longer configured is not a failure of today's prices", async () => {
+    t = await createTestDb();
+    const S = await seedInvestmentFixture(t.db);
+    await t.db.update(security).set({ priceFetchStatus: "not_found", priceFetchMessage: "unknown symbol", priceFetchFailures: 2 }).where(eq(security.id, S.securities.bnd));
+    await t.db.update(security).set({ priceFetchStatus: "error", priceFetchFailures: 1 }).where(eq(security.id, S.securities.vti));
+    expect((await pricesStatus(t.db, { now: INV_SEED_NOW, provider: "tiingo" })).counts).toMatchObject({ notFound: 1, error: 1 });
+    expect((await pricesStatus(t.db, { now: INV_SEED_NOW, provider: null })).counts).toMatchObject({ notFound: 0, error: 0, stale: 0 });
   });
 });
 
@@ -214,5 +250,78 @@ describe.skipIf(!TEST_DATABASE_URL)("audit b9: a full-history account before its
     // The value line is drawn before the statement too, on the values the performance engine uses.
     const series = await valuationSeries(db, { from: "2026-10-12", to: "2026-10-14", today, now, accountIds: [B] });
     expect(series.portfolio.map((p) => p.valueCents)).toEqual([1_060_000n, 1_060_000n, 1_060_000n]);
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)("audit b9, second round: a full-history account whose last price is from before a split", () => {
+  let t: TestDb | undefined;
+  afterEach(async () => {
+    await t?.cleanup();
+    t = undefined;
+  });
+  const today: IsoDate = "2026-10-16";
+  const now = new Date("2026-10-16T16:00:00Z");
+
+  /**
+   * 2026-10-01: +6,000.00 deposit, buy 20 VTI @ 300.00. VTI splits 2:1 on Mon 2026-10-12 (40 shares). On Thu
+   * 2026-10-15, 10 of them leave in kind; the row has no price. No feed; `close` adds the statement-like price of 10-09.
+   */
+  async function seed(close?: string) {
+    t = await createTestDb();
+    const db = t.db;
+    const [brk] = await db.insert(account).values({ name: "Brokerage", type: "brokerage", taxTreatment: "taxable", onBudget: false }).returning({ id: account.id });
+    const [vti] = await db
+      .insert(security)
+      .values({ ticker: "VTI", name: "Vanguard Total Stock Market ETF", type: "etf", assetClass: "us_stock", priceMode: "provider", needsReview: false })
+      .returning({ id: security.id });
+    const B = brk!.id;
+    const V = vti!.id;
+    await db.insert(transaction).values({ accountId: B, date: "2026-10-01", amountCents: 600_000n, rawDescription: "EFT RECEIVED", source: "csv", isTransfer: true });
+    const base = { accountId: B, securityId: V, feeCents: 0n, source: "csv" as const };
+    await db.insert(investmentTxn).values([
+      { ...base, date: "2026-10-01", sequence: 1, type: "buy", quantity: "20", price: "300", amountCents: -600_000n, externalId: "csvid:B9R2-1", rawDescription: "YOU BOUGHT" },
+      { ...base, date: "2026-10-12", sequence: 2, type: "split", splitNum: 2, splitDen: 1, amountCents: 0n, externalId: "csvid:B9R2-2", rawDescription: "STOCK SPLIT" },
+      { ...base, date: "2026-10-15", sequence: 3, type: "transfer", transferDirection: "out", quantity: "10", amountCents: 0n, externalId: "csvid:B9R2-3", rawDescription: "SHARES DELIVERED" },
+    ]);
+    if (close) await db.insert(price).values({ securityId: V, date: "2026-10-09", close, source: "implied" });
+    await db.transaction((tx) => rebuildLotsForAccounts(tx, [B]));
+    return { db, B, V };
+  }
+
+  it("every view values it at the new share's price: Portfolio, Holdings, the lots drawer, the transfer out and Performance", async () => {
+    const { db, B, V } = await seed();
+    // 10-11: 20 × 300.00 = 6,000.00. 10-13: 40 × 150.00 = 6,000.00 (it was 40 × 300.00 = 12,000.00).
+    for (const [date, quantity, unit] of [["2026-10-11", 20n, 300n], ["2026-10-13", 40n, 150n]] as const) {
+      const [v] = await valueAccountsOn(db, { accountIds: [B], date, now });
+      expect(v, date).toMatchObject({ basis: "lots", valueCents: 600_000n });
+      expect(v!.lines[0], date).toMatchObject({ quantity: quantity * 100_000_000n, price: unit * 100_000_000n, priceSource: "txn", priceDate: "2026-10-01" });
+    }
+    // Holdings and its lots drawer on 10-13: 6,000.00 on a basis of 6,000.00, no gain. The drawer had no value at all without a close.
+    const holdings = await getHoldings(db, { today, now, asOf: "2026-10-13", priceFeed: false });
+    expect(holdings.rows.find((r) => r.ticker === "VTI")).toMatchObject({ valueCents: 600_000n, costBasisCents: 600_000n, gainCents: 0n });
+    const drawer = await listLots(db, { accountId: B, securityId: V, asOf: "2026-10-13", includeClosed: true });
+    expect(drawer.lots.map((l) => [l.quantity, l.valueCents, l.unrealizedCents, l.priceDate])).toEqual([[4_000_000_000n, 600_000n, 0n, "2026-10-01"]]);
+
+    // The 10 shares leave at 150.00: −1,500.00 (it was −3,000.00); 30 × 150.00 = 4,500.00 stay.
+    const flows = await loadFlowRows(db, [B], "2026-10-01", "2026-10-15");
+    expect(flows.map((f) => [f.date, f.kind, f.amountCents])).toEqual([["2026-10-15", "securities", -150_000n]]);
+    const performance = await getPerformance(db, { from: "2026-10-09", to: "2026-10-15", today, now, accountIds: [B], benchmarkSecurityId: null });
+    const perf = performance.accounts.find((a) => a.accountId === B)!;
+    expect(perf).toMatchObject({ startValueCents: 600_000n, endValueCents: 450_000n });
+    // Nothing gained, nothing lost: 4,500.00 + 1,500.00 out = 6,000.00.
+    expect(perf.twr.rate).toBeCloseTo(0, 12);
+  });
+
+  it("a close from before the split is carried across it in the same places", async () => {
+    const { db, B, V } = await seed("310");
+    // 310.00 → 155.00: 40 × 155.00 = 6,200.00, a gain of 200.00 on 6,000.00.
+    const [v] = await valueAccountsOn(db, { accountIds: [B], date: "2026-10-13", now });
+    expect(v!.lines[0]).toMatchObject({ price: 15_500_000_000n, priceSource: "implied", priceDate: "2026-10-09", valueCents: 620_000n });
+    const holdings = await getHoldings(db, { today, now, asOf: "2026-10-13", priceFeed: false });
+    expect(holdings.rows.find((r) => r.ticker === "VTI")).toMatchObject({ valueCents: 620_000n, gainCents: 20_000n });
+    const drawer = await listLots(db, { accountId: B, securityId: V, asOf: "2026-10-13", includeClosed: true });
+    expect(drawer.lots.map((l) => [l.valueCents, l.unrealizedCents])).toEqual([[620_000n, 20_000n]]);
+    // 10 × 155.00 leave.
+    expect((await loadFlowRows(db, [B], "2026-10-01", "2026-10-15")).map((f) => f.amountCents)).toEqual([-155_000n]);
   });
 });

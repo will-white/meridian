@@ -44,14 +44,14 @@ export async function reconcileRoutes(app: FastifyInstance): Promise<void> {
 
   /** The two figures `AccountValuationView` carries beyond the chain's own output: the day change and the latest statement check (read-only). */
   async function valuationExtras(app_: AccountValuation, date: IsoDate): Promise<AccountValuationExtras> {
-    const input = await loadValuationInput(app.db, { accountIds: [app_.accountId], from: date, to: date, now: app.now() });
+    const input = await loadValuationInput(app.db, { accountIds: [app_.accountId], from: date, to: date, now: app.now(), priceFeed: priceProviderConfigured(app) });
     const day = dayChange(input, [app_.accountId], date).accounts.find((a) => a.accountId === app_.accountId) ?? null;
     return { dayChange: day, lastReconciliation: input.fidelities.get(app_.accountId)?.lastReconciliation ?? null };
   }
 
   r.post("/reconcile/preview", { config: { readOnly: true }, schema: { body: ReconcilePreviewBody, response: { 200: ReconcilePreviewResponse } } }, async (request, reply) => {
     const today = await resolveToday(app, request.body.today);
-    const preview = await previewReconciliation(app.db, toPreviewInput(request.body), { today, now: app.now() });
+    const preview = await previewReconciliation(app.db, toPreviewInput(request.body), { today, now: app.now(), priceFeed: priceProviderConfigured(app) });
     const app_ = toAccountValuationView(preview.app, await valuationExtras(preview.app, preview.date));
     reply.header("Cache-Control", "no-store");
     return toReconcilePreviewResponse(preview, app_);
@@ -64,7 +64,7 @@ export async function reconcileRoutes(app: FastifyInstance): Promise<void> {
     const result = await commitReconciliation(
       app.db,
       { ...toPreviewInput(b), accept: b.accept, ...(b.note !== undefined ? { note: b.note } : {}) },
-      { ...auditContext(request), today, now: app.now(), queuePriceRefresh: priceProviderConfigured(app) },
+      { ...auditContext(request), today, now: app.now(), queuePriceRefresh: priceProviderConfigured(app), priceFeed: priceProviderConfigured(app) },
     );
     const app_ = toAccountValuationView(result.app, await valuationExtras(result.app, result.preview.date));
     return toReconcileCommitResponse(result, app_);

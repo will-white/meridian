@@ -1,0 +1,110 @@
+# Phase 6 build plan: Polish
+
+Source of truth: the design spec linked from `CLAUDE.md`. Scope (spec, "Build phases", item 6): full reports and Sankey, OFX import, PWA install, restore-test automation, performance tuning of the grid and simulations. The spec gives this phase no gate; §4 proposes one.
+
+Design: `docs/design/phase-6/polish.md`, amended by the lead. Precedence: the spec, this document, the design. Built after the Phase 5 gate. The working rules are in `docs/completion-plan.md`.
+
+## 1. Binding decisions
+
+1. **Decisions P1 to P6 of the design are accepted.**
+2. **One definition of "actual".** Reports call `loadCategoryActuals`, `loadGoalNets` and `loadUncategorized` with a filter; an unfiltered whole month equals the plan page, and a test asserts it on random ledgers.
+3. **A split line without a category counts as uncategorized** (S3, a real defect: that money vanishes from the plan today). All four copies of the predicate change together, as one function in `planScope.ts`: `plan.ts`, two in `transactions.ts`, and `retirementBaseline.ts`.
+4. **Closed accounts** count in past net worth up to their last snapshot or transaction, in the report and in the dashboard's year-ago figure. Audit fix a6-text-rules-accounts-07 and its tests stay.
+5. **OFX rows use `source = "csv"` with ids `ofx:` and `ofx0:`.** An investment transaction may say `ofx`. The parser has no dependency.
+6. **The restore check's clock** is its last success or `restore-check-since`, written once. Never `started`, which every container start rewrites.
+7. **Backup status is a read-only mount of `backups/status` only.** The web container never sees a backup file.
+8. **No cached financial data**: `Cache-Control: no-store` on every `/api` response from one hook, no runtime caching, no persisted queries.
+9. **Built from the sweep:** S1 to S4 and S7. **Left out, with the reason in the design:** S5, S6, S8 to S13, S15, S17. S10 is out, not "if time allows".
+10. **Contracts in their own files**: `packages/shared/src/reportsApi.ts`, `ofxApi.ts`, `systemApi.ts`, so that three lanes do not edit `api.ts`. (The design names `api.ts`.)
+11. **No tuning without a measurement.** Columns of the grid are virtualized only if the scroll budget fails; the simulation is touched only if the idle bench misses its budget.
+12. **One migration**, in R0: `split_transaction_idx`, `split_category_idx`, `transaction_tag_tag_idx`. The new import kind has no database CHECK.
+
+## 2. Lanes
+
+### Step R0, by the reports lane, before the others edit an existing file
+
+One small commit, pushed first: the migration; empty `reportsApi.ts`, `ofxApi.ts`, `systemApi.ts`, `reports.ts`, `csvWrite.ts` and `ofx.ts` exported from `packages/shared/src/index.ts`; `UuidList` in `wire.ts`; `routes/reports.ts` and `routes/system.ts` registered in `apps/api/src/app.ts`; `/reports` in `App.tsx` and `navigation.ts` ("Import CSV" becomes "Import"); `reports.ts` exported from the services index. The other two lanes start with new files only (the parser; scripts and icons) and need R0 for the rest.
+
+### Lane R: reports and ledger correctness
+
+Owns `packages/shared/src/reports.ts`, `reportsApi.ts`, `csvWrite.ts`, `wire.ts`, `api.ts`, `index.ts`; `packages/db/src/schema/**` except `sources.ts`, `packages/db/drizzle/**`; services `reports.ts`, `plan.ts`, `planScope.ts`, `transactions.ts`, `retirementBaseline.ts`; `apps/api/src/routes/reports.ts`, `transactions.ts`, `plan.ts`; in `apps/web/src`: `App.tsx`, `lib/navigation.ts`, `pages/reports/`, `components/reports/`, `components/charts/`, `components/plan/DrillPanel.tsx`, `pages/TransactionsPage.tsx`; `docs/phase-6-gate.md`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| R0 | Scaffold and migration, above | Phase 5 merged | green tree |
+| R1 | `ledgerFilterSql`, filters on the three loaders, decision 3, tag, account and payee filters in the register | R0 | equality rule on `seedPlanFixture` and random ledgers; accounts partition the ledger; −100 split 60 / null 40 gives 6000 and 1 row of 4000 |
+| R2 | `comparisonWindows`, `buildSankey`, savings rate, `writeCsv` | R0 | the design's tables; Sankey balances to the cent on random input; hostile CSV cells |
+| R3 | Report services and routes, five reports, JSON and CSV from one call | R1, R2 | [seed] figures: 261649; 4729 and 2997 bp; 46149 from balances; 2454576 run rate; net worth 575000 |
+| R4 | Report pages, filters in the URL, Sankey, bars, tables, drill-down | R3 | Chromium at desktop width and 390 px; a figure equals the list behind it |
+| R5 | Gate suite and `docs/phase-6-gate.md` | O4, I5 | §4 |
+
+### Lane O: OFX and QFX
+
+Owns `packages/shared/src/ofx.ts`, `ofxApi.ts`, `csv.ts`, `enums.ts`, `investmentsCsv.ts`, `__fixtures__/ofx/`; `packages/db/src/schema/sources.ts`; services `csvImport.ts`, `ingest.ts`, `investmentTxns.ts`, `holdings.ts`, `lots.ts` and a new `ofxImport.ts`; `apps/api/src/routes/import.ts`, `views/investments.ts`; `apps/web/src/pages/ImportPage.tsx`, `components/import/`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| O1 | `parseOfx`: limits, encodings, tokenizer, values; fixtures, hostile ones too | nothing (new files) | fixtures; 5 MB cases under 2 s; `20261001230000[-7:MST]` is October 1 |
+| O2 | Bank and card rows: ids, duplicates, suspects, corrections; `csvIdScheme` | O1, R0 | the five cases of design §2.6; a CSV then OFX of the same period adds nothing |
+| O3 | Investment statements, `findSameTrades`, `undoImport` for every kind | O2 | 100 shares at 50.00 with 25.00 gives −502500; two CSV buys and three OFX buys give one new; undo restores ledger, lots, positions |
+| O4 | Preview and commit routes, the page's tab | O3 | API suites with a viewer 403; Chromium at both widths |
+
+### Lane I: install, restore test, performance
+
+Owns `deploy/**`, `README.md`, `.env.example`; `apps/api/src/app.ts` (after R0), `config.ts`, `lib/backupStatus.ts`, `routes/system.ts`, `deployScripts.test.ts`, `deployConfig.test.ts`; `packages/shared/src/systemApi.ts`; services `dashboard.ts`, `cashflow.ts`; `packages/db/bench/`; `packages/retirement/**`; `apps/web/vite.config.ts`, `index.html`, `public/`, `pages/SettingsPage.tsx`, `components/settings/`, `components/dashboard/`, `components/plan/PlanGrid.tsx` and `PlanCell.tsx`, `components/Layout.tsx`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| I1 | Monthly restore check in `--nightly`, orphan cleanup, status files and modes, `--health` | nothing | `deployScripts.test.ts` on a simulated clock: due, not due, New Year, retry, other databases left alone; a container restarted every week is still reported overdue |
+| I2 | Icons, manifest, head tags, `no-store` hook, install card, offline notice | R0 for `app.ts` | Chromium install criteria; no `/api` URL in Cache Storage; every route's header |
+| I3 | Status mount, `GET /api/system/backups`, Backups card, dashboard line | I1, R0 | the cases of design §4.2; the mount is read-only and only `status` |
+| I4 | Bench generator; `latestBalances` by lateral join with decision 4; the dashboard reads the plan once | R1 | old and new query equal on random data; `loadCategoryActuals` called once; the longer range's first summary equals the one-month plan |
+| I5 | Grid measured at 1280 and 390 px; simulation bench on an idle machine; tuning where a budget fails | I4; the other lanes stopped | design §5.3; T41 digests unchanged after any engine change |
+
+`accounts.ts`, `recurring.ts` and other services are read, not edited. Lane O calls `writeReportedBalance` and `replaceHoldingSnapshot`, which it owns.
+
+## 3. Build order
+
+```
+R0 ─ R1 ─ R2 ─ R3 ─ R4 ──────── R5 (gate)
+ │    └──────── I4 ── I5 ───────┤
+O1 ─ O2 ─ O3 ─ O4 ──────────────┤
+I1 ─ I2 ─ I3 ───────────────────┘
+```
+
+## 4. Gate (proposed; the spec has none)
+
+1. The equality rule holds on the generated ten-year ledger, and every report's CSV equals its page.
+2. The Sankey balances to the cent on that ledger.
+3. An OFX file imported after a CSV of the same period adds nothing, for a bank and for a brokerage account; undo returns ledger, lots and positions to their former state.
+4. A restore check run by the schedule passes on a real encrypted backup and shows in Settings; a missed one shows as overdue.
+5. The app installs in Chromium, and no financial data is in any browser cache.
+6. The budgets of design §5.3 are met on an idle machine.
+7. A review by agents who built none of it, and a fix round.
+
+## 5. Deviations from the spec, unverified facts, owner's questions
+
+**Deviations** (flagged)
+
+- *OFX* is built here; the spec's source table says Phase 3, its build list Polish.
+- *Restore test* restores into a throwaway database, not a throwaway container: a container needs the Docker socket, which is root on the host. It proves the file decrypts and restores, not that a new server can be built from it.
+- *Tag filter* does not apply to net worth; balances have no tags.
+- *Sankey* has a hub, "Money in", between income and buckets.
+- *Bucket override* per transaction stays an unused column.
+- *Budgets* are our proposals; the spec names no numbers.
+
+**Not verified** (design §8; the OFX specification's hosts were refused by the network): element and field names below class level, the 255-character FITID, the sign of a buy's `TOTAL` (one source each); the meaning of `CORRECTACTION` (one project); the sign of `UNITS` in a sale, `AVGCOSTBASIS`, `AVAILCASH`, `CURRENCY` (no source; the design does not depend on them); the 80% safe zone of maskable icons. Timings were taken on a shared machine, about ±30%. The simulation bench read 8.35 and 6.72 µs per path-year against a budget of 5 while other work ran; I5 repeats it.
+
+**Questions for the owner**, each with the default that is built: savings rate as kept ÷ take-home income, with goal savings beside it; rent and insurance count as subscriptions, as on the Subscriptions page; one real OFX or QFX file per institution, account numbers removed (until then the unverified signs stand); no import of categories from the current budgeting app; the throwaway database; return of capital and average cost not built.
+
+Only the owner can do: install on a real phone (its certificate must be trusted), and try a real file from each institution.
+
+## 6. Build record
+
+One section per lane; each lane writes only in its own.
+
+### Lane R
+
+### Lane O
+
+### Lane I

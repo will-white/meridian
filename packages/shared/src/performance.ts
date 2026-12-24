@@ -18,6 +18,7 @@ import {
   holdingsAsOf,
   incomeByMonth,
   isStalePrice,
+  priceAcrossSplits,
   quantityAt,
   sortInvestmentTxns,
   summarizeGains,
@@ -35,6 +36,7 @@ import {
   type PriceLookup,
   type PriceQuote,
   type RealizedSummary,
+  type SplitRatio,
   type TransferredLot,
 } from "./lots.js";
 
@@ -122,7 +124,8 @@ export type PriceOn = (securityId: string, date: IsoDate) => PriceQuote | null;
 /**
  * Build the fallback chain of §3.6 over price series and (optionally) the account's transactions:
  * a close on or before the date wins; otherwise the latest `investment_txn.price` on or before it
- * (stream order) is reported with `source = 'txn'`.
+ * (stream order) is reported with `source = 'txn'`. Either is carried across the account's own
+ * splits after its date (`priceAcrossSplits`), because the quantities it prices are.
  */
 export function priceLookup(series: readonly PriceSeriesInput[], txns: readonly InvestmentTxnInput[] = []): PriceOn {
   const bySecurity = new Map<string, readonly PriceSeriesPoint[]>();
@@ -132,16 +135,22 @@ export function priceLookup(series: readonly PriceSeriesInput[], txns: readonly 
     bySecurity.set(s.securityId, s.points);
   }
   const txnPrices = new Map<string, Array<{ date: IsoDate; price: Fixed8 }>>();
+  const splits = new Map<string, SplitRatio[]>();
   for (const t of sortInvestmentTxns(txns)) {
-    if (t.securityId === null || t.price === null) continue;
+    if (t.securityId === null) continue;
+    if (t.type === "split" && t.splitNum !== null && t.splitDen !== null) {
+      splits.set(t.securityId, [...(splits.get(t.securityId) ?? []), { date: t.date, num: t.splitNum, den: t.splitDen }]);
+    }
+    if (t.price === null) continue;
     const list = txnPrices.get(t.securityId);
     const entry = { date: t.date, price: t.price };
     if (list) list.push(entry);
     else txnPrices.set(t.securityId, [entry]);
   }
+  const onDate = (securityId: string, price: Fixed8, priceDate: IsoDate, date: IsoDate) => priceAcrossSplits(price, priceDate, date, splits.get(securityId) ?? []);
   return (securityId, date) => {
     const point = closeOnOrBefore(bySecurity.get(securityId) ?? [], date);
-    if (point) return { close: point.close, date: point.date, source: point.source };
+    if (point) return { close: onDate(securityId, point.close, point.date, date), date: point.date, source: point.source };
     const list = txnPrices.get(securityId);
     if (!list) return null;
     let hit: { date: IsoDate; price: Fixed8 } | null = null;
@@ -149,7 +158,7 @@ export function priceLookup(series: readonly PriceSeriesInput[], txns: readonly 
       if (entry.date > date) break;
       hit = entry;
     }
-    return hit ? { close: hit.price, date: hit.date, source: "txn" } : null;
+    return hit ? { close: onDate(securityId, hit.price, hit.date, date), date: hit.date, source: "txn" } : null;
   };
 }
 
