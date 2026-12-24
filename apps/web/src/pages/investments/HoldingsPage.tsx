@@ -11,6 +11,7 @@ import {
   assetClassLabel,
   canEditSecurityClass,
   cashStatText,
+  securitiesStatCents,
   changeTone,
   concentrationTone,
   coverageLabel,
@@ -138,7 +139,7 @@ export function HoldingsPage() {
               </div>
               <div className="inv-stat">
                 <span className="k">Securities</span>
-                <span className="v">{money(h.holdingsCents)}</span>
+                <span className="v">{money(securitiesStatCents(h.holdingsCents, h.cashCents))}</span>
               </div>
               <div className="inv-stat">
                 <span className="k">Cash</span>
