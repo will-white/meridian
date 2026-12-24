@@ -245,3 +245,13 @@ Checks:
 - Suites of the packages touched, with TEST_DATABASE_PREFIX `meridian_fix_a_`: api 46 files, 373 tests; worker (its Dockerfile changed) 15 files, 129 tests.
 - `pnpm build` passes. No web code changed, so no browser check was needed.
 - Green outputs: `a7r2-green-api.txt` and `a7r2-green-worker.txt` in `laneA/`.
+
+### Later: the nightly backup test failed around midnight UTC
+
+Status: fixed; the test was at fault, not `deploy/backup.sh`.
+
+What was wrong: "a7-backup-deploy-secrets-01: in nightly mode a failed backup is reported as FAILED and the loop goes on" expected 2 failed nights and got 1 when run at 23:58 UTC, and again on every run just after 00:00 UTC. The script computes each wake time from the clock after a backup ends, so it neither skips nor repeats a night; simulated nights show the same. The test ran the script on a PATH holding only symlinks to the tools. Where `rm` is a wrapper that looks up the real `rm` on PATH, that wrapper failed, so the unfinished `.part` file stayed. A second backup in the same second then waited with the same faked `sleep` the test counted as nights. How many nights it counted depended on the real clock.
+
+What changed (tests only): the tools on the test's PATH are wrappers that run the real tool with the original PATH, and `date` and `sleep` are one simulated clock: `sleep` moves it on, `date` reads it. No nightly test reads the real time.
+
+Tests: api `deployScripts.test.ts`, the same test from a simulated 23:58 with its wake times asserted; "a7-backup-deploy-secrets-01 (clock)", ten cases (start at 23:58, 23:59:59, 00:00, 01:59:59, 02:00 and 12:30, `BACKUP_HOUR` 0 and 23, a month end and a year end), each with one backup per night at the right hour; and one where midnight passes between the loop's two readings of the clock.
