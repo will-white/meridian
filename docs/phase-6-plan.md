@@ -137,3 +137,31 @@ One section per lane; each lane writes only in its own.
 ### Lane O
 
 ### Lane I
+
+**I1, restore check.** As designed in §4.1. Also:
+
+- A check that is cut off (any exit status but 0 and 1) is recorded as failed by the nightly loop.
+- `restore-check-since` takes its time from `started`, so the first start has one time for both.
+- Without `restore-check-ok` and `restore-check-since` the healthcheck says nothing about restore checks: that is an installation that never ran `--nightly`. A file that is there but unreadable counts as overdue.
+- The orphan cleanup is in `restore.sh --check`, which has the connection settings; it never drops `POSTGRES_DB`.
+- Run in the backup image (busybox) against a Postgres 16.15 container with a migrated, empty database: the scheduled check restored the encrypted backup of the same night and the healthcheck passed; with a database that is not Meridian's the check failed and the healthcheck said why; a day-old copy was dropped.
+
+**I2, install.** As designed in §3. Also:
+
+- One hook sends `no-store` for every path under `/api`, the 404 of an unknown one included. Routes that set the header themselves still do.
+- The message keeps "The app tries again on its own.", which existing tests hold it to. The full-screen message of a first load has the same advice in place of "The API is unreachable" (a line in `App.tsx`, lane R's file; three assertions follow the new words).
+- Where the browser offers no prompt and is not iOS, the card says to use the browser's menu.
+- The Tailscale certificate is copied into Caddy's data volume and named in the Caddyfile by hand; the README has the commands. Caddy 2 loaded that configuration here with a self-signed certificate; a real Tailscale certificate was not tried.
+
+**I3, backup status.** As designed in §4.2. Also:
+
+- `BACKUP_HEALTH_MAX_AGE_HOURS` and `BACKUP_RESTORE_CHECK_MAX_AGE_DAYS` reach the web container too, so that the app and the healthcheck use the same limits.
+- A restart does not make an old backup current in the app; in the healthcheck it does, as before, so that a server that was off can make its next backup.
+- A failing off-site copy, or a status file that cannot be read, is `failed`. A folder without `started` is `overdue`.
+
+**I4, dashboard performance.** As designed in §5.2, points 2 and 3. Also:
+
+- The dashboard reads the grid once, from this month to the month of the 30th day. When a month ahead has no typed plan, the averages still read three months of actuals; that is one more query over those months, not over the ledger.
+- `latestBalances` for a past day uses lane R's `countsInPastNetWorth`; the year-ago figure of the dashboard so follows decision 4.
+- `pnpm --filter @meridian/db bench` (with `TEST_DATABASE_URL`) generates the ten years, prints the table and drops its database; `PERF=1` runs the budgets with a factor of 2 as a test. The reports join the table in I5.
+- Measured on the shared machine while a test suite ran (load average 4.9), 65,049 transactions: `getDashboard` 393 ms (the design measured 640 to 700), `netWorth` 2 ms (66 to 74), `getPlan` 224 and 255 ms, one cell 4 ms, import of 5,000 rows 6.1 s, its undo 0.3 s. I5 repeats this on an idle machine.

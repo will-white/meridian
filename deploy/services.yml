@@ -74,6 +74,14 @@ services:
       - PRICE_PROVIDER
       - PRICE_FETCH_HOUR
       - PRICE_CATCHUP_HOUR
+      # The state of the backups, for Settings and the dashboard; the two limits are the ones the
+      # backup container's healthcheck uses.
+      - BACKUP_STATUS_DIR=/backup-status
+      - BACKUP_HEALTH_MAX_AGE_HOURS
+      - BACKUP_RESTORE_CHECK_MAX_AGE_DAYS
+    volumes:
+      # Only the status folder, and read-only: this container never sees a backup file.
+      - ./backups/status:/backup-status:ro
     depends_on:
       db:
         condition: service_healthy

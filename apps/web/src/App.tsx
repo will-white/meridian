@@ -60,7 +60,7 @@ export function App() {
       <main className="auth-frame">
         <div className="auth-card" role="alert">
           <div className="brand big">Meridian</div>
-          <p className="error">The API is unreachable. Is the server running? The app tries again on its own.</p>
+          <p className="error">Can't reach Meridian. Check that you are on the home network or connected to Tailscale, and that the server is running. The app tries again on its own.</p>
           <button type="button" onClick={() => void status.refetch()} disabled={status.isFetching}>
             {status.isFetching ? "Trying…" : "Try again"}
           </button>

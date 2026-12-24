@@ -20,10 +20,10 @@ export const GATEWAY_CODE = "gateway";
  * fetch", Safari's "Load failed", Firefox's "NetworkError when attempting to fetch resource.")
  * says nothing about what happened or what to do (audit b8-web-layout-13). A read is repeated by
  * the app until it is answered (lib/recovery.ts); a change is never sent twice, so its message
- * does not promise that.
+ * says what that means.
  */
-export const NETWORK_ERROR_MESSAGE = "Can't reach Meridian. Check the connection; the app tries again on its own.";
-export const NETWORK_CHANGE_MESSAGE = "Can't reach Meridian. Check the connection and try again; what you just did may not have been saved.";
+export const NETWORK_ERROR_MESSAGE = "Can't reach Meridian. Check that you are on the home network or connected to Tailscale. The app tries again on its own.";
+export const NETWORK_CHANGE_MESSAGE = "Can't reach Meridian. Check that you are on the home network or connected to Tailscale, then try again; what you just did may not have been saved.";
 
 /** A 502, 503 or 504 without the API's JSON body comes from the proxy: the API is restarting or down. */
 const GATEWAY_MESSAGE = "Meridian is not answering right now (it may be restarting). The app tries again on its own.";

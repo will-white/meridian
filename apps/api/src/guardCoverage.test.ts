@@ -109,6 +109,29 @@ describe.skipIf(!TEST_DATABASE_URL)("the request guards cover every registered r
     expect(missed).toEqual([]);
     expect(checked).toBeGreaterThan(150);
   });
+
+  it("sends Cache-Control: no-store with every answer under /api, and only there (Phase 6 decision 8)", async () => {
+    const wrong: string[] = [];
+    let answered = 0;
+    for (const route of routes) {
+      const url = route.url.replace(/:[A-Za-z]+/g, UUID).replace(/\*/g, "x");
+      for (const method of [route.method].flat()) {
+        const isApi = url.startsWith("/api");
+        // Without a session (refusals, and the public routes), and each read as the owner. A change is never sent as the owner.
+        const answers = [await t.app.inject({ method: method as "GET", url })];
+        if (method === "GET" || method === "HEAD") answers.push(await t.call({ method, url }));
+        for (const res of answers) {
+          if (res.statusCode === 200) answered++;
+          if ((res.headers["cache-control"] === "no-store") !== isApi) wrong.push(`${method} ${url}: ${res.statusCode} ${res.headers["cache-control"]}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(answered).toBeGreaterThan(40);
+    // No route answers these.
+    for (const url of ["/api", "/api/nope", "/%61pi/nope?x=1", "/api/accounts/nope"]) expect((await t.call({ method: "GET", url })).headers["cache-control"], url).toBe("no-store");
+    for (const url of ["/", "/plan"]) expect((await t.call({ method: "GET", url })).headers["cache-control"], url).not.toBe("no-store");
+  });
 });
 
 /** A GET sent as written: `inject` and `fetch` resolve `.` and `..` segments before they leave, a browser's address bar too, a hand-written request does not. */

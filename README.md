@@ -38,7 +38,7 @@ This needs Docker Compose 2.20 or later. `deploy/docker-compose.yml` includes `d
 
 The database and the web container sit on a network with no route out; only the worker (SimpleFIN and the price provider), the backup container (the off-site copy) and Caddy (for its published ports) can reach other hosts, and which hosts the worker calls is enforced by the worker itself. The web and worker containers run as an unprivileged user; the backup container drops to the `postgres` user once it has handed `deploy/backups` to it.
 
-Caddy serves the app on the LAN at `https://$SITE_ADDRESS` with an internally issued certificate; trust its root CA on your devices. For access from outside, put the server on Tailscale. Do not port-forward.
+Caddy serves the app on the LAN at `https://$SITE_ADDRESS` with an internally issued certificate; trust its root CA on your devices ("Install the app" below). For access from outside, put the server on Tailscale. Do not port-forward.
 
 After an update (`up -d --build` again), an app that is still open, on a phone as on a desktop, shows "A new version of Meridian is ready" when it next comes into view (it also checks hourly); choosing **Reload to use it** switches to the new build. Nothing reloads on its own, so nothing being typed is lost.
 
@@ -129,6 +129,33 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 
 Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB. One study of each kind took 17 to 98 seconds there and is stopped by `RETIREMENT_STUDY_MAX_MS`.
 
+## Install the app
+
+Meridian installs like an app on a phone or a desktop: **Settings > Install** has a button where the browser offers one; on an iPhone or iPad use Safari's Share menu, then **Add to Home Screen**. The app's own files are kept on the device, your figures never are: away from the home network and without Tailscale it opens and says it can't reach Meridian.
+
+A browser installs an app only from a server whose certificate it trusts. There are two ways:
+
+**Trust Caddy's own certificate** (the default, `tls internal`). Do this once on each device:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > meridian-root.crt
+```
+
+Send the file to the device and install it as a certificate authority. On an iPhone, open it, install the profile under Settings, then switch it on under Settings > General > About > Certificate Trust Settings. On Android, look for "CA certificate" in the security settings. On a computer, add it to the system's (or the browser's) trusted authorities. The device then trusts whatever that authority signs, so keep the server's `caddy_data` volume private.
+
+**Use a Tailscale certificate**, which devices trust already. Turn on HTTPS certificates in the Tailscale admin console, set `SITE_ADDRESS` in `.env` to the server's full name (`<server>.<tailnet>.ts.net`), and on the server:
+
+```bash
+sudo tailscale cert --cert-file tailscale.crt --key-file tailscale.key <server>.<tailnet>.ts.net
+docker compose -f deploy/docker-compose.yml up -d
+docker compose -f deploy/docker-compose.yml cp tailscale.crt proxy:/data/tailscale.crt
+docker compose -f deploy/docker-compose.yml cp tailscale.key proxy:/data/tailscale.key
+# in deploy/Caddyfile, replace "tls internal" with: tls /data/tailscale.crt /data/tailscale.key
+docker compose -f deploy/docker-compose.yml restart proxy
+```
+
+The devices then need Tailscale at home too, because only it knows that name. The certificate expires after about three months: repeat the `cert`, `cp` and `restart` commands before then, and delete the two files from the checkout afterwards.
+
 ## Commands
 
 | Command | What |
@@ -139,6 +166,7 @@ Other jobs, such as a bank sync, wait while a run or a study goes. The default 1
 | `pnpm typecheck`, `pnpm lint` | type and lint checks across the workspace |
 | `pnpm db:generate` | generate a migration after editing `packages/db/src/schema` |
 | `pnpm db:migrate` | apply migrations to `DATABASE_URL` |
+| `pnpm --filter @meridian/db bench` | ten generated years in a throwaway database on `TEST_DATABASE_URL`, and how long the main reads take against their budgets |
 | `pnpm build` | production bundles (`apps/*/dist`) and the web build |
 
 ## The encryption key
@@ -164,7 +192,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 The `backup` service (`deploy/backup.Dockerfile`: the Postgres image plus openssl, rclone and ssh) runs `deploy/backup.sh` nightly at `BACKUP_HOUR` UTC: a `pg_dump`, gzipped and encrypted with `BACKUP_PASSPHRASE`, into `deploy/backups/daily` (30 kept) and, for the first backup of each month, `deploy/backups/monthly` (12 kept). A backup counts only when every step worked and the new file decrypts and reads to pg_dump's closing line; a failed one leaves no file, promotes nothing and prunes nothing. The backup files and their folders are readable by their owner only (the container's `postgres` user, uid 70).
 
-`docker compose -f deploy/docker-compose.yml ps` shows the backup container **unhealthy** when the last backup failed, when no verified backup was made for 26 hours, when the off-site copy is failing, when the last restore check failed, or when none has passed for 40 days; `docker compose -f deploy/docker-compose.yml exec backup /backup.sh --health` says which, and `docker compose -f deploy/docker-compose.yml logs backup` shows each night. `deploy/backups/status/` keeps the last success, the last failure, the off-site state, the last restore check and the last one that passed. These files hold times, file names and error texts, so other users of the server can read them; the backups cannot be read.
+`docker compose -f deploy/docker-compose.yml ps` shows the backup container **unhealthy** when the last backup failed, when no verified backup was made for 26 hours, when the off-site copy is failing, when the last restore check failed, or when none has passed for 40 days; `docker compose -f deploy/docker-compose.yml exec backup /backup.sh --health` says which, and `docker compose -f deploy/docker-compose.yml logs backup` shows each night. `deploy/backups/status/` keeps the last success, the last failure, the off-site state, the last restore check and the last one that passed. The app shows the same under **Settings > Backups**, and on the dashboard when something is wrong; for that the web container has this one folder, read-only, and never a backup file.
 
 **Off the server.** Set `BACKUP_COPY_CMD` in `.env` (examples there): it runs for every backup file not copied yet, daily and monthly, with the file as `$1` and its folder as `$2`; a file whose copy failed is tried again after the next backup. Remove the setting (and `up -d` again) to stop copying: the healthcheck then no longer reports an earlier failed copy, and says no off-site copy is made. Put the tool's configuration in `deploy/backup-config/` (git-ignored, mounted at `/backup-config`): `rclone.conf` for rclone (`RCLONE_CONFIG` points there; make one with `rclone config` and copy it in), or an ssh key and `known_hosts` for scp. The folder must be readable by uid 70 (`sudo chown -R 70 deploy/backup-config`).
 

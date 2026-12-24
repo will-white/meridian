@@ -18,6 +18,7 @@
 .dash-stat .v { font-weight: 600; font-variant-numeric: tabular-nums; }
 .dash-review { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.45rem; }
 .dash-review li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.dash-backup { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0.75rem 0 0; }
 .dash-review .count { font-weight: 700; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
 .dash-review .count.zero { color: var(--muted); font-weight: 400; }
 .dash-bills tr.overdue td:first-child { color: var(--bad); }

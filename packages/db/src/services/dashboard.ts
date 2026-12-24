@@ -27,6 +27,7 @@ import { PlanError } from "./audit.js";
 import { projectForHousehold } from "./cashflow.js";
 import { dashboardInvestments, type DashboardInvestmentsBlock } from "./investmentViews.js";
 import { getPlan } from "./plan.js";
+import { countsInPastNetWorth } from "./planScope.js";
 import { retirementCard } from "./retirementCard.js";
 import { countUncategorized } from "./transactions.js";
 
@@ -202,15 +203,24 @@ export interface LatestBalance {
  * Latest balance_snapshot on/before `asOf` per account (any source, computed rows included).
  * `openOnly` leaves out the accounts the household closed: today's figure does, a past figure
  * does not, because closing an account hides it from now on and does not change what the
- * household was worth before (audit a6-text-rules-accounts-07).
+ * household was worth before (audit a6-text-rules-accounts-07). A past figure counts a closed
+ * account up to its last activity (`countsInPastNetWorth`, phase 6 decision 4), as the net worth
+ * report does. One index lookup per account, not a sort of every snapshot.
  */
 export async function latestBalances(db: DbOrTx, asOf: IsoDate, openOnly: boolean): Promise<Map<string, LatestBalance>> {
-  const rows = await db
-    .selectDistinctOn([balanceSnapshot.accountId], { accountId: balanceSnapshot.accountId, balanceCents: balanceSnapshot.balanceCents, date: balanceSnapshot.date, type: account.type })
+  const newest = db
+    .select({ balanceCents: balanceSnapshot.balanceCents, date: balanceSnapshot.date })
     .from(balanceSnapshot)
-    .innerJoin(account, eq(account.id, balanceSnapshot.accountId))
-    .where(and(openOnly ? eq(account.closed, false) : undefined, lte(balanceSnapshot.date, asOf)))
-    .orderBy(balanceSnapshot.accountId, desc(balanceSnapshot.date));
+    .where(and(eq(balanceSnapshot.accountId, account.id), lte(balanceSnapshot.date, asOf)))
+    .orderBy(desc(balanceSnapshot.date))
+    .limit(1)
+    .as("newest");
+  const rows = await db
+    .select({ accountId: account.id, balanceCents: newest.balanceCents, date: newest.date, type: account.type })
+    .from(account)
+    .crossJoinLateral(newest)
+    .where(openOnly ? eq(account.closed, false) : countsInPastNetWorth(asOf))
+    .orderBy(account.id);
   return new Map(rows.map((r) => [r.accountId, { balanceCents: r.balanceCents, date: r.date, type: r.type }]));
 }
 
@@ -240,7 +250,7 @@ export function netWorthBreakdown(current: ReadonlyMap<string, LatestBalance>): 
 /**
  * Net worth from balance_snapshot (liabilities are negative balances): today's latest
  * snapshots of the open accounts versus the latest on/before the same day twelve months
- * earlier (`addMonthsClamped`) of every account, closed ones included (audit
+ * earlier (`addMonthsClamped`) of every account, those closed since included (audit
  * a6-text-rules-accounts-07). Open accounts without a snapshot that old contribute 0 and are
  * named; when no account has one, the year-ago figures are null.
  */
@@ -294,7 +304,10 @@ export async function getDashboard(db: DbOrTx, q: DashboardQuery): Promise<Dashb
   if (!isIsoDate(today)) throw new PlanError(400, "validation", "today must be YYYY-MM-DD");
   const currentMonth = monthKey(today);
 
-  const plan = await getPlan(db, { from: currentMonth, to: currentMonth, today });
+  // One read of the grid for the plan card and the projection: it aggregates the whole ledger, so
+  // a second one is most of the page's time. The projection's months start with this one, and a
+  // month's summary does not depend on how many months follow it.
+  const plan = await getPlan(db, { from: currentMonth, to: monthKey(addDays(today, DASHBOARD_HORIZON_DAYS)), today });
   const summary = plan.summary[0];
   if (!summary) throw new Error(`no plan summary for ${currentMonth}`);
   const planBlock: DashboardPlanBlock = {
@@ -310,7 +323,7 @@ export async function getDashboard(db: DbOrTx, q: DashboardQuery): Promise<Dashb
     uncategorized: summary.uncategorized,
   };
 
-  const projection = await projectForHousehold(db, { today, horizonDays: DASHBOARD_HORIZON_DAYS });
+  const projection = await projectForHousehold(db, { today, horizonDays: DASHBOARD_HORIZON_DAYS, plan });
   const combined = projection.combined;
   const cashFlow: DashboardCashFlowBlock = {
     asOf: today,

@@ -87,6 +87,13 @@ export async function buildApp({ db, config, logger, now, authNow, planner }: Bu
   await app.register(requestGuardsPlugin);
   await app.register(authPlugin);
 
+  // Nothing under /api is ever kept by a browser or a proxy (docs/phase-6-plan.md, decision 8):
+  // one hook for every answer, the errors and the 404 of an unknown path included. The files of
+  // the web app are not under /api and keep their own headers.
+  app.addHook("onSend", async (request, reply) => {
+    if (isUnder(requestPath(request.url), "/api")) reply.header("Cache-Control", "no-store");
+  });
+
   app.get("/api/health", { config: { auth: "public" }, schema: { response: { 200: z.object({ ok: z.literal(true) }) } } }, async () => ({ ok: true as const }));
 
   await app.register(
@@ -151,6 +158,17 @@ export async function buildApp({ db, config, logger, now, authNow, planner }: Bu
 
 export type App = Awaited<ReturnType<typeof buildApp>>;
 
+/** The path of a request's URL, decoded as the router matches it (`/%61pi/x` is under /api). */
+function requestPath(url: string): string {
+  const raw = url.split("?", 1)[0] ?? "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // A malformed escape: judge the path as sent.
+    return raw;
+  }
+}
+
 /** The prefix itself or a path below it: `/api` and `/api/...`, not `/apiary`. */
 const isUnder = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 
@@ -167,13 +185,7 @@ const isUnder = (pathname: string, prefix: string) => pathname === prefix || pat
  */
 function servesShell(method: string, url: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false;
-  const raw = url.split("?", 1)[0] ?? "";
-  let pathname = raw;
-  try {
-    pathname = decodeURIComponent(raw);
-  } catch {
-    // A malformed escape: judge the path as sent.
-  }
+  const pathname = requestPath(url);
   if (isUnder(pathname, "/api") || isUnder(pathname, "/assets")) return false;
   return !pathname.slice(pathname.lastIndexOf("/") + 1).includes(".");
 }

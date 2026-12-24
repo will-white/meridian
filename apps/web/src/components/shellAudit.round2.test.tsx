@@ -369,7 +369,7 @@ describe("b8-web-layout, second round: the app recovers on its own once the API 
     const q = qc.getQueryCache().find({ queryKey: AUTH_KEY }) as Query;
     failQuery(q, REASON);
     q.setState({ status: "pending", error: null, fetchStatus: "fetching" });
-    expect(text(render(<App />, qc))).toContain("The API is unreachable");
+    expect(text(render(<App />, qc))).toContain("Can't reach Meridian");
   });
 });
 
