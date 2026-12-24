@@ -145,6 +145,10 @@ const CASE_11_WARNINGS = [
   "goal_before_retirement",
   "hsa_no_medical",
   "irregular_contributions",
+  // Phase 5 (charges.md §9.4): both retire before 65 without a quote; Colorado's current schedule is disputed.
+  "marketplace_missing",
+  "marketplace_missing",
+  "state_schedule_disputed",
   "uncategorized_in_spending",
 ].sort();
 

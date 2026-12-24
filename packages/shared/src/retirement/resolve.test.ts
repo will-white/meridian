@@ -304,10 +304,10 @@ describe("HC-D1 11. full resolution of the fixture (inputs-and-data §7 test 11,
     expect(input.contributions.map((c) => c.accountId)).toEqual([IDS.K, IDS.H, IDS.B, IDS.R]);
   });
 
-  it("11 HC-D1 no errors and exactly thirteen warnings: the design's eight, four expense_ratio_unknown (C25) and hsa_no_medical (C35)", () => {
+  it("11 HC-D1 no errors and exactly sixteen warnings: the design's eight, four expense_ratio_unknown (C25), hsa_no_medical (C35) and three of the charges (Phase 5)", () => {
     expect(errors(r)).toEqual([]);
     const got = warnings(r).map((i) => [i.code, i.accountId ?? ""]);
-    expect(got).toHaveLength(13);
+    expect(got).toHaveLength(16);
     expect([...got].sort()).toEqual(
       [
         // The design's eight (test 11).
@@ -327,6 +327,11 @@ describe("HC-D1 11. full resolution of the fixture (inputs-and-data §7 test 11,
         ["expense_ratio_unknown", IDS.R],
         // C35: H is included and both healthcare amounts are 0 (healthcare is in base).
         ["hsa_no_medical", IDS.H],
+        // Phase 5 (charges.md §9.4): both retire before 65 (at 60 and 62) without a marketplace quote, and Colorado's
+        // current schedule is disputed. Nobody is due Medicare by 2027, so no past income is asked for.
+        ["marketplace_missing", ""],
+        ["marketplace_missing", ""],
+        ["state_schedule_disputed", ""],
       ].sort(),
     );
     expect(r.input!.meta.warnings).toEqual(warnings(r));
@@ -622,7 +627,7 @@ describe("seams §10: the resolver's new cases (C13, C24, C25, C35)", () => {
     expect(r.input).toBeUndefined();
     expect(errors(r)).toEqual([{ code: "path_years_too_many", severity: "error", path: "settings.paths", message: validateInput.mock.results[0]!.value[0]!.message }]);
     // Warnings are kept beside them, and the effective inputs still show.
-    expect(warnings(r)).toHaveLength(13);
+    expect(warnings(r)).toHaveLength(16);
     expect(r.effective!.includedTotalCents).toBe(22_582_700n);
     const unknown = resolve({ ctx: { validateInput: () => [{ code: "income_invalid", message: "x" }, { code: "brand_new", message: "y" }] } });
     expect(errors(unknown).map((i) => [i.code, i.path])).toEqual([
@@ -780,5 +785,148 @@ describe("the other steps of §3.4", () => {
     ]);
     // 1975 + 110 = 2085 is after the 2072 horizon.
     expect(r.input!.spending.phases.map((p) => p.fromYear)).toEqual([2035, 2050, 2060]);
+  });
+});
+
+describe("Phase 5: the charges beside federal tax (charges.md §9.4)", () => {
+  type Healthcare = NonNullable<RetirementProfileDocInput["spending"]["healthcare"]>;
+  const healthcare = (h: Healthcare) => (d: RetirementProfileDocInput) => void (d.spending.healthcare = h);
+  const quote = { benchmarkMonthlyCents: "90000", quotedAtAge: 60 };
+  const found = (r: ResolveResult, code: string) => r.issues.filter((i) => i.code === code).map((i) => i.path);
+
+  // The fixture starts in October 2026; Alex is born June 1975 and Sam September 1977.
+  it("prior_magi_missing names each return that decides a surcharge of the first two years, once somebody has Medicare", () => {
+    // Born June 1961: 65 in June 2026, so 2026 (return of 2024) and 2027 (return of 2025) can carry a surcharge.
+    const born = (year: number, month: number, more?: (d: RetirementProfileDocInput) => void) => (d: RetirementProfileDocInput) => {
+      Object.assign(d.people.p1, { birthYear: year, birthMonth: month, retirementAge: 65 });
+      d.socialSecurity.p1 = { mode: "none" };
+      more?.(d);
+    };
+    const r = resolve({ doc: born(1961, 6) });
+    expect(found(r, "prior_magi_missing")).toEqual(["priorMagi.2024", "priorMagi.2025"]);
+    expect(issue(r, "prior_magi_missing")).toMatchObject({ severity: "warning" });
+    expect(issue(r, "prior_magi_missing")!.message).toContain("2024 tax return decides the Medicare surcharge of 2026");
+    // Born June 1962: Medicare from June 2027, so only the return of 2025.
+    expect(found(resolve({ doc: born(1962, 6) }), "prior_magi_missing")).toEqual(["priorMagi.2025"]);
+    // Born January 1963: Medicare from January 2028, which looks at the plan's own year 2026.
+    expect(found(resolve({ doc: born(1963, 1) }), "prior_magi_missing")).toEqual([]);
+    const magi = { filingStatus: "married_joint", magiCents: "10000000" } as const;
+    const entered = resolve({ doc: born(1961, 6, (d) => void (d.priorMagi = { "2023": magi, "2024": magi, "2025": magi })) });
+    expect(found(entered, "prior_magi_missing")).toEqual([]);
+    // Only the two years the plan looks back to are frozen.
+    expect(entered.input!.household.priorMagi).toEqual([{ year: 2024, ...magi }, { year: 2025, ...magi }]);
+    expect(found(resolve({ doc: born(1961, 6), settings: (s) => void (s.charges.irmaa = false) }), "prior_magi_missing")).toEqual([]);
+  });
+
+  it("marketplace_missing for each person who retires before 65 without a quote, while the credit's rules are on", () => {
+    expect(found(resolve(), "marketplace_missing")).toEqual(["spending.healthcare.marketplace.p1", "spending.healthcare.marketplace.p2"]);
+    expect(found(resolve({ doc: healthcare({ marketplace: { p1: quote } }) }), "marketplace_missing")).toEqual(["spending.healthcare.marketplace.p2"]);
+    expect(found(resolve({ settings: (s) => void (s.charges.aca = "off") }), "marketplace_missing")).toEqual([]);
+    // Sam works until 65: no month between retirement and Medicare.
+    expect(found(resolve({ doc: (d) => void (d.people.p2!.retirementAge = 65) }), "marketplace_missing")).toEqual(["spending.healthcare.marketplace.p1"]);
+  });
+
+  it("marketplace_double_count beside healthcare in base spending or a pre-Medicare amount; healthcare_zero is not raised with a quote", () => {
+    const code = "marketplace_double_count";
+    const plain = resolve({ doc: healthcare({ marketplace: { p1: quote } }) });
+    expect([found(plain, code), found(plain, "healthcare_zero")]).toEqual([[], []]);
+    expect(found(resolve({ doc: healthcare({}) }), "healthcare_zero")).toEqual(["spending.healthcare"]);
+    expect(found(resolve({ doc: healthcare({ marketplace: { p1: quote }, preMedicareAnnualCents: "100000" }) }), code)).toEqual(["spending.healthcare.marketplace.p1"]);
+    expect(found(resolve({ doc: healthcare({ marketplace: { p1: quote }, includedInBase: true }) }), code)).toEqual(["spending.healthcare.marketplace.p1"]);
+    // With the credit's rules off no premium is charged: nothing is counted twice, and healthcare is 0 again.
+    const off = resolve({ doc: healthcare({ marketplace: { p1: quote }, includedInBase: true }), settings: (s) => void (s.charges.aca = "off") });
+    expect(found(off, code)).toEqual([]);
+    expect(found(resolve({ doc: healthcare({ marketplace: { p1: quote } }), settings: (s) => void (s.charges.aca = "off") }), "healthcare_zero")).toHaveLength(1);
+  });
+
+  it("aca_age_curve_state with a quote in a state with its own curve; aca_illustrative_rules for the expired credit", () => {
+    const inState = (state: string, h: Healthcare) => resolve({ doc: (d) => { d.state = state; d.spending.healthcare = h; } });
+    expect(found(inState("MA", { marketplace: { p1: quote } }), "aca_age_curve_state")).toEqual(["state"]);
+    expect(found(inState("MA", {}), "aca_age_curve_state")).toEqual([]);
+    expect(found(inState("CO", { marketplace: { p1: quote } }), "aca_age_curve_state")).toEqual([]);
+    expect(found(resolve(), "aca_illustrative_rules")).toEqual([]);
+    expect(found(resolve({ settings: (s) => void (s.charges.aca = "enhanced_restored") }), "aca_illustrative_rules")).toEqual(["settings.charges.aca"]);
+  });
+
+  it("state_tax_not_modelled, state_schedule_disputed and the error state_rule_set_unknown", () => {
+    const at = (state: string, change?: (s: RunSettings) => void) => resolve({ doc: (d) => void (d.state = state), ...(change && { settings: change }) });
+    const codesOf = (r: ResolveResult) => codes(r.issues).filter((c) => c.startsWith("state_"));
+    expect(codesOf(at("CO"))).toEqual(["state_schedule_disputed"]);
+    expect(codesOf(at("CO", (s) => void (s.charges.stateRuleSet = "flat_4_40")))).toEqual([]);
+    const other = at("NM", (s) => void (s.charges.stateRuleSet = "flat_4_40"));
+    expect(codesOf(other)).toEqual(["state_tax_not_modelled"]);
+    expect(issue(other, "state_tax_not_modelled")).toMatchObject({ path: "state", message: "Income tax of NM is not part of this plan." });
+    expect(other.input).toBeDefined();
+    const unknown = at("CO", (s) => void (s.charges.stateRuleSet = "no_such_rules"));
+    expect(errors(unknown)).toMatchObject([{ code: "state_rule_set_unknown", path: "settings.charges.stateRuleSet" }]);
+    expect(unknown.input).toBeUndefined();
+    for (const state of ["CO", "NM"]) {
+      expect(codesOf(at(state, (s) => void Object.assign(s.charges, { stateTax: false, stateRuleSet: "no_such_rules" })))).toEqual([]);
+    }
+  });
+
+  it("Medicare from 65, or from retirement when an employer's plan stays primary past it", () => {
+    const from = (enrollment: "at_65" | "at_retirement", retirementAge: number) =>
+      resolve({ doc: (d) => { d.people.p1.retirementAge = retirementAge; d.spending.healthcare = { medicare: { enrollment } }; } }).input!.spending.healthcare[0]!;
+    // Alex, born June 1975: 65 in June 2040, 68 in June 2043.
+    expect(from("at_65", 68)).toMatchObject({ preMedicareFrom: "2043-06", medicareFrom: "2040-06" });
+    expect(from("at_retirement", 68)).toMatchObject({ preMedicareFrom: "2043-06", medicareFrom: "2043-06" });
+    expect(from("at_retirement", 60)).toMatchObject({ preMedicareFrom: "2035-06", medicareFrom: "2040-06" });
+  });
+});
+
+describe("Phase 5: conversions by a rule (optimizers.md §3.1)", () => {
+  const fill = { kind: "fill", bracket: 1, underAcaLimit: false, shareBp: 10000, window: {} } as const;
+  const rule = (s: RunSettings) => void (s.conversions = structuredClone(fill));
+
+  it("conversions_both: the rule wins and the profile's list is dropped, errors in it included", () => {
+    const r = resolve({ settings: rule });
+    expect(issue(r, "conversions_both")).toMatchObject({ severity: "warning", path: "rothConversions" });
+    expect(r.input!.rothConversions).toEqual([]);
+    expect(r.input!.settings.conversions).toEqual(fill);
+    const old = { c0: { personId: "p1", fromYear: 2025, toYear: 2027, annualCents: "100000" } } as const;
+    expect(errors(resolve({ doc: (d) => void (d.rothConversions = old), settings: rule }))).toEqual([]);
+    expect(issue(resolve({ doc: (d) => void (d.rothConversions = {}), settings: rule }), "conversions_both")).toBeUndefined();
+    expect(issue(resolve(), "conversions_both")).toBeUndefined();
+  });
+
+  it("a rule adds a Roth account for each person with a pre-tax account and none of their own; nobody else", () => {
+    const synthetic = (v: Variant) => resolve({ ...v, settings: rule }).input!.accounts.filter((a) => a.synthetic).map((a) => a.id);
+    // The 401(k) is Alex's; Sam has the Roth IRA and no pre-tax account.
+    expect(synthetic({ doc: (d) => void (d.rothConversions = {}) })).toEqual(["synthetic:roth:p1"]);
+    expect(synthetic({ doc: (d) => { d.rothConversions = {}; d.accounts![IDS.R] = { owner: "p1" }; } })).toEqual([]);
+    const second = "e0000000-0000-4000-8000-000000000001";
+    const both = resolve({
+      settings: rule,
+      doc: (d) => { d.accounts![IDS.R] = { owner: "p1", include: false }; d.accounts![second] = { owner: "p2" }; },
+      baseline: (b) => void b.accounts.push({ ...bucketOf(b, IDS.K), accountId: second, name: "Sam's 401(k)" }),
+    });
+    expect(both.input!.accounts.filter((a) => a.synthetic).map((a) => [a.id, a.owner])).toEqual([["synthetic:roth:p1", "p1"], ["synthetic:roth:p2", "p2"]]);
+    // Without a rule and without a list there is none.
+    expect(resolve({ doc: (d) => void (d.rothConversions = {}) }).input!.accounts.some((a) => a.synthetic)).toBe(false);
+  });
+
+  it("the input hash is stable under renames with every version 2 field in use, and follows each of them", async () => {
+    const magi = { filingStatus: "married_joint", magiCents: "20000000" } as const;
+    const full = (d: RetirementProfileDocInput) => {
+      d.priorMagi = { "2024": magi, "2025": magi };
+      d.otherHouseholdMembers = 1;
+      d.spending.healthcare = { marketplace: { p1: { benchmarkMonthlyCents: "90000", quotedAtAge: 60 } }, medicare: { enrollment: "at_retirement", partD: false } };
+    };
+    const hash = (more?: (d: RetirementProfileDocInput) => void, settings = rule, baseline?: (b: RetirementBaseline) => void) =>
+      inputHash(resolve({ settings, doc: (d) => { full(d); more?.(d); }, ...(baseline && { baseline }) }).input!);
+    const base = await hash();
+    expect(await hash((d) => void (d.people.p1.name = "Alexandra"), rule, (b) => void (bucketOf(b, IDS.K).name = "Old 401(k)"))).toBe(base);
+    const changed = [
+      await hash((d) => void delete d.priorMagi!["2024"]),
+      await hash((d) => void (d.otherHouseholdMembers = 0)),
+      await hash((d) => void (d.spending.healthcare!.medicare!.partD = true)),
+      await hash((d) => void (d.spending.healthcare!.marketplace!.p1!.enrolledMonthlyCents = "80000")),
+      await hash(undefined, (s) => void (s.conversions = { ...fill, bracket: 2 })),
+      await hash(undefined, (s) => { rule(s); s.wealth.heirTaxBp = 1200; }),
+    ];
+    expect(new Set([base, ...changed]).size).toBe(changed.length + 1);
+    // An enrolled plan typed at the benchmark's price is the same plan.
+    expect(await hash((d) => void (d.spending.healthcare!.marketplace!.p1!.enrolledMonthlyCents = "90000"))).toBe(base);
   });
 });
