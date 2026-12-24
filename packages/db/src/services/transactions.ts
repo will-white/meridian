@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
-import { goalOwnedMonthRanges, monthStart, type IsoDate } from "@meridian/shared";
+import { goalOwnedMonthRanges, monthStart, type Bucket, type GoalAccountLink, type IsoDate } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
 import { account, category, payee, savingsGoal, split, transaction, transactionAlias } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { resolvePayee } from "./payees.js";
-import { onBudgetOrFeedCategory } from "./planScope.js";
+import { hasUncategorizedLine, ledgerFilterSql, lineCategory, onBudgetOrFeedCategory, uncategorizedLine } from "./planScope.js";
 import { readHouseholdToday } from "./settings.js";
 import { containsPattern, decodeCursor, encodeCursor } from "./queryText.js";
 import { setTransactionTags, tagsForTransactions } from "./tags.js";
@@ -16,9 +16,18 @@ import { dropTransferSplits } from "./transferSplits.js";
 export interface ListTransactionsQuery {
   q?: string;
   accountId?: string;
+  /** Phase 6: rows of any of these accounts, and rows with any of these tags (`ledgerFilterSql`, as the reports filter). */
+  accountIds?: readonly string[];
+  tagIds?: readonly string[];
+  /** Phase 6: rows of this payee; null: rows without a payee. */
+  payeeId?: string | null;
+  /** Phase 6: non-transfer rows with a line in a category of one of these buckets (the list behind a payee's figure). */
+  buckets?: readonly Bucket[];
+  /** Phase 6: the transfer legs any goal counts (the list behind the reports' "Transfers to goals"). */
+  goalTransfers?: boolean;
   /** Rows that count in this category: categorized to it, or split with a line in it. */
   categoryId?: string;
-  /** Non-transfer rows with no category and no split lines. */
+  /** Non-transfer rows with a line that has no category: the row itself, or a split line (`uncategorizedLine`). */
   uncategorized?: boolean;
   transfers?: "include" | "exclude" | "only";
   from?: IsoDate;
@@ -154,29 +163,58 @@ function inPlanScope(): SQL {
   return sql`(${onBudgetOrFeedCategory(sql`${transaction.categoryId}`)} or exists (select 1 from ${split} where ${split.transactionId} = ${transaction.id} and ${onBudgetOrFeedCategory(sql`${split.categoryId}`)}))`;
 }
 
+/** Every goal's link data in creation order (the tie order of `goalForAccountMonth`). */
+async function goalLinks(db: DbOrTx) {
+  return db
+    .select({ id: savingsGoal.id, categoryId: savingsGoal.categoryId, linkedAccountId: savingsGoal.linkedAccountId, startMonth: savingsGoal.startMonth, status: savingsGoal.status })
+    .from(savingsGoal)
+    .orderBy(asc(savingsGoal.createdAt), asc(savingsGoal.id));
+}
+
 /**
  * A goal's rows; `false` when the goal does not exist. In plan scope the categorized rows are
  * the ones its cell counts (`inCategoryInPlanScope`); the transfer legs in its linked account
  * count whatever the account's budget flag (`loadGoalNets`), so plan scope never drops them.
  */
 async function goalRowsFilter(db: DbOrTx, goalId: string, planScope: boolean): Promise<SQL> {
-  const goals = await db
-    .select({ id: savingsGoal.id, categoryId: savingsGoal.categoryId, linkedAccountId: savingsGoal.linkedAccountId, startMonth: savingsGoal.startMonth, status: savingsGoal.status })
-    .from(savingsGoal)
-    .orderBy(asc(savingsGoal.createdAt), asc(savingsGoal.id));
+  const goals = await goalLinks(db);
   const goal = goals.find((g) => g.id === goalId);
   if (!goal) return sql`false`;
   const categorized = sql`(${transaction.isTransfer} = false and ${planScope ? inCategoryInPlanScope(goal.categoryId) : inCategory(goal.categoryId)})`;
-  const ranges = goal.linkedAccountId === null ? [] : goalOwnedMonthRanges(goals, goalId);
-  if (goal.linkedAccountId === null || ranges.length === 0) return categorized;
+  const transfers = goalTransferLegs(goals, goal);
+  return transfers === null ? categorized : sql`(${categorized} or ${transfers})`;
+}
+
+/** The transfer legs in the goal's linked account for the months it owns that account; null when there are none. */
+function goalTransferLegs(goals: readonly GoalAccountLink[], goal: GoalAccountLink): SQL | null {
+  const ranges = goal.linkedAccountId === null ? [] : goalOwnedMonthRanges(goals, goal.id);
+  if (ranges.length === 0) return null;
   const owned = ranges.map((r) => {
     // [from, to) in months → dates; an open end has no bound.
     const lower = r.from === null ? sql`true` : gte(transaction.date, monthStart(r.from));
     const upper = r.to === null ? sql`true` : lt(transaction.date, monthStart(r.to));
     return sql`(${lower} and ${upper})`;
   });
-  const transfers = sql`(${transaction.isTransfer} = true and ${transaction.accountId} = ${goal.linkedAccountId} and (${sql.join(owned, sql` or `)}))`;
-  return sql`(${categorized} or ${transfers})`;
+  return sql`(${transaction.isTransfer} = true and ${transaction.accountId} = ${goal.linkedAccountId} and (${sql.join(owned, sql` or `)}))`;
+}
+
+/** The transfer legs that count in some goal: what the reports' "Transfers to goals" adds up. */
+async function allGoalTransferLegs(db: DbOrTx): Promise<SQL> {
+  const goals = await goalLinks(db);
+  const legs = goals.flatMap((g) => goalTransferLegs(goals, g) ?? []);
+  return legs.length === 0 ? sql`false` : sql`(${sql.join(legs, sql` or `)})`;
+}
+
+/**
+ * The row has a line in a category of one of the buckets, as the plan counts it with `planScope`:
+ * a split row of an off-budget account only by its feed line.
+ */
+function inBuckets(buckets: readonly Bucket[], planScope: boolean): SQL {
+  const list = sql.join(
+    buckets.map((b) => sql`${b}`),
+    sql`, `,
+  );
+  return sql`(${transaction.isTransfer} = false and exists (select 1 from (select 1) as one left join ${split} on ${split.transactionId} = ${transaction.id} where ${lineCategory} in (select c.id from ${category} c where c.bucket in (${list}))${planScope ? sql` and ${onBudgetOrFeedCategory(lineCategory)}` : sql``}))`;
 }
 
 /** Register query: newest first, keyset-paginated on (date, id). */
@@ -186,6 +224,7 @@ export async function listTransactions(db: DbOrTx, query: ListTransactionsQuery)
   const pattern = q ? containsPattern(q) : undefined;
   const planScope = query.planScope === true;
   const goalFilter = query.goalId ? await goalRowsFilter(db, query.goalId, planScope) : undefined;
+  const goalTransfers = query.goalTransfers ? await allGoalTransferLegs(db) : undefined;
 
   const rows = await db
     .select({
@@ -216,15 +255,20 @@ export async function listTransactions(db: DbOrTx, query: ListTransactionsQuery)
       and(
         query.accountId ? eq(transaction.accountId, query.accountId) : undefined,
         query.categoryId ? (planScope ? inCategoryInPlanScope(query.categoryId) : inCategory(query.categoryId)) : undefined,
-        query.uncategorized ? and(isNull(transaction.categoryId), eq(transaction.isTransfer, false), sql`not ${hasSplits}`) : undefined,
+        // The plan counts an uncategorized line on budget only: a line without a category is never in the feed category.
+        query.uncategorized ? and(hasUncategorizedLine(), planScope ? eq(account.onBudget, true) : undefined) : undefined,
+        ledgerFilterSql(query),
+        query.payeeId === null ? isNull(transaction.payeeId) : query.payeeId !== undefined ? eq(transaction.payeeId, query.payeeId) : undefined,
+        query.buckets !== undefined && query.buckets.length > 0 ? inBuckets(query.buckets, planScope) : undefined,
+        goalTransfers,
         query.transfers === "exclude" ? eq(transaction.isTransfer, false) : undefined,
         query.transfers === "only" ? eq(transaction.isTransfer, true) : undefined,
         query.from ? gte(transaction.date, query.from) : undefined,
         query.to ? lte(transaction.date, query.to) : undefined,
         goalFilter,
         query.recurringId ? eq(transaction.recurringId, query.recurringId) : undefined,
-        // A category or a goal carries its own plan-scope rule (above).
-        planScope && !query.categoryId && !query.goalId ? inPlanScope() : undefined,
+        // A category, a bucket or a goal carries its own plan-scope rule (above).
+        planScope && !query.categoryId && !query.goalId && !query.goalTransfers && !query.buckets?.length ? inPlanScope() : undefined,
         pattern
           ? or(
               ilike(transaction.rawDescription, pattern),
@@ -430,18 +474,19 @@ export async function createManualTransaction(
 }
 
 /**
- * Count of uncategorized, non-transfer rows (the dashboard's review count): the same rows the
- * plan's uncategorized badge counts. A split transaction is categorized through its lines,
- * so it never asks to be categorized. Phase 3 (plan decision 15): rows of off-budget accounts
+ * Count of transactions with something uncategorized (the dashboard's review count): the same rows
+ * the plan's uncategorized badge counts, a split row once when any of its lines lost its category
+ * (`uncategorizedLine`). Phase 3 (plan decision 15): rows of off-budget accounts
  * count only in the household's investment income category, so a brokerage's buys never ask
  * to be categorized.
  */
 export async function countUncategorized(db: DbOrTx): Promise<number> {
   const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
+    .select({ n: sql<number>`count(distinct ${transaction.id})::int` })
     .from(transaction)
     .innerJoin(account, eq(account.id, transaction.accountId))
-    .where(and(isNull(transaction.categoryId), eq(transaction.isTransfer, false), sql`not ${hasSplits}`, onBudgetOrFeedCategory(sql`${transaction.categoryId}`)));
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .where(and(uncategorizedLine(), onBudgetOrFeedCategory(lineCategory)));
   return row?.n ?? 0;
 }
 
