@@ -40,7 +40,7 @@ import { CARRY, assessInto, prepareAssessYear } from "./assess.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
 import { fillNeedsFor, settleSpendingFor } from "./strategies/index.js";
 import { hsaMonthsBefore65 } from "./tax/contributionLimits.js";
-import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
+import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TR, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
 import { addRothContributionFrom, addRothConversionFrom, mergeRothAtDeath, rothRollYear } from "./tax/rothBasis.js";
 import { resetSsState } from "./tax/socialSecurity.js";
 import { noteWarning, resetPathWarnings } from "./tax/warnings.js";
@@ -50,6 +50,7 @@ const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
 const ROTH = TREATMENT.roth;
 const CASH = TREATMENT.cash;
+const HSA = TREATMENT.hsa;
 const GROUPS = 4;
 
 // ---------------------------------------------------------------------------------------------
@@ -491,6 +492,8 @@ function yearSpending(ps: PathState, t: number): void {
   fillNeedsFor(decision, ps.settle, ps.outcome);
   ps.need = ps.outcome.need;
   ps.qualifiedMedical = decision.healthcare * f;
+  view.qualifiedMedical = ps.qualifiedMedical;
+  view.bracketTop = ps.taxTable[taxOffset(t, ps.status) + TR.THR0 + ps.run.strategies.orderBracket + 1]! * f;
 }
 
 /** Step 3b: RMDs on the prior year-end balance (× f in year 0 inside the function, C36), then the scheduled conversions (C39). */
@@ -722,6 +725,7 @@ function yearReturns(ps: PathState, t: number): void {
   ps.interestIn = ps.carry[CARRY.BILL_INTEREST]!;
   let interestOut = 0;
   let endTotal = 0;
+  let endDeferred = 0;
   for (let a = 0; a < A; a++) {
     const o = a * 3;
     const tr = run.treatment[a]!;
@@ -734,11 +738,15 @@ function yearReturns(ps: PathState, t: number): void {
     bal[o + STOCKS] = bal[o + STOCKS]! * gS * fee;
     bal[o + BONDS] = bal[o + BONDS]! * gB * fee;
     bal[o + BILLS] = bal[o + BILLS]! * gC * fee;
-    endTotal += bal[o]! + bal[o + 1]! + bal[o + 2]!;
+    const value = bal[o]! + bal[o + 1]! + bal[o + 2]!;
+    endTotal += value;
+    // Added for every account, 0 for the others: no branch first taken in a rare year.
+    endDeferred += tr === PRE_TAX || tr === HSA ? value : 0;
   }
   ps.carry[CARRY.BILL_INTEREST] = interestOut;
   ps.interestOut = interestOut;
   ps.endTotal = endTotal;
+  ps.endDeferred = endDeferred;
   ps.cpi[t + 1] = ps.cpi[t]! * ps.market.priceFactor[t]!;
 }
 
@@ -769,6 +777,7 @@ function endYear(ps: PathState, t: number): void {
   sc[PATH_SCALAR.SHORTFALL_REAL] = ps.shortfallReal;
   sc[PATH_SCALAR.TAXES_REAL] = ps.taxesReal;
   sc[PATH_SCALAR.SPEND_REAL] = ps.spendReal;
+  sc[PATH_SCALAR.END_DEFERRED_REAL] = ps.endDeferred / c1;
   // Both candidates are computed before the choice (see yearWithdrawals), and the NaN of an emptied
   // portfolio is `Number.NaN`, read every year: with a constant NaN among its inputs V8 boxed the
   // chosen value (one heap number a year).

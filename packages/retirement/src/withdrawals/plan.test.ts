@@ -7,6 +7,7 @@ import { CASH_TOL } from "../constants.js";
 import { ASSESS_MAX_CALLS, type AssessFn, type Assessment } from "../hooks.js";
 import { TREATMENT } from "../prepare.js";
 import { decideSpending } from "../strategies/decide.js";
+import { ORDER } from "../strategies/prepare.js";
 import { type SpendDecision, createSpendDecision } from "../strategies/types.js";
 import { type WithdrawalView, createEngineHooks, createWithdrawalPlanner, planWithdrawalsWith } from "./plan.js";
 
@@ -28,7 +29,10 @@ function view(treatment: number[], available: number[], o: { rmd?: number[]; f?:
     alive: [1, 1],
     cpi: 1,
     yearFraction: o.f ?? 1,
-    strategies: { cashReserve: 0 },
+    phase: 1,
+    qualifiedMedical: 0,
+    bracketTop: 0,
+    strategies: { cashReserve: 0, orderPolicy: ORDER.default },
   };
 }
 

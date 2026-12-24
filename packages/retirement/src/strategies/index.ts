@@ -4,8 +4,8 @@
  * spending. The withdrawal order (`planWithdrawals`) is in ../withdrawals/.
  */
 
-export { STRATEGY, prepareStrategies } from "./prepare.js";
-export type { FloorCeilingParams, GuardrailParams, StrategyIndex, StrategyTables } from "./prepare.js";
+export { ORDER, STRATEGY, prepareStrategies } from "./prepare.js";
+export type { FloorCeilingParams, GuardrailParams, OrderIndex, StrategyIndex, StrategyTables } from "./prepare.js";
 export { createPlannedYear, plannedYear, plannedYearOf } from "./planned.js";
 export type { PlannedInput, PlannedYear } from "./planned.js";
 export { RULE, RULE_EVENTS, SLOT, STRATEGY_STATE_LENGTH, createSpendDecision, ruleEvents } from "./types.js";

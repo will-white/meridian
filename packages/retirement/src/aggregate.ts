@@ -142,6 +142,8 @@ export interface ChunkSummary {
   readonly shortfallReal: Float64Array;
   readonly taxesReal: Float64Array;
   readonly spendReal: Float64Array;
+  /** The pre-tax and HSA part of `endReal`. */
+  readonly deferredReal: Float64Array;
   readonly notConvergedYears: Uint16Array;
   readonly conversionsSkipped: Uint16Array;
   readonly totalReal: Float64Array;
@@ -176,6 +178,7 @@ export function createChunkSummary(run: PreparedRun, pathStart: number, pathCoun
     shortfallReal: new Float64Array(n),
     taxesReal: new Float64Array(n),
     spendReal: new Float64Array(n),
+    deferredReal: new Float64Array(n),
     notConvergedYears: new Uint16Array(n),
     conversionsSkipped: new Uint16Array(n),
     totalReal: new Float64Array(n * Y),
@@ -206,6 +209,7 @@ export function recordPath(chunk: ChunkSummary, i: number, ps: PathState): void 
   chunk.shortfallReal.set(one[PATH_SCALAR.SHORTFALL_REAL]!, i);
   chunk.taxesReal.set(one[PATH_SCALAR.TAXES_REAL]!, i);
   chunk.spendReal.set(one[PATH_SCALAR.SPEND_REAL]!, i);
+  chunk.deferredReal.set(one[PATH_SCALAR.END_DEFERRED_REAL]!, i);
   chunk.notConvergedYears[i] = ps.notConvergedYears;
   chunk.conversionsSkipped[i] = ps.conversionsSkipped;
   chunk.totalReal.set(ps.totalReal, i * Y);
@@ -230,6 +234,7 @@ export function addChunk(summary: RunSummary, chunk: ChunkSummary): void {
   summary.shortfallReal.set(chunk.shortfallReal, o);
   summary.taxesReal.set(chunk.taxesReal, o);
   summary.spendReal.set(chunk.spendReal, o);
+  summary.deferredReal.set(chunk.deferredReal, o);
   summary.notConvergedYears.set(chunk.notConvergedYears, o);
   summary.conversionsSkipped.set(chunk.conversionsSkipped, o);
   summary.totalReal.set(chunk.totalReal, o * Y);
@@ -276,6 +281,8 @@ export interface EngineResult {
   readonly depletionYear: Int16Array;
   readonly lifetimeTaxRealCents: BigInt64Array;
   readonly lifetimeSpendingRealCents: BigInt64Array;
+  /** The pre-tax and HSA part of each path's ending wealth, today's cents. */
+  readonly endingDeferredRealCents: BigInt64Array;
   /** Path indices from worst to best (the shared `rankPaths`, C9). */
   readonly order: Uint32Array;
   /** 101 entries: `[p]` is the path at percentile p (`[0]` the worst, `[100]` the best). */
@@ -283,6 +290,9 @@ export interface EngineResult {
   /** 101 entries: `[p]` is the ending wealth of `percentilePathIndex[p]`. */
   readonly endingWealthRealQuantiles: readonly Cents[];
   readonly endingWealthReal: { readonly p10: Cents; readonly p25: Cents; readonly p50: Cents; readonly p75: Cents; readonly p90: Cents; readonly mean: Cents };
+  /** Ending wealth after the heirs' tax at `settings.wealth.heirTaxBp`; ranked on its own. */
+  readonly endingAfterTaxReal: { readonly p10: Cents; readonly p50: Cents; readonly p90: Cents; readonly mean: Cents };
+  readonly heirTaxBp: number;
   readonly endingWealthNominal: { readonly p10: Cents; readonly p50: Cents; readonly p90: Cents };
   /** The fan's percentiles (`FAN_PERCENTILES_BP`) and its bands `[percentile][t]`, over all Y plan years. */
   readonly percentilesBp: readonly number[];
@@ -300,6 +310,15 @@ export interface EngineResult {
   readonly shortfallRealMedianOfFailures: Cents | null;
   readonly digest: string;
   readonly warnings: readonly EngineWarning[];
+}
+
+/**
+ * After-tax ending wealth of one path (Phase 5 optimizers.md §2.1): cash, taxable and Roth money in
+ * full (a taxable account's basis becomes its value at death), pre-tax and HSA money less the
+ * heirs' rate.
+ */
+export function afterTaxWealth(endReal: number, deferredReal: number, heirTax: number): number {
+  return endReal - deferredReal + (1 - heirTax) * deferredReal;
 }
 
 /** A whole number with thousands separators (no locale: the same text on every machine). */
@@ -418,6 +437,11 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
   const depletionYear = new Int16Array(N);
   const lifetimeTaxRealCents = new BigInt64Array(N);
   const lifetimeSpendingRealCents = new BigInt64Array(N);
+  const endingDeferredRealCents = new BigInt64Array(N);
+  const heirTaxBp = run.input.settings.wealth.heirTaxBp;
+  const heirTax = heirTaxBp / 10_000;
+  const afterTax = new Float64Array(N);
+  let afterTaxSum = 0;
   let successCount = 0;
   let fullPlanCount = 0;
   let failures = 0;
@@ -431,6 +455,9 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     endingRealCents[i] = seriesCents(summary.endReal[i]!, "ending wealth", i);
     lifetimeTaxRealCents[i] = seriesCents(summary.taxesReal[i]!, "lifetime tax", i);
     lifetimeSpendingRealCents[i] = seriesCents(summary.spendReal[i]!, "lifetime spending", i);
+    endingDeferredRealCents[i] = seriesCents(summary.deferredReal[i]!, "pre-tax ending wealth", i);
+    afterTax[i] = afterTaxWealth(summary.endReal[i]!, summary.deferredReal[i]!, heirTax);
+    afterTaxSum += afterTax[i]!;
     const f = summary.failIdx[i]!;
     depletionYear[i] = f >= 0 ? startYear + f : NEVER_DEPLETED;
     if (f >= 0) failureYearCounts[f] = failureYearCounts[f]! + 1;
@@ -461,6 +488,13 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     p10: dollarsToCentsBigInt(sortedPercentile(nominal, N, 1000)),
     p50: dollarsToCentsBigInt(sortedPercentile(nominal, N, 5000)),
     p90: dollarsToCentsBigInt(sortedPercentile(nominal, N, 9000)),
+  };
+  sortPrefix(afterTax, N);
+  const endingAfterTaxReal = {
+    p10: dollarsToCentsBigInt(sortedPercentile(afterTax, N, 1000)),
+    p50: dollarsToCentsBigInt(sortedPercentile(afterTax, N, 5000)),
+    p90: dollarsToCentsBigInt(sortedPercentile(afterTax, N, 9000)),
+    mean: dollarsToCentsBigInt(afterTaxSum / N),
   };
   const median = (values: Float64Array): Cents => {
     scratch.set(values);
@@ -532,10 +566,13 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     depletionYear,
     lifetimeTaxRealCents,
     lifetimeSpendingRealCents,
+    endingDeferredRealCents,
     order,
     percentilePathIndex,
     endingWealthRealQuantiles,
     endingWealthReal: { p10: q(10), p25: q(25), p50: q(50), p75: q(75), p90: q(90), mean: dollarsToCentsBigInt(meanSum / N) },
+    endingAfterTaxReal,
+    heirTaxBp,
     endingWealthNominal,
     percentilesBp: [...FAN_PERCENTILES_BP],
     fanReal,

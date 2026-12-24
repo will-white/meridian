@@ -48,6 +48,7 @@ export function toSimSummary(result: EngineResult, input: SimInput): SimSummary 
   }
   const ew = result.endingWealthReal;
   const en = result.endingWealthNominal;
+  const at = result.endingAfterTaxReal;
   const summary: SimSummary = {
     schemaVersion: 2,
     paths: result.paths,
@@ -58,6 +59,8 @@ export function toSimSummary(result: EngineResult, input: SimInput): SimSummary 
     failure,
     lifetimeSpendingRealP50: str(result.lifetimeSpendingRealMedian),
     lifetimeTaxesRealP50: str(result.lifetimeTaxesRealMedian),
+    endingAfterTaxReal: { p10: str(at.p10), p50: str(at.p50), p90: str(at.p90), mean: str(at.mean) },
+    heirTaxBp: result.heirTaxBp,
     model: { ...result.model },
     mortalityTable: result.mortalityTable,
     strategy: input.settings.strategy.kind,

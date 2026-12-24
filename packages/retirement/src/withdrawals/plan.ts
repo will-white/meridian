@@ -1,5 +1,5 @@
 /**
- * `planWithdrawals(view, decision, assess, w)`: the default withdrawal order and the gross-up
+ * `planWithdrawals(view, decision, assess, w)`: the plan's withdrawal order and the gross-up
  * (strategies-outputs-web §3.6, decisions 3, 7, 18 to 22; engine-and-returns §3.9; seams §2.3 steps
  * 4 and 5, C31, C33, C34, F4). The engine has taken the RMDs and the scheduled conversions; this
  * hook decides how much more leaves which account, and `assess` (the engine's) prices a candidate.
@@ -28,6 +28,19 @@
  * otherwise   w = fill(solve(wd, h1, total, hT))   topped up to the floor
  * ```
  *
+ * The order `bracket_fill` (Phase 5 optimizers.md §3.2) first finds how many pre-tax dollars `X`
+ * still fit under the bracket's top, with those dollars withdrawn and nothing else:
+ *
+ * ```
+ * h(x) = bracketTop − ORD_TAXABLE + UNUSED_DEDUCTION
+ * h(0) ≤ 0: X = 0                              (its call is a target year's net(0))
+ * x = h(0), clamped to the pre-tax money; at most 3 evaluations, stopping at |h| ≤ 1:
+ *     x = x + h ÷ slope of the last two points  (a slope below 0.2 counts as 1)
+ * ```
+ *
+ * The slope is above 1 where more income makes more of the benefits taxable. Sales that follow can
+ * add a little ordinary income, so the bracket is a target of the order, not a promise.
+ *
  * In a target year with nothing to take (`total = 0`) the second evaluation would repeat the first
  * and is skipped. The hook makes at most `ASSESS_MAX_CALLS` calls of `assess`; if the solver has
  * not converged by then, `w` is the smallest amount found with `net ≥ 0` (F4) and the loop saves the
@@ -44,13 +57,18 @@ import { doubleFields } from "../doubleFields.js";
 import { type AssessFn, type Assessment, type EngineHooks, ASSESS_MAX_CALLS, createAssessment } from "../hooks.js";
 import { decideSpending } from "../strategies/decide.js";
 import type { SpendDecision } from "../strategies/types.js";
+import { TO } from "../tax/layout.js";
 import { SOLVE_DOUBLES, type SolveState, solve } from "./solve.js";
-import { type TierView, type WithdrawalTiers, buildTiers, createWithdrawalTiers, fillTiers } from "./tiers.js";
+import { TIER, type TierView, type WithdrawalTiers, buildTiers, createWithdrawalTiers, fillTiers, fillsBracket } from "./tiers.js";
 
 /** What `planWithdrawalsWith` reads of the loop's `YearView`: the tiers' fields and the year's RMDs (a structural subset). */
 export interface WithdrawalView extends TierView {
   /** Per account: the year's RMD (the period's amount). */
   readonly rmd: ArrayLike<number>;
+  /** The year fraction f. */
+  readonly yearFraction: number;
+  /** The top of the order's bracket, the period's ordinary taxable income. */
+  readonly bracketTop: number;
 }
 
 /** The planner's record: the solver state plus what `net` needs. */
@@ -61,6 +79,8 @@ export interface WithdrawalPlanner extends SolveState {
   w: Float64Array;
   /** The rule's released withdrawal of a gross year (`wd`), NaN in a target or accumulation year. */
   released: number;
+  /** `bracket_fill`: `h` at the last amount evaluated. */
+  bracketGap: number;
 }
 
 const NO_ASSESS: AssessFn = () => undefined;
@@ -82,8 +102,9 @@ export function createWithdrawalPlanner(accountCount = 0, limit: number = ASSESS
     assess: NO_ASSESS,
     w: new Float64Array(0),
     released: Number.NaN,
+    bracketGap: 0,
   };
-  return doubleFields(p, [...SOLVE_DOUBLES, "released"]);
+  return doubleFields(p, [...SOLVE_DOUBLES, "released", "bracketGap"]);
 }
 
 /** `net(p.x)`: fill, assess, `p.hx = net`; counts the call. */
@@ -96,6 +117,54 @@ function netAt(p: WithdrawalPlanner): void {
   p.hx = p.probe.net;
 }
 
+const BRACKET_CALLS = 3;
+const BRACKET_TOL = 1;
+
+/** `h(p.x)` into `p.bracketGap`: `p.x` dollars from the penalty-free pre-tax accounts alone (the tiers are built with room 0, so they are position 5). */
+function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView, preTax: number): void {
+  const A = view.accountCount;
+  const ac = p.tiers.accountCap;
+  const share = preTax > 0 ? p.x / preTax : 0;
+  for (let a = 0; a < A; a++) p.w[a] = ac[TIER.ROTH_FREE * A + a]! * share;
+  p.calls += 1;
+  p.assess(p.w, p.probe);
+  p.hx = p.probe.net;
+  const r = p.probe.taxResult;
+  p.bracketGap = view.bracketTop - r[TO.ORD_TAXABLE]! + r[TO.UNUSED_DEDUCTION]!;
+}
+
+/**
+ * `bracket_fill`'s room `X` into `tiers.bracketRoom` (module comment). Its first call is `net(0)`,
+ * left in `p.hx` and `p.hlo` for the caller; a target year that needs nothing stops there.
+ */
+function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear: boolean): void {
+  const tiers = p.tiers;
+  tiers.bracketRoom = 0;
+  buildTiers(view, tiers);
+  const preTax = tiers.cap[TIER.ROTH_FREE]!;
+  p.x = 0;
+  bracketGapAt(p, view, preTax);
+  p.hlo = p.hx;
+  let gap = p.bracketGap;
+  if ((targetYear && p.hx >= -CASH_TOL) || !(gap > 0) || !(preTax > 0)) return;
+  let last = 0;
+  let x = gap < preTax ? gap : preTax;
+  for (let k = 0; k < BRACKET_CALLS; k++) {
+    p.x = x;
+    bracketGapAt(p, view, preTax);
+    const h = p.bracketGap;
+    const near = h <= BRACKET_TOL && h >= -BRACKET_TOL;
+    if (near || (h > 0 && x >= preTax)) break;
+    const slope = (gap - h) / (x - last);
+    const next = x + h / (slope >= 0.2 ? slope : 1);
+    last = x;
+    gap = h;
+    x = next > 0 ? (next < preTax ? next : preTax) : 0;
+    if (x === last) break;
+  }
+  tiers.bracketRoom = x;
+}
+
 /** The planner's form of `planWithdrawals`: the year's tiers, the contract of the module comment, `w` written. */
 export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, decision: Readonly<SpendDecision>, assess: AssessFn, w: Float64Array): void {
   if (p.tiers.accountCount !== view.accountCount) p.tiers = createWithdrawalTiers(view.accountCount);
@@ -104,15 +173,21 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
   p.w = w;
   p.calls = 0;
   p.converged = 1;
-  buildTiers(view, decision, tiers);
+  const targetYear = Number.isNaN(decision.gross);
+  const fills = fillsBracket(view);
+  if (fills) findBracketRoom(p, view, targetYear);
+  buildTiers(view, tiers);
   const total = tiers.total;
   const tol = CASH_TOL;
   let x: number;
-  if (Number.isNaN(decision.gross)) {
+  if (targetYear) {
     p.released = Number.NaN;
-    p.x = 0;
-    netAt(p);
-    const h0 = p.hx;
+    if (!fills) {
+      p.x = 0;
+      netAt(p);
+      p.hlo = p.hx;
+    }
+    const h0 = p.hlo;
     if (h0 >= -tol || !(total > 0)) x = 0;
     else {
       p.x = total;
@@ -158,13 +233,13 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
   p.assess = NO_ASSESS;
 }
 
-/** The default order as an `EngineHooks["planWithdrawals"]`, with its own planner (one per thread). */
+/** The plan's order as an `EngineHooks["planWithdrawals"]`, with its own planner (one per thread). */
 export function createPlanWithdrawals(limit: number = ASSESS_MAX_CALLS): EngineHooks["planWithdrawals"] {
   const planner = createWithdrawalPlanner(0, limit);
   return (view, decision, assess, w) => planWithdrawalsWith(planner, view, decision, assess, w);
 }
 
-/** The production hooks (engine-and-returns §4.3's default registry): the strategies' `decideSpending` and the default order. One per thread. */
+/** The production hooks (engine-and-returns §4.3's default registry): the strategies' `decideSpending` and the plan's withdrawal order. One per thread. */
 export function createEngineHooks(): EngineHooks {
   return { decideSpending, planWithdrawals: createPlanWithdrawals() };
 }

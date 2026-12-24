@@ -166,6 +166,14 @@ Different from `charges.md`:
 
 **Asked of lane B:** the literals `2026.11.1` in `packages/shared/src/retirement/testFixtures.ts` can follow at leisure; lane A's suites no longer depend on them (`src/testing/engineData.ts`). `STATE_TAX_MODULES` must equal the data file: CO with `current_law` (disputed) and `flat_4_40`.
 
+**A2, return shift, after-tax wealth and the two other orders (2026-12-24).** `optimizers.md` §3.2, §3.4 and §3.5, with O1 and O15 to O18. The six T41 digests and every figure of R1 to R4 are unchanged; the hashes of nine whole runs (benchmark, fixture with three strategies, R1 to R4) were also compared before and after and are equal.
+
+- `buildTiers(view, tiers)` no longer takes the spending decision: the HSA cap is `view.qualifiedMedical`, which the loop writes from the amount `assess` uses.
+- `bracket_fill` stops its room search after three secant steps, as designed. On a couple of 70 with 40,000 of benefits it ends 11.93 dollars from the bracket's top (the taxable part of the benefits reaches its cap and the senior deduction phases out on the way). The order aims at the bracket; it does not promise it.
+- `SimOutput.endingDeferredRealCents` is optional in the type, because the worker's test builds a `SimOutput` without it; every engine run has it.
+
+**For lane B:** store the series with `endingDeferredRealCents: output.endingDeferredRealCents` where the job builds its `SimRunResult`.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.

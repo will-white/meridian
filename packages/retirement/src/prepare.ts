@@ -283,6 +283,7 @@ export function prepare(input: SimInput): PreparedRun {
     firstYearMonths: clock.firstYearMonths,
     requestedPaths: settings.paths,
     allFixedLongevity: mortality.allFixed,
+    returnShift: settings.returnShift,
   });
   if (model.paths * Y > PLAN_LIMITS.maxPathYears) {
     fail("path_years_too_many", `${model.paths} paths of ${Y} years exceed the engine's ${PLAN_LIMITS.maxPathYears} path-years; lower the path count`);

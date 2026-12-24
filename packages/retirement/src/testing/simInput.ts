@@ -32,6 +32,7 @@ import {
   type SimInputSpending,
   type StrategyConfigInput,
   type TaxSettingsInput,
+  type WithdrawalOrderConfig,
   chargesOff,
   defaultRunSettings,
 } from "@meridian/shared";
@@ -56,7 +57,13 @@ export interface SimInputOptions {
   accounts?: readonly SimInputAccount[];
   spending?: Partial<SimInputSpending>;
   strategy?: StrategyConfigInput;
+  /** The default order's cash reserve; `withdrawalOrder` replaces both. */
   cashReserveCents?: string;
+  withdrawalOrder?: WithdrawalOrderConfig;
+  /** Default: the run settings' default. */
+  heirTaxBp?: number;
+  /** Default absent. */
+  returnShift?: RunSettingsInput["returnShift"];
   returnModel?: ReturnModelConfigInput;
   incomes?: readonly SimInputIncome[];
   contributions?: readonly SimInputContribution[];
@@ -208,7 +215,9 @@ export function buildSimInput(o: SimInputOptions = {}): SimInput {
       charges: o.charges ?? chargesOff(),
       returnModel: o.returnModel ?? { kind: "fixed", series: [{ stocksPpm: 0, bondsPpm: 0, billsPpm: 0, inflationPpm: 0 }] },
       strategy: o.strategy ?? settings.strategy,
-      withdrawalOrder: { kind: "default", cashReserveCents: o.cashReserveCents ?? "0" },
+      withdrawalOrder: o.withdrawalOrder ?? { kind: "default", cashReserveCents: o.cashReserveCents ?? "0" },
+      ...(o.heirTaxBp === undefined ? {} : { wealth: { heirTaxBp: o.heirTaxBp } }),
+      ...(o.returnShift === undefined ? {} : { returnShift: o.returnShift }),
     } satisfies RunSettingsInput,
   };
   return SimInput.parse(raw);

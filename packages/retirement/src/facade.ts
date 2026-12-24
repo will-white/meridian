@@ -48,6 +48,12 @@ export interface SimOutput {
   /** F9: lifetime federal tax and lifetime funded spending per path, today's cents. */
   readonly lifetimeTaxRealCents: BigInt64Array;
   readonly lifetimeSpendingRealCents: BigInt64Array;
+  /**
+   * The pre-tax and HSA part of ending wealth per path, today's cents (Phase 5 optimizers.md §3.5).
+   * Every engine run has it; optional so that another package's fake run may leave it out, as the
+   * stored series may be absent.
+   */
+  readonly endingDeferredRealCents?: BigInt64Array;
   readonly summary: SimSummary;
   readonly fan: FanSeries;
   readonly warnings: Array<{ code: string; message: string }>;
@@ -76,6 +82,7 @@ export function toSimOutput(run: PreparedRun, result: EngineResult, timing: { el
     depletionYear: result.depletionYear,
     lifetimeTaxRealCents: result.lifetimeTaxRealCents,
     lifetimeSpendingRealCents: result.lifetimeSpendingRealCents,
+    endingDeferredRealCents: result.endingDeferredRealCents,
     summary: toSimSummary(result, run.input),
     fan: toFanSeries(result),
     warnings: result.warnings.map((w) => ({ code: w.code, message: w.message })),

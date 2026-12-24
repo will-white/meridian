@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TREATMENT } from "../prepare.js";
-import { createSpendDecision } from "../strategies/types.js";
+import { ORDER, type OrderIndex } from "../strategies/prepare.js";
 import { TIER, TIER_COUNT, type TierView, buildTiers, createWithdrawalTiers, fill } from "./tiers.js";
 
 // Build step 19: the default order's tiers and `fill` (strategies-outputs-web §2.4, §3.5,
@@ -19,6 +19,10 @@ interface ViewOptions {
   cpi?: number;
   f?: number;
   reserve?: number;
+  order?: OrderIndex;
+  phase?: 0 | 1;
+  /** The entered healthcare of a full year; the view's `qualifiedMedical` is this × f. */
+  healthcare?: number;
 }
 
 function view(o: ViewOptions): TierView {
@@ -31,16 +35,16 @@ function view(o: ViewOptions): TierView {
     rothFree: o.rothFree ?? [0, 0],
     alive: o.alive ?? [1, 1],
     cpi: o.cpi ?? 1,
-    yearFraction: o.f ?? 1,
-    strategies: { cashReserve: o.reserve ?? 0 },
+    phase: o.phase ?? 1,
+    qualifiedMedical: (o.healthcare ?? 0) * (o.f ?? 1),
+    strategies: { cashReserve: o.reserve ?? 0, orderPolicy: o.order ?? ORDER.default },
   };
 }
 
-function tiersOf(v: TierView, healthcare = 0) {
-  const decision = createSpendDecision();
-  decision.healthcare = healthcare;
+function tiersOf(v: TierView, bracketRoom = 0) {
   const tiers = createWithdrawalTiers(v.accountCount);
-  buildTiers(v, decision, tiers);
+  tiers.bracketRoom = bracketRoom;
+  buildTiers(v, tiers);
   return tiers;
 }
 
@@ -136,18 +140,63 @@ describe("C35 the HSA tiers", () => {
   it("C35 tier 2 is min(Σ HSA of living owners, healthcare × f), split over the HSAs by available; the rest is tier 9", () => {
     // Healthcare 10,000 a year in a first year of six months: 5,000 qualified. HSAs of 6,000 and
     // 2,000: tier 2 3,750 and 1,250 (5,000 × 6/8, × 2/8); tier 9 2,250 and 750.
-    const tiers = tiersOf(view({ treatment: [HSA, HSA], owner: [0, 1], available: [6000, 2000], f: 0.5 }), 10000);
+    const tiers = tiersOf(view({ treatment: [HSA, HSA], owner: [0, 1], available: [6000, 2000], f: 0.5, healthcare: 10000 }));
     closeAll([capOf(tiers, TIER.HSA_MEDICAL, 0), capOf(tiers, TIER.HSA_MEDICAL, 1)], [3750, 1250]);
     closeAll([capOf(tiers, TIER.HSA_REST, 0), capOf(tiers, TIER.HSA_REST, 1)], [2250, 750]);
   });
 
   it("C35 no healthcare: every HSA dollar is tier 9; an HSA whose owner is not alive is tier 9 only", () => {
-    const none = tiersOf(view({ treatment: [HSA], owner: [0], available: [5000] }), 0);
+    const none = tiersOf(view({ treatment: [HSA], owner: [0], available: [5000] }));
     expect(none.cap[TIER.HSA_MEDICAL]).toBe(0);
     expect(none.cap[TIER.HSA_REST]).toBe(5000);
-    const widowed = tiersOf(view({ treatment: [HSA, HSA], owner: [0, 1], available: [6000, 2000], alive: [1, 0] }), 10000);
+    const widowed = tiersOf(view({ treatment: [HSA, HSA], owner: [0, 1], available: [6000, 2000], alive: [1, 0], healthcare: 10000 }));
     closeAll([capOf(widowed, TIER.HSA_MEDICAL, 0), capOf(widowed, TIER.HSA_MEDICAL, 1)], [6000, 0]);
     closeAll([capOf(widowed, TIER.HSA_REST, 0), capOf(widowed, TIER.HSA_REST, 1)], [0, 2000]);
+  });
+});
+
+describe("the two other orders (Phase 5 optimizers.md §3.2)", () => {
+  const parts = {
+    treatment: [CASH, TAXABLE, PRE_TAX, ROTH, HSA],
+    owner: [-1, -1, 0, 0, 0],
+    available: [9000, 60000, 30000, 25000, 7000],
+    rothFree: [10000, 0],
+    reserve: 4000,
+    healthcare: 3000,
+  };
+
+  it("O15 proportional: 20,000 from 60,000 taxable, 30,000 pre-tax and 10,000 free Roth is 12,000, 6,000 and 2,000", () => {
+    const tiers = tiersOf(view({ treatment: [TAXABLE, PRE_TAX, ROTH], owner: [-1, 0, 0], available: [60000, 30000, 10000], rothFree: [10000, 0], order: ORDER.proportional }));
+    closeAll(take(tiers, 20000), [12000, 6000, 2000]);
+  });
+
+  it("proportional: cash above the reserve and the HSA's medical share first, then the pool, then the default order's last four", () => {
+    // 5,000 cash; 3,000 HSA; 60,000 + 30,000 + 10,000; reserve 4,000; no early pre-tax; other Roth
+    // 15,000; other HSA 4,000.
+    const tiers = tiersOf(view({ ...parts, order: ORDER.proportional }));
+    closeAll(Array.from(tiers.cap), [5000, 3000, 100000, 0, 0, 4000, 0, 15000, 4000]);
+    expect(tiers.total).toBe(131000);
+  });
+
+  it("O16 bracket_fill with room 25,000: 40,000 is pre-tax 25,000 then taxable 15,000; with 10,000 taxable, free Roth pays the last 5,000", () => {
+    const fills = (taxable: number) => tiersOf(view({ treatment: [TAXABLE, PRE_TAX, ROTH], owner: [-1, 0, 0], available: [taxable, 300000, 50000], rothFree: [50000, 0], order: ORDER.bracket_fill }), 25000);
+    closeAll(take(fills(30000), 40000), [15000, 25000, 0]);
+    closeAll(take(fills(10000), 40000), [10000, 25000, 5000]);
+  });
+
+  it("bracket_fill: every position; the room is split over the pre-tax accounts by balance, the rest of each is position 5", () => {
+    const tiers = tiersOf(view({ ...parts, order: ORDER.bracket_fill }), 12000);
+    closeAll(Array.from(tiers.cap), [3000, 12000, 65000, 10000, 18000, 4000, 0, 15000, 4000]);
+    // Room 25,000 over 30,000 and 20,000: 15,000 and 10,000; the rest 15,000 and 10,000.
+    const two = tiersOf(view({ treatment: [PRE_TAX, PRE_TAX], owner: [0, 1], available: [30000, 20000], order: ORDER.bracket_fill }), 25000);
+    closeAll(take(two, 25000), [15000, 10000]);
+    // Room above the balance: all of it in position 2.
+    expect(tiersOf(view({ ...parts, order: ORDER.bracket_fill }), 1e6).cap[1]).toBe(30000);
+  });
+
+  it("bracket_fill before drawdown is the default order", () => {
+    const early = tiersOf(view({ ...parts, order: ORDER.bracket_fill, phase: 0 }), 12000);
+    closeAll(Array.from(early.accountCap), Array.from(tiersOf(view(parts)).accountCap));
   });
 });
 
@@ -199,8 +248,10 @@ describe("fill is continuous and non-decreasing in every account (what the solve
         cpi: 1 + rnd(),
         f: rnd() < 0.3 ? (1 + Math.floor(rnd() * 11)) / 12 : 1,
         reserve: rnd() < 0.5 ? rnd() * 50000 : 0,
+        healthcare: rnd() * 20000,
+        order: (n % 3) as OrderIndex,
       });
-      const tiers = tiersOf(v, rnd() * 20000);
+      const tiers = tiersOf(v, rnd() * 400000);
       const total = available.reduce((x, y) => x + y, 0);
       expect(tiers.total).toBeCloseTo(total, 6);
       let sumCaps = 0;

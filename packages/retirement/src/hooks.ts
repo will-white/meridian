@@ -83,6 +83,13 @@ export interface YearView extends SpendingView {
   readonly rothFree: Float64Array;
   /** Per person: the share of a non-qualified HSA withdrawal that carries the 20% additional tax (seams C33). */
   readonly hsaPenaltyShare: Float64Array;
+  /**
+   * The period's qualified medical spending, the amount `assess` shares over the HSA withdrawals
+   * (charges.md §2.1): the order's HSA tier reads it, so both use the same dollars.
+   */
+  readonly qualifiedMedical: number;
+  /** The top of the bracket the `bracket_fill` order fills (`StrategyTables.orderBracket`), in the period's ordinary taxable income. */
+  readonly bracketTop: number;
   /** Last year's nominal portfolio return, inflation and funded spending; NaN in year 0. */
   readonly prevPortfolioReturn: number;
   readonly prevInflation: number;
