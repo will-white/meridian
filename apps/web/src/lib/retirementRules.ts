@@ -20,6 +20,11 @@ export function bracketRows(y: FederalYearRecord): Array<{ rate: string; single:
   return y.ordinary.rates.map((rate, i) => ({ rate: rateText(rate), single: dollarsText(y.ordinary.thresholds.single[i]!), joint: dollarsText(y.ordinary.thresholds.mfj[i]!) }));
 }
 
+/** The ordinary rates of the newest published table, in order: what names a bracket in the settings. */
+export function bracketRates(rules: Pick<RetirementRulesView, "years"> | undefined): readonly number[] | undefined {
+  return rules?.years[rules.years.length - 1]?.ordinary.rates;
+}
+
 /** The amounts that depend on the filing status. */
 export function statusRows(y: FederalYearRecord): Array<{ label: string; single: string; joint: string }> {
   const row = (label: string, v: { single: number; mfj: number }) => ({ label, single: dollarsText(v.single), joint: dollarsText(v.mfj) });

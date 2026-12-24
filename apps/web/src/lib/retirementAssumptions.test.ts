@@ -85,7 +85,7 @@ describe("describeAssumptions (strategies-outputs-web §3.13)", () => {
     expect(valueOf(rows, "Taxes", "Rule set")).toBe("Current law");
     expect(valueOf(rows, "Taxes", "Indexing")).toBe("Tables published through 2027; later years indexed by each path's inflation with the statutory rounding");
     expect(valueOf(rows, "Taxes", "Payroll tax")).toBe("Employee Social Security and Medicare tax on wages, shown as its own line");
-    expect(valueOf(rows, "Taxes", "Not modelled")).toBe("State tax, IRMAA and ACA subsidies");
+    expect(valueOf(rows, "Taxes", "Not modelled")).toBe("State tax, IRMAA and marketplace premium help (this run was made without them)");
   });
 
   it("Simplifications and Warnings: the engine's warnings, then the resolver's", () => {
@@ -150,5 +150,31 @@ describe("strategyParameters: every parameter in words", () => {
       "the plan's own percentage of the portfolio for discretionary spending, kept between 15% below and 20% above the plan",
     );
     expect(strategyParameters(StrategyConfig.parse({ kind: "floor_ceiling", rateBp: 425 }))).toMatch(/^4\.25% of the portfolio/);
+  });
+
+  it("a run with the charges: what its summary says it computed, the rule, the order and the heirs' rate", () => {
+    const base = fixtureSimInput();
+    const input = SimInput.parse({
+      ...base,
+      household: { ...base.household, otherMembers: 1, priorMagi: [{ year: 2024, filingStatus: "married_joint", magiCents: "25000000" }] },
+      rothConversions: [],
+      spending: { ...base.spending, healthcare: base.spending.healthcare.map((h, i) => (i === 0 ? { ...h, marketplace: { benchmarkMonthlyCents: "80000", enrolledMonthlyCents: "75000", quotedAtAge: 60 } } : h)) },
+      settings: { ...base.settings, withdrawalOrder: { kind: "bracket_fill", bracket: 1, cashReserveCents: "0" }, conversions: { kind: "fill", bracket: 1, window: { lastAge: 74 } }, charges: { ...base.settings.charges, irmaa: true, aca: "current_law", stateTax: true } },
+    });
+    const charges = { irmaa: true, aca: "current_law" as const, stateTax: { state: "CO", modelled: true, ruleSet: "current_law" }, lifetimeIrmaaRealP50: "0", lifetimeMarketplaceNetRealP50: "0", lifetimeStateTaxRealP50: "0", lifetimeTotalRealP50: "0" };
+    const r = describeAssumptions(input, RUN, { summary: { ...exampleSimSummary(), charges, heirTaxBp: 2200 }, rates: [0.1, 0.12, 0.22] });
+    expect(valueOf(r, "Household", "State")).toBe("CO (decides the basis step-up of joint accounts at a death; its income tax is modelled)");
+    expect(valueOf(r, "Household", "Income of 2024")).toBe("$250,000.00, filed jointly; sets the Medicare surcharge of 2026");
+    expect(valueOf(r, "Spending", "Marketplace plan (Alex)")).toBe("Benchmark $800.00 and own plan $750.00 a month, priced at age 60; the premium follows age and the credit follows income");
+    expect(valueOf(r, "Withdrawals", "Order")).toMatch(/^The HSA for healthcare, pre-tax accounts of owners past 59½ up to the top of the 12% bracket, cash above the reserve/);
+    expect(valueOf(r, "Withdrawals", "Roth conversions")).toBe("Fill the 12% bracket with conversions until 74; starts in the first full year of retirement");
+    expect(valueOf(r, "Taxes", "State tax")).toBe("Counted, with the law as it stands");
+    expect(valueOf(r, "Taxes", "Not modelled")).toBeUndefined();
+    expect(valueOf(r, "Simplifications", "Ending wealth")).toMatch(/takes 22% off pre-tax and HSA money, an assumption/);
+    // The same settings run by an engine without the charges: the summary has none, so none is claimed.
+    const old = describeAssumptions(input, RUN, { summary: exampleSimSummary() });
+    expect(valueOf(old, "Household", "State")).toMatch(/no state tax is modelled/);
+    expect(valueOf(old, "Taxes", "State tax")).toBeUndefined();
+    expect(valueOf(old, "Taxes", "Not modelled")).toBe("State tax, IRMAA and marketplace premium help (this run was made without them)");
   });
 });

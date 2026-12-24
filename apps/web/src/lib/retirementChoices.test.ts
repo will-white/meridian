@@ -64,7 +64,7 @@ describe("settingLabel (optimizers.md §11)", () => {
 
 describe("the choices in sentences", () => {
   it("orders, conversion rules and state tax", () => {
-    expect(orderText({ kind: "bracket_fill", bracket: 1, cashReserveCents: "0" }, NAMES)).toBe("Pre-tax money up to the top of the 12% bracket, then taxable, then the rest of pre-tax, then Roth; penalties last");
+    expect(orderText({ kind: "bracket_fill", bracket: 1, cashReserveCents: "0" }, NAMES)).toBe("Pre-tax money up to the top of the 12% bracket, then cash and taxable, then Roth, then the rest of pre-tax; penalties last");
     expect(conversionText({ kind: "level", annualCents: "4000000", window: { fromYear: 2028 } })).toBe("Convert $40,000.00 a year (today's dollars) from 2028");
     expect(conversionText({ kind: "fill", irmaaTier: 0, underAcaLimit: true, shareBp: 8000, window: {} })).toBe("Convert 80% of the room before any IRMAA surcharge, under the marketplace income limit");
     expect(stateTaxText({ stateTax: true, stateRuleSet: "current_law", taborRateCutBp: 15 })).toBe("Counted, with the law as it stands, every rate lowered by 0.15%");

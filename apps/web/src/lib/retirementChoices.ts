@@ -41,9 +41,9 @@ export function orderText(order: WithdrawalOrderConfig, names?: SettingNames): s
     case "default":
       return "Cash, then taxable, then pre-tax, then Roth; penalties last";
     case "proportional":
-      return "Taxable, pre-tax and Roth money together, each in proportion to what it holds; penalties last";
+      return "Cash, then taxable, pre-tax and Roth money together, each in proportion to what it holds; penalties last";
     case "bracket_fill":
-      return `Pre-tax money up to the top of ${bracketName(order.bracket, names)}, then taxable, then the rest of pre-tax, then Roth; penalties last`;
+      return `Pre-tax money up to the top of ${bracketName(order.bracket, names)}, then cash and taxable, then Roth, then the rest of pre-tax; penalties last`;
   }
 }
 

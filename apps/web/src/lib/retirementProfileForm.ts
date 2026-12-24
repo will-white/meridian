@@ -218,13 +218,60 @@ export function removeSecondPerson(state: ProfileFormState): ProfileFormState {
     incomes: keep(doc.incomes),
     socialSecurity,
     rothConversions: keep(doc.rothConversions),
-    spending: { ...doc.spending, longTermCare: { ...doc.spending.longTermCare, people: doc.spending.longTermCare.people === "p2" ? "each" : doc.spending.longTermCare.people } },
+    spending: {
+      ...doc.spending,
+      healthcare: { ...doc.spending.healthcare, marketplace: doc.spending.healthcare.marketplace.p1 === undefined ? {} : { p1: doc.spending.healthcare.marketplace.p1 } },
+      longTermCare: { ...doc.spending.longTermCare, people: doc.spending.longTermCare.people === "p2" ? "each" : doc.spending.longTermCare.people },
+    },
   }) as RetirementProfileDoc;
   const gone = Object.keys(state.drafts).filter((path) => {
     const owner = path.split(".").slice(0, 2).join(".");
-    return owner === "people.p2" || owner === "socialSecurity.p2" || (/^(incomes|rothConversions)\./.test(owner) && valueAt(next, owner) === undefined);
+    return owner === "people.p2" || owner === "socialSecurity.p2" || under(path, marketplacePath("p2")) || (/^(incomes|rothConversions)\./.test(owner) && valueAt(next, owner) === undefined);
   });
   return { ...state, doc: next, drafts: Object.fromEntries(Object.entries(state.drafts).filter(([path]) => !gone.includes(path))) };
+}
+
+// ---- Healthcare before and on Medicare (charges.md §9.1) ----
+
+export const marketplacePath = (id: PersonId) => `spending.healthcare.marketplace.${id}`;
+
+/** The month a person reaches an age, as "YYYY-MM". */
+const monthAtAge = (p: Person, age: number) => `${p.birthYear + age}-${String(p.birthMonth).padStart(2, "0")}`;
+
+/** Retired with months left before Medicare, in the plan's years: when a marketplace plan can be needed. */
+export function needsMarketplace(p: Person, startYear: number, medicareAge: number): boolean {
+  const medicare = monthAtAge(p, medicareAge);
+  const retired = p.retirementMonth ?? monthAtAge(p, p.retirementAge);
+  return retired < medicare && medicare > `${startYear}-01`;
+}
+
+/** A quote for a person's own age today; the benchmark premium must be typed. */
+export function addMarketplaceQuote(state: ProfileFormState, id: PersonId, startYear: number): ProfileFormState {
+  const person = state.doc.people[id];
+  const age = Math.min(64, Math.max(21, startYear - (person?.birthYear ?? startYear)));
+  const at = marketplacePath(id);
+  return requireValue(setValue(state, at, { benchmarkMonthlyCents: "0", quotedAtAge: age }), `${at}.benchmarkMonthlyCents`, "Enter the monthly premium");
+}
+
+/**
+ * The tax years whose income the form asks for: the two before the plan's first two years when
+ * somebody is on Medicare by then (IRMAA reads the return of two years before), and any year stored.
+ */
+export function priorMagiYears(doc: Pick<RetirementProfileDoc, "people" | "priorMagi">, startYear: number, medicareAge: number): number[] {
+  const people = [doc.people.p1, ...(doc.people.p2 === undefined ? [] : [doc.people.p2])];
+  const needed = [startYear, startYear + 1].filter((year) => people.some((p) => p.birthYear + medicareAge <= year)).map((year) => year - 2);
+  return [...new Set([...Object.keys(doc.priorMagi).map(Number), ...needed])].sort((a, b) => a - b);
+}
+
+/** A return's income as typed: with its filing status (the household's, until chosen); blank removes the year. */
+export function parsePriorMagi(doc: Pick<RetirementProfileDoc, "people" | "priorMagi">, year: number): (raw: string) => Parsed {
+  return (raw) => {
+    if (raw.trim() === "") return { ok: true, value: undefined };
+    const cents = parseDollarsInput(raw);
+    if (cents === null) return { ok: false, message: "Enter an amount in dollars, at most two decimals" };
+    const filingStatus = doc.priorMagi[String(year)]?.filingStatus ?? (doc.people.p2 === undefined ? "single" : "married_joint");
+    return { ok: true, value: { filingStatus, magiCents: cents.toString() } };
+  };
 }
 
 /** The people as options, by name. */

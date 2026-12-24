@@ -1,5 +1,6 @@
 import type { Longevity, PersonId } from "@meridian/shared";
 import { addSecondPerson, parseWhole, removeSecondPerson } from "../../lib/retirementProfileForm.js";
+import { stateHint } from "../../lib/retirementStates.js";
 import { monthText } from "../../lib/retirementFormat.js";
 import { Card } from "../ui.js";
 import { InputField, IssueAnchor, MonthField, SelectField, TextField, WholeField } from "./fields.js";
@@ -116,7 +117,8 @@ export function PeopleStep() {
       )}
       <Card title="Household">
         <div className="ret-fields">
-          <SelectField path="state" label="State" options={STATES} hint="State income tax is not part of this version. The state decides how a joint account's cost basis changes at a death." />
+          <SelectField path="state" label="State" options={STATES} hint={stateHint(form.doc.state, STATES.find((s) => s.value === form.doc.state)?.label ?? form.doc.state)} />
+          <WholeField path="otherHouseholdMembers" label="Other people on your tax return" min={0} max={10} hint="Children or other dependents. They raise the income at which marketplace help ends." />
         </div>
         <p className="muted small">
           {form.doc.people.p2 === undefined ? "One person files a single return." : "Two people file a joint return; after a first death the survivor files a single one from the following year."}

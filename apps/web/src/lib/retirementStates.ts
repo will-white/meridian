@@ -1,5 +1,6 @@
 import {
   PLANNER_DISCLAIMER,
+  STATE_TAX_MODULES,
   STRATEGY_INFO,
   type AllocationSource,
   type BaselineChange,
@@ -48,7 +49,7 @@ export const RETIREMENT_NAV: readonly NavItem[] = [
 export function activeNav(pathname: string): string {
   const path = pathname.replace(/\/+$/, "");
   if (path.startsWith("/retirement/profile")) return "/retirement/profile";
-  if (path.startsWith("/retirement/scenarios")) return "/retirement/scenarios";
+  if (path.startsWith("/retirement/scenarios") || path.startsWith("/retirement/compare")) return "/retirement/scenarios";
   if (path.startsWith("/retirement/history")) return "/retirement/history";
   if (path.startsWith("/retirement/rules")) return "/retirement/rules";
   return "/retirement";
@@ -282,11 +283,11 @@ export type ProfileStepId = "people" | "accounts" | "income" | "social_security"
 
 /** The wizard's six steps (inputs §5) and the document paths each covers; `rothConversions` are edited with the savings. */
 export const PROFILE_STEPS: ReadonlyArray<{ id: ProfileStepId; label: string; prefixes: readonly string[] }> = [
-  { id: "people", label: "People", prefixes: ["people", "state"] },
+  { id: "people", label: "People", prefixes: ["people", "state", "otherHouseholdMembers"] },
   { id: "accounts", label: "Accounts", prefixes: ["accounts", "allocation"] },
   { id: "income", label: "Income", prefixes: ["incomes"] },
   { id: "social_security", label: "Social Security", prefixes: ["socialSecurity"] },
-  { id: "spending", label: "Spending", prefixes: ["spending"] },
+  { id: "spending", label: "Spending", prefixes: ["spending", "priorMagi"] },
   { id: "savings", label: "Savings", prefixes: ["contributions", "rothConversions"] },
 ];
 
@@ -371,6 +372,22 @@ export function profilePageState(s: { isViewer: boolean; profile: ProfileRespons
   const firstError = issues.find((i) => i.severity === "error");
   if (firstError !== undefined) state.firstError = firstError.message;
   return state;
+}
+
+/**
+ * Said once after the update that brought the charges (plan decision 4): a profile stored before
+ * version 2 now runs with them, so its results move although nothing was edited. Null once saved again.
+ */
+export function chargesUpdateNotice(profile: Pick<ProfileResponse, "storedSchemaVersion"> | undefined): string | null {
+  const stored = profile?.storedSchemaVersion;
+  if (stored === undefined || stored === null || stored >= 2) return null;
+  return "The planner now counts state income tax, Medicare's surcharges for higher incomes (IRMAA) and marketplace premiums with their tax credit, also in the plans you saved before. The next run can show less left over than the last one. Each can be turned off in a scenario's run settings.";
+}
+
+/** What the household's state means for the plan: its tax when the engine has it, and the basis at a death. */
+export function stateHint(state: string, stateName: string): string {
+  const tax = Object.hasOwn(STATE_TAX_MODULES, state) ? `${stateName}'s income tax is part of the plan.` : `The plan does not include income tax of ${stateName}; it models ${Object.values(STATE_TAX_MODULES).map((m) => m.name).join(", ")} only.`;
+  return `${tax} The state also decides how a joint account's cost basis changes at a death.`;
 }
 
 /** What a save conflict means (`409 revision_conflict`, inputs §4.8). */

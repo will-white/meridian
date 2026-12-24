@@ -7,6 +7,7 @@ import { shortDate } from "../../lib/format.js";
 import { hintInputs, strategyHints } from "../../lib/retirement.js";
 import { draftChanges, inlineIssues, parseRunSettingsForm, runSettingsForm, startScenarioDraft, type ScenarioDraft } from "../../lib/retirementForms.js";
 import { formOf, hasEdits, serverFieldError } from "../../lib/retirementProfileForm.js";
+import { bracketRates } from "../../lib/retirementRules.js";
 import { changeNames, resetChange, settingsRows } from "../../lib/retirementScenario.js";
 import { revisionConflictText, ruleSetOptions, runButtonState } from "../../lib/retirementStates.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
@@ -237,7 +238,7 @@ function ScenarioEditor({ scenario, profile, meta, today }: { scenario: Scenario
         (isViewer ? (
           <Card title="Run settings">
             <dl className="ret-assumptions">
-              {settingsRows(scenario.settings, meta.ruleSets).map((r) => (
+              {settingsRows(scenario.settings, meta.ruleSets, { rates: bracketRates(rules.data) }).map((r) => (
                 <div key={r.label}>
                   <dt className="muted">{r.label}</dt>
                   <dd>{r.value}</dd>
@@ -247,7 +248,7 @@ function ScenarioEditor({ scenario, profile, meta, today }: { scenario: Scenario
           </Card>
         ) : (
           <>
-            <RunSettingsForm form={settings} onChange={setSettings} meta={meta} ruleSets={ruleSets} errors={parsed.ok ? [] : parsed.errors} issues={settingsIssues} hints={hints} threads={scenario.latestRun?.threads ?? null} />
+            <RunSettingsForm form={settings} onChange={setSettings} meta={meta} ruleSets={ruleSets} errors={parsed.ok ? [] : parsed.errors} issues={settingsIssues} rates={bracketRates(rules.data)} state={form.doc.state} hints={hints} threads={scenario.latestRun?.threads ?? null} />
             {saveBar()}
           </>
         ))}

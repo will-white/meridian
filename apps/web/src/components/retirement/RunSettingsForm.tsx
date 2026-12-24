@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import type { PlanIssue, RetirementMeta, StrategyKind } from "@meridian/shared";
+import { STATE_TAX_MODULES, type PlanIssue, type RetirementMeta, type StrategyKind } from "@meridian/shared";
 import type { StrategyHint } from "../../lib/retirement.js";
+import { ACA_SETTING_LABELS, bracketName, stateRuleSetLabel } from "../../lib/retirementChoices.js";
 import { COHORT_CHOICES, pathsField, presetChoices, RETURN_MODEL_CHOICES, type FieldError, type ParametricForm, type RunSettingsForm as SettingsForm, type StrategyFields } from "../../lib/retirementForms.js";
 import { ruleSetOptions, STRATEGY_CARDS } from "../../lib/retirementStates.js";
 import { Card } from "../ui.js";
@@ -13,6 +14,10 @@ export interface RunSettingsFormProps {
   errors: readonly FieldError[];
   /** The plan's issues about the run settings. */
   issues: readonly PlanIssue[];
+  /** The published ordinary rates, which name the brackets (`bracketRates`). */
+  rates: readonly number[] | undefined;
+  /** The household's state, whose tax rules can be chosen. */
+  state: string;
   hints: Record<StrategyKind, StrategyHint> | null;
   /** What the scenario's latest run used. */
   threads: number | null;
@@ -22,7 +27,7 @@ export interface RunSettingsFormProps {
 export const settingsFieldId = (field: string) => `ret-set-${field.replaceAll(".", "-")}`;
 
 /** The fields the form itself puts a message beside; every other problem is listed on top. */
-const SHOWN = /^(paths|seed|meanBlockYears|cashReserve|custom\.(stocks|bonds|bills|inflation)\.(mean|vol)|strategy\.\w+)$/;
+const SHOWN = /^(paths|seed|meanBlockYears|cashReserve|conversion(Bracket|Share|Level|From|LastAge)|taborRateCut|heirTax|custom\.(stocks|bonds|bills|inflation)\.(mean|vol)|strategy\.\w+)$/;
 
 type StrategyText = { [K in keyof StrategyFields]: StrategyFields[K] extends string ? K : never }[keyof StrategyFields];
 
@@ -58,6 +63,10 @@ const ASSETS = [
   ["inflation", "Inflation"],
 ] as const;
 
+/** The brackets a rule can fill; the top one has no end. */
+const BRACKETS = [0, 1, 2, 3, 4, 5] as const;
+const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
 /** One choice of a set as a card with its radio button; what belongs to the choice opens inside it. */
 function Choice({ name, checked, onSelect, label, summary, children }: { name: string; checked: boolean; onSelect: () => void; label: string; summary: string; children?: ReactNode }) {
   return (
@@ -74,8 +83,8 @@ function Choice({ name, checked, onSelect, label, summary, children }: { name: s
   );
 }
 
-/** How the scenario is simulated (§5.4): the return model, the strategy, the withdrawals and taxes, the run itself. */
-export function RunSettingsForm({ form, onChange, meta, ruleSets, errors, issues, hints, threads }: RunSettingsFormProps) {
+/** How the scenario is simulated (§5.4): the return model, the strategy, the withdrawals and taxes, the conversion rule, the charges, the run itself. */
+export function RunSettingsForm({ form, onChange, meta, ruleSets, errors, issues, rates, state, hints, threads }: RunSettingsFormProps) {
   const set = (patch: Partial<SettingsForm>) => onChange({ ...form, ...patch });
   const setStrategy = (patch: Partial<StrategyFields>) => set({ strategyFields: { ...form.strategyFields, ...patch } });
   const field = (name: string, label: string, value: string, onValue: (v: string) => void, o: { unit?: "%" | "$" | undefined; hint?: string | undefined; disabled?: boolean; wide?: boolean } = {}) => {
@@ -100,6 +109,24 @@ export function RunSettingsForm({ form, onChange, meta, ruleSets, errors, issues
       </div>
     );
   };
+  const brackets = (without?: string) => (
+    <>
+      {without !== undefined && <option value="">{without}</option>}
+      {BRACKETS.map((b) => (
+        <option key={b} value={String(b)}>
+          {`Top of ${bracketName(b, { rates })}`}
+        </option>
+      ))}
+    </>
+  );
+  const ceilingError = errors.find((e) => e.field === "conversionBracket")?.message;
+  const stateModule = Object.hasOwn(STATE_TAX_MODULES, state) ? STATE_TAX_MODULES[state] : undefined;
+  const conversionWindow = () => (
+    <div className="ret-fields">
+      {field("conversionFrom", "From year", form.conversionFrom, (v) => set({ conversionFrom: v }), { hint: "Blank: the first full year of retirement" })}
+      {field("conversionLastAge", "Until age", form.conversionLastAge, (v) => set({ conversionLastAge: v }), { hint: "Blank: the year before required withdrawals begin" })}
+    </div>
+  );
   const other = errors.filter((e) => !SHOWN.test(e.field));
   const paths = pathsField(form);
   const rule = ruleSets.find((r) => r.value === form.taxRuleSet);
@@ -181,7 +208,22 @@ export function RunSettingsForm({ form, onChange, meta, ruleSets, errors, issues
         </div>
       </Card>
       <Card title="Withdrawals and taxes">
-        <p>Cash, then taxable, then pre-tax, then Roth; penalties last.</p>
+        <div className="ret-choices" role="radiogroup" aria-label="Which accounts pay first">
+          <Choice name="ret-order" checked={form.order === "default"} onSelect={() => set({ order: "default" })} label="Taxable first" summary="Cash, then taxable, then pre-tax, then Roth; penalties last. The usual rule of thumb: tax-deferred money keeps growing." />
+          <Choice name="ret-order" checked={form.order === "proportional"} onSelect={() => set({ order: "proportional" })} label="Proportional" summary="Cash, then taxable, pre-tax and Roth money together, each in proportion to what it holds. Spreads the taxable income over the years." />
+          <Choice name="ret-order" checked={form.order === "bracket_fill"} onSelect={() => set({ order: "bracket_fill" })} label="Fill a tax bracket first" summary="Pre-tax money up to the top of a bracket, then cash and taxable, then Roth, then the rest of pre-tax. Uses low brackets before required withdrawals begin.">
+            {form.order === "bracket_fill" && (
+              <div className="ret-options">
+                <label>
+                  Take pre-tax money up to
+                  <select id={settingsFieldId("orderBracket")} value={form.orderBracket} onChange={(e) => set({ orderBracket: e.target.value })}>
+                    {brackets()}
+                  </select>
+                </label>
+              </div>
+            )}
+          </Choice>
+        </div>
         <div className="ret-fields">
           {field("cashReserve", "Cash to keep on hand", form.cashReserve, (v) => set({ cashReserve: v }), { unit: "$", hint: "In today's dollars; spent only after everything else without a penalty", wide: true })}
           <div className="ret-field">
@@ -214,7 +256,109 @@ export function RunSettingsForm({ form, onChange, meta, ruleSets, errors, issues
             </label>
           </div>
         </div>
-        <p className="muted small">Roth conversions are part of the plan: see "Savings" under Changes.</p>
+      </Card>
+      <Card title="Roth conversions">
+        <div className="ret-choices" role="radiogroup" aria-label="Roth conversions">
+          <Choice name="ret-conversions" checked={form.conversions === "schedule"} onSelect={() => set({ conversions: "schedule" })} label="As listed in the plan" summary={'The amounts and years under "Savings" in Changes; none when the list is empty.'} />
+          <Choice name="ret-conversions" checked={form.conversions === "fill"} onSelect={() => set({ conversions: "fill" })} label="Fill up to a ceiling every year" summary="Converts as much as fits under the ceiling after the year's other income, so the amount follows the markets. It replaces the list in the plan.">
+            {form.conversions === "fill" && (
+              <div className="ret-options">
+                <div className="ret-fields">
+                  <div className="ret-field">
+                    <label>
+                      Tax bracket
+                      <select id={settingsFieldId("conversionBracket")} value={form.conversionBracket} aria-invalid={ceilingError !== undefined || undefined} onChange={(e) => set({ conversionBracket: e.target.value })}>
+                        {brackets("No bracket limit")}
+                      </select>
+                    </label>
+                    {ceilingError && <p className="error small ret-issue">{ceilingError}</p>}
+                  </div>
+                  <div className="ret-field">
+                    <label>
+                      Medicare surcharge (IRMAA)
+                      <select value={form.conversionTier} onChange={(e) => set({ conversionTier: e.target.value })}>
+                        <option value="">No limit</option>
+                        <option value="0">Stay below the first surcharge</option>
+                        <option value="1">Stay within tier 1</option>
+                        <option value="2">Stay within tier 2</option>
+                        <option value="3">Stay within tier 3</option>
+                      </select>
+                    </label>
+                    <span className="muted small">Judged by this year's limits; the ones that will apply are set two years later</span>
+                  </div>
+                  {field("conversionShare", "Share of the room to use", form.conversionShare, (v) => set({ conversionShare: v }), { unit: "%" })}
+                </div>
+                <label className="inline ret-check">
+                  <input type="checkbox" checked={form.underAcaLimit} onChange={(e) => set({ underAcaLimit: e.target.checked })} /> Stay under the income at which the marketplace credit ends
+                </label>
+                {conversionWindow()}
+              </div>
+            )}
+          </Choice>
+          <Choice name="ret-conversions" checked={form.conversions === "level"} onSelect={() => set({ conversions: "level" })} label="The same amount every year" summary="In today's dollars, whatever the brackets. It replaces the list in the plan.">
+            {form.conversions === "level" && (
+              <div className="ret-options">
+                {field("conversionLevel", "Convert a year", form.conversionLevel, (v) => set({ conversionLevel: v }), { unit: "$", wide: true })}
+                {conversionWindow()}
+              </div>
+            )}
+          </Choice>
+        </div>
+      </Card>
+      <Card title="State tax and health insurance charges">
+        <p className="muted small">Counted beside federal tax. What is not counted reads "not modelled" in the results, never 0.</p>
+        <div className="ret-fields">
+          <div className="ret-field">
+            <label className="inline ret-check">
+              <input type="checkbox" checked={form.stateTax} onChange={(e) => set({ stateTax: e.target.checked })} /> Count state income tax
+            </label>
+            {stateModule === undefined && <span className="muted small">The planner has no tax rules for {state}, so its tax is left out either way.</span>}
+          </div>
+          {stateModule !== undefined && form.stateTax && (
+            <>
+              <div className="ret-field">
+                <label>
+                  {stateModule.name}'s rates
+                  <select id={settingsFieldId("charges.stateRuleSet")} value={form.stateRuleSet} onChange={(e) => set({ stateRuleSet: e.target.value })}>
+                    {!stateModule.ruleSets.includes(form.stateRuleSet) && <option value={form.stateRuleSet}>Not available for {stateModule.name}</option>}
+                    {stateModule.ruleSets.map((id) => (
+                      <option key={id} value={id}>
+                        {`${capital(stateRuleSetLabel(id))}${stateModule.disputed.includes(id) ? " (challenged in court)" : ""}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {field("taborRateCut", "Lower every state rate by", form.taborRateCut, (v) => set({ taborRateCut: v }), { unit: "%", hint: "Percentage points, for a rate cut after a budget surplus. None is assumed." })}
+            </>
+          )}
+          <div className="ret-field">
+            <label className="inline ret-check">
+              <input type="checkbox" checked={form.irmaa} onChange={(e) => set({ irmaa: e.target.checked })} /> Count Medicare's income surcharges (IRMAA)
+            </label>
+          </div>
+          <div className="ret-field">
+            <label>
+              Marketplace premiums and credit
+              <select value={form.aca} onChange={(e) => set({ aca: e.target.value as SettingsForm["aca"] })}>
+                {(["current_law", "enhanced_restored", "off"] as const).map((v) => (
+                  <option key={v} value={v}>
+                    {ACA_SETTING_LABELS[v]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="muted small">Needs a price under "Spending" in Changes</span>
+          </div>
+        </div>
+      </Card>
+      <Card title="What is left at the end">
+        <div className="ret-fields">
+          {field("heirTax", "Tax your heirs would owe", form.heirTax, (v) => set({ heirTax: v }), {
+            unit: "%",
+            hint: "Federal and state together, on the pre-tax and HSA money they inherit; taxable, cash and Roth money counts in full. An assumption, not a published figure: use your heirs' own rate, or 0% for a charity.",
+          })}
+        </div>
       </Card>
       <Card title="The run">
         <div className="ret-fields">

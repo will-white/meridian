@@ -1,4 +1,4 @@
-import { defaultRunSettings, mergePatch, ParametricParams, resolvePlan, RetirementProfileDoc, RunSettings, type ScenarioView } from "@meridian/shared";
+import { defaultRunSettings, mergePatch, ParametricParams, resolvePlan, RetirementProfileDoc, RunSettings, type RunSettingsInput, type ScenarioView } from "@meridian/shared";
 import { fixtureBaseline, fixtureProfileDoc, fixtureResolveArgs, fixtureResolveContext } from "@meridian/shared/src/retirement/testFixtures.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -272,6 +272,40 @@ describe("the run-settings form (§5.4, plan decisions 6 and 7)", () => {
       { value: "complete", label: "Complete stretches of history only" },
       { value: "wrap", label: "Every start year, wrapping around to the first year of the record" },
     ]);
+  });
+
+  it("version 2 settings survive the form unchanged, whatever their order, conversion rule, charges and heirs' rate", () => {
+    const samples: Array<Partial<RunSettingsInput>> = [
+      { withdrawalOrder: { kind: "proportional", cashReserveCents: "1234" }, conversions: { kind: "level", annualCents: "4000050", window: { fromYear: 2030, lastAge: 74 } }, wealth: { heirTaxBp: 0 } },
+      { withdrawalOrder: { kind: "bracket_fill", bracket: 3 }, conversions: { kind: "fill", bracket: 2, irmaaTier: 0, underAcaLimit: true, shareBp: 8050, window: { lastAge: 72 } } },
+      { conversions: { kind: "fill", irmaaTier: 2 }, charges: { irmaa: false, aca: "enhanced_restored", stateTax: false, stateRuleSet: "flat_4_40", taborRateCutBp: 100 } },
+    ];
+    for (const patch of [{}, ...samples]) {
+      const base = RunSettings.parse({ ...defaultRunSettings(), ...patch });
+      expect(parseRunSettingsForm(runSettingsForm(META, base), base, META)).toEqual({ ok: true, settings: base });
+    }
+  });
+
+  it("the typed order, rule and rates; a fill needs a ceiling; errors by field", () => {
+    const base = defaultRunSettings();
+    const form = runSettingsForm(META, base);
+    expect(parseRunSettingsForm({ ...form, order: "bracket_fill", conversions: "fill", conversionLastAge: "74", stateRuleSet: "flat_4_40", taborRateCut: "0.15", heirTax: "12" }, base, META)).toMatchObject({
+      ok: true,
+      settings: {
+        withdrawalOrder: { kind: "bracket_fill", bracket: 1, cashReserveCents: "0" },
+        conversions: { kind: "fill", bracket: 1, underAcaLimit: false, shareBp: 10000, window: { lastAge: 74 } },
+        charges: { stateRuleSet: "flat_4_40", taborRateCutBp: 15 },
+        wealth: { heirTaxBp: 1200 },
+      },
+    });
+    const fields = (patch: Partial<typeof form>) => {
+      const r = parseRunSettingsForm({ ...form, ...patch }, base, META);
+      return r.ok ? [] : r.errors.map((e) => e.field);
+    };
+    expect(fields({ conversions: "fill", conversionBracket: "", conversionShare: "5", conversionFrom: "soon", conversionLastAge: "95", taborRateCut: "2", heirTax: "61" })).toEqual(["conversionFrom", "conversionLastAge", "conversionBracket", "conversionShare", "taborRateCut", "heirTax"]);
+    expect(fields({ conversions: "level" })).toEqual(["conversionLevel"]);
+    // What belongs to a choice that is not chosen does not block the save.
+    expect(fields({ conversionShare: "x", conversionLevel: "x" })).toEqual([]);
   });
 
   it("the Phase 5 settings the form does not show are kept from the base", () => {
