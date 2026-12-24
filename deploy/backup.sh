@@ -2,10 +2,12 @@
 # Encrypted pg_dump backups for Meridian (the `backup` service runs this; see deploy/backup.Dockerfile).
 #
 #   backup.sh            make one backup now; exit 0 only when it was written, read back and verified
-#   backup.sh --nightly  loop: one backup a day at BACKUP_HOUR (UTC, default 2), each in its own process
+#   backup.sh --nightly  loop: one backup a day at BACKUP_HOUR (UTC, default 2), each in its own
+#                        process, and once a month a restore check after it
 #   backup.sh --health   the container's healthcheck: fails when the last backup failed, when no
-#                        verified backup was made for BACKUP_HEALTH_MAX_AGE_HOURS (26), or when the
-#                        off-site copy is failing
+#                        verified backup was made for BACKUP_HEALTH_MAX_AGE_HOURS (26), when the
+#                        off-site copy is failing, when the last restore check failed, or when none
+#                        succeeded for BACKUP_RESTORE_CHECK_MAX_AGE_DAYS (40)
 #
 # A backup counts only after the dump is complete: pg_dump, gzip and openssl must each succeed,
 # and the encrypted file must decrypt, gunzip and end with pg_dump's "dump complete" line. A
@@ -26,7 +28,16 @@
 # Without BACKUP_COPY_CMD nothing leaves the server: the healthcheck ignores an earlier failed
 # copy and says no copy is made, and the next backup records the off-site state as "off".
 #
-# Status: $BACKUP_ROOT/status holds last-success, last-failure, offsite and restore-check.
+# Restore check: the first night of a month (UTC) whose backup succeeded also runs
+# restore-check.sh; one that failed is repeated every night until one passes, and a container
+# that was off on the first catches up on its first night. A check run by hand counts too.
+#
+# Status: $BACKUP_ROOT/status holds one line per file, "<epoch> <text>": started, last-success,
+# last-failure, offsite, restore-check (the last check), restore-check-ok (the last one that
+# passed) and restore-check-since (when the schedule first started; written once). The app reads
+# this folder and nothing else here (services.yml mounts it read-only in the web container), so
+# it and these files are world-readable: they hold times, file names and error texts, never a
+# secret or the output of BACKUP_COPY_CMD. Everything else stays readable by its owner only.
 # Restore: see restore.sh; prove a backup restores: restore-check.sh.
 set -u
 umask 077
@@ -38,6 +49,7 @@ PGPORT="${PGPORT:-5432}"
 DAILY_KEEP="${BACKUP_DAILY_KEEP:-30}"
 MONTHLY_KEEP="${BACKUP_MONTHLY_KEEP:-12}"
 mode="${1:-}"
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 log() { echo "[backup] $*"; }
 warn() { echo "[backup] $*" >&2; }
@@ -54,8 +66,34 @@ status_epoch() {
   fi
 }
 
+# A temporary file left by root (a check run by hand and killed) is removed first: this user owns
+# the folder, so it may remove the file but not write to it.
 record() { # file, text
-  mkdir -p "$STATUS" 2>/dev/null && printf '%s %s\n' "$(now_epoch)" "$2" > "$STATUS/$1.tmp" && mv "$STATUS/$1.tmp" "$STATUS/$1"
+  mkdir -p "$STATUS" 2>/dev/null && rm -f "$STATUS/$1.tmp" && printf '%s %s\n' "$(now_epoch)" "$2" > "$STATUS/$1.tmp" \
+    && chmod 644 "$STATUS/$1.tmp" && mv "$STATUS/$1.tmp" "$STATUS/$1"
+}
+
+# True when no restore check succeeded in this UTC month.
+restore_check_due() {
+  ok_month_at=$(status_epoch restore-check-ok)
+  [ "$ok_month_at" -eq 0 ] || [ "$(date -u -d "@$ok_month_at" +%Y%m)" != "$(date -u +%Y%m)" ]
+}
+
+# When the schedule first started. Written once: `started` is rewritten at every container start,
+# so counting from it would never call a server that restarts now and then overdue.
+note_restore_check_since() {
+  [ -e "$STATUS/restore-check-since" ] && return 0
+  since_tmp="$STATUS/restore-check-since.tmp"
+  rm -f "$since_tmp" && printf '%s monthly restore checks\n' "$(status_epoch started)" > "$since_tmp" && chmod 644 "$since_tmp" && mv "$since_tmp" "$STATUS/restore-check-since"
+}
+
+run_restore_check() {
+  sh "$here/restore-check.sh"
+  check_code=$?
+  [ "$check_code" -eq 0 ] && return 0
+  warn "restore check exited $check_code; it runs again after the next backup"
+  # restore-check.sh exits 1 after recording why; any other status means it was cut off.
+  [ "$check_code" -eq 1 ] || record restore-check "failed the restore check did not finish (exit $check_code)"
 }
 
 fail() {
@@ -87,6 +125,21 @@ health() {
     offsite_note="; no off-site copy is made (BACKUP_COPY_CMD is not set)"
   elif [ -f "$STATUS/offsite" ] && [ "$(cut -d' ' -f2 < "$STATUS/offsite")" = "failed" ]; then
     echo "the off-site copy is failing: $(cut -d' ' -f2- < "$STATUS/offsite")"
+    return 1
+  fi
+  if [ -f "$STATUS/restore-check" ] && [ "$(cut -d' ' -f2 < "$STATUS/restore-check")" != "ok" ]; then
+    echo "the last restore check failed: $(cut -d' ' -f3- < "$STATUS/restore-check")"
+    return 1
+  fi
+  # Counted from the last check that passed, else from when the schedule first started. A file
+  # that is there but cannot be read counts as 0, which is overdue.
+  check_since=""
+  for f in restore-check-ok restore-check-since; do
+    [ -z "$check_since" ] && [ -e "$STATUS/$f" ] && check_since=$(status_epoch "$f")
+  done
+  max_days="${BACKUP_RESTORE_CHECK_MAX_AGE_DAYS:-40}"
+  if [ -n "$check_since" ] && [ $((now - check_since)) -gt $((max_days * 86400)) ]; then
+    echo "no restore check has succeeded for over ${max_days} days"
     return 1
   fi
   if [ "$ok_at" -eq 0 ]; then echo "ok: waiting for the first nightly backup$offsite_note"; else echo "ok: $(cut -d' ' -f2- < "$STATUS/last-success")$offsite_note"; fi
@@ -182,7 +235,9 @@ run_backup() {
   require_settings || return 1
   require_tools pg_dump gzip openssl || return 1
   for d in "$ROOT" "$ROOT/daily" "$ROOT/monthly" "$STATUS"; do
-    mkdir -p "$d" && chmod 700 "$d" || { fail "cannot create $d"; return 1; }
+    # The app reads the status folder; the backups themselves are for their owner only.
+    perms=700; [ "$d" = "$STATUS" ] && perms=755
+    mkdir -p "$d" && chmod "$perms" "$d" || { fail "cannot create $d"; return 1; }
   done
   # Files are named to the second; a second backup within the same second waits for the next.
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -243,8 +298,13 @@ case "$mode" in
     # Refuse to start (the container restarts and shows it) rather than loop on a setup that cannot work.
     require_settings || exit 1
     require_tools pg_dump gzip openssl || exit 1
-    mkdir -p "$STATUS" && chmod 700 "$ROOT" "$STATUS" || { warn "cannot create $STATUS"; exit 1; }
+    mkdir -p "$STATUS" && chmod 700 "$ROOT" && chmod 755 "$STATUS" || { warn "cannot create $STATUS"; exit 1; }
+    # Files an earlier version wrote for their owner only.
+    for f in last-success last-failure offsite restore-check; do
+      [ ! -f "$STATUS/$f" ] || chmod 644 "$STATUS/$f" || { warn "cannot open $STATUS/$f to the app"; exit 1; }
+    done
     record started "nightly mode" || exit 1
+    note_restore_check_since || { warn "could not record under $STATUS"; exit 1; }
     log "nightly mode: daily at ${hour}:00 UTC, keeping ${DAILY_KEEP} daily and ${MONTHLY_KEEP} monthly"
     while true; do
       now=$(now_epoch)
@@ -255,6 +315,9 @@ case "$mode" in
       sh "$0"
       code=$?
       [ "$code" -eq 0 ] || warn "backup exited $code"
+      note_restore_check_since || warn "could not record under $STATUS"
+      # 3: the backup was made and verified, only its off-site copy failed.
+      if { [ "$code" -eq 0 ] || [ "$code" -eq 3 ]; } && restore_check_due; then run_restore_check; fi
     done
     ;;
   '')
