@@ -3,9 +3,12 @@ import { roundDivHalfAway } from "../decimal.js";
 import { OwnerId, PlanBucket } from "../enums.js";
 import { truncDiv } from "../months.js";
 import { CentsString } from "../wire.js";
+import { AcaSetting } from "./charges.js";
+import { schemaVersionOf, UnsupportedSchemaVersionError } from "./primitives.js";
 import { CohortMode, ParametricPreset, ReturnModelKind } from "./returnModel.js";
 import { StrategyKind } from "./strategy.js";
 import { TaxFilingStatus, TaxYearDetail } from "./tax.js";
+import { SimSummaryV1, YearTableV1 } from "./v1.js";
 
 /**
  * Result shapes (strategies-outputs-web §4.2 with seams C37, C43, C45, C46 and F9), stored in
@@ -38,9 +41,19 @@ export const NEVER_DEPLETED = -1;
 
 /**
  * The per-path series of `sim_run_series` (inputs §2.4, seams F9): ending wealth in today's cents,
- * the depletion year (−1 = never), and lifetime taxes and spending in today's cents.
+ * the depletion year (−1 = never), and lifetime taxes and spending in today's cents. Version 2 of
+ * the planner adds lifetime charges (IRMAA, the marketplace premium less its credit, state tax;
+ * federal tax stays in `lifetime_tax_real_cents`) and the pre-tax and HSA part of ending wealth.
+ * A run stored before them has no such series: absent, not 0.
  */
-export const SimRunSeriesKind = z.enum(["ending_real_cents", "depletion_year", "lifetime_tax_real_cents", "lifetime_spending_real_cents"]);
+export const SimRunSeriesKind = z.enum([
+  "ending_real_cents",
+  "depletion_year",
+  "lifetime_tax_real_cents",
+  "lifetime_spending_real_cents",
+  "lifetime_charges_real_cents",
+  "ending_deferred_real_cents",
+]);
 export type SimRunSeriesKind = z.infer<typeof SimRunSeriesKind>;
 /** `i64le`: signed 64-bit little-endian; `i16le`: signed 16-bit little-endian. */
 export const SeriesEncoding = z.enum(["i64le", "i16le"]);
@@ -50,13 +63,15 @@ export const SERIES_ENCODING: Readonly<Record<SimRunSeriesKind, SeriesEncoding>>
   depletion_year: "i16le",
   lifetime_tax_real_cents: "i64le",
   lifetime_spending_real_cents: "i64le",
+  lifetime_charges_real_cents: "i64le",
+  ending_deferred_real_cents: "i64le",
 };
 
 const Wealth5 = z.object({ p10: Cents, p25: Cents, p50: Cents, p75: Cents, p90: Cents, mean: Cents }).strict();
 
 export const SimSummary = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     /** The engine's effective count (inputs decision 25). */
     paths: z.number().int(),
     successPaths: z.number().int(),
@@ -79,7 +94,30 @@ export const SimSummary = z
       })
       .strict(),
     lifetimeSpendingRealP50: Cents,
+    /** Federal tax only; the charges are in `charges`. */
     lifetimeTaxesRealP50: Cents,
+    /**
+     * Ending wealth after the tax heirs would owe on pre-tax and HSA money at `heirTaxBp`
+     * (Phase 5 optimizers.md §2.1). Both are absent in a run stored before version 2.
+     */
+    endingAfterTaxReal: z.object({ p10: Cents, p50: Cents, p90: Cents, mean: Cents }).strict().optional(),
+    heirTaxBp: z.number().int().optional(),
+    /**
+     * Absent = not modelled (a run stored before version 2). The medians of the parts need not add
+     * up to the median of the total.
+     */
+    charges: z
+      .object({
+        irmaa: z.boolean(),
+        aca: AcaSetting,
+        stateTax: z.object({ state: z.string(), modelled: z.boolean(), ruleSet: z.string().optional() }).strict(),
+        lifetimeIrmaaRealP50: Cents,
+        lifetimeMarketplaceNetRealP50: Cents,
+        lifetimeStateTaxRealP50: Cents,
+        lifetimeTotalRealP50: Cents,
+      })
+      .strict()
+      .optional(),
     /** Absent when no path failed. */
     shortfallRealP50OfFailures: Cents.optional(),
     model: z
@@ -174,6 +212,47 @@ export const TaxedIncome = z
   .strict();
 export type TaxedIncome = z.infer<typeof TaxedIncome>;
 
+/**
+ * A year's charges beside federal tax (charges.md §10.1), nominal. `total` = the surcharges of
+ * everybody + `marketplacePremium` − `premiumTaxCredit` + `stateTax`.
+ */
+export const YearCharges = z
+  .object({
+    /** Surcharges per person; the standard premiums are part of healthcare spending. */
+    irmaaPartB: z.array(Cents),
+    irmaaPartD: z.array(Cents),
+    /** 0 to 5. */
+    irmaaTier: z.number().int(),
+    /** The income two years back that set the tier; absent when unknown. */
+    irmaaMagi: Cents.optional(),
+    marketplacePremium: Cents,
+    /** Positive; subtracted from the premium. */
+    premiumTaxCredit: Cents,
+    stateTax: Cents,
+    total: Cents,
+    /** Absent in a year with no covered month. */
+    aca: z
+      .object({
+        /** Months in which anybody is covered. */
+        months: z.number().int(),
+        /** Income as a share of the poverty guideline. */
+        povertyRatioBp: z.number().int(),
+        /** The applicable percentage; absent without a credit. */
+        applicableBp: z.number().int().optional(),
+        /** The income above which the credit ends; absent when the rule set has no such limit. */
+        magiLimit: Cents.optional(),
+      })
+      .strict()
+      .optional(),
+    /** Absent when no state module ran. */
+    state: z
+      .object({ code: z.string(), base: Cents, additions: Cents, socialSecuritySubtraction: Cents, retirementSubtraction: Cents, taxable: Cents })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type YearCharges = z.infer<typeof YearCharges>;
+
 export const YearRow = z
   .object({
     year: z.number().int(),
@@ -228,6 +307,8 @@ export const YearRow = z
     tax: TaxYearDetail,
     /** Absent in tables stored before the engine recorded it. */
     taxedIncome: TaxedIncome.optional(),
+    /** Absent = not modelled (a table stored before version 2). */
+    charges: YearCharges.optional(),
     surplusSaved: Cents,
     growth: Cents,
     ending: z
@@ -240,10 +321,10 @@ export const YearRow = z
      * before `spending.startMonth` are accumulation months (plan decision 7, seams C52; the Stage A
      * review's engine-01). `takeHome` is their income and benefits less their employee
      * contributions and payroll tax, `tax` the federal tax on that income alone; neither enters the
-     * year's cash: income + withdrawals = (tax − preStart.tax) + payroll + employee contributions +
-     * funded + surplus + preStart.takeHome.
+     * year's cash: income + withdrawals = (tax − preStart.tax) + (charges − preStart.charges) + payroll
+     * + employee contributions + funded + surplus + preStart.takeHome. `charges` are those of the same months.
      */
-    preStart: z.object({ takeHome: Cents, tax: Cents }).strict().optional(),
+    preStart: z.object({ takeHome: Cents, tax: Cents, charges: Cents.optional() }).strict().optional(),
   })
   .strict();
 export type YearRow = z.infer<typeof YearRow>;
@@ -253,7 +334,7 @@ export type YearTableAccount = z.infer<typeof YearTableAccount>;
 
 export const YearTable = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     pathIndex: z.number().int(),
     /** Historical model: "the path that starts in 1966". */
     historicalStartYear: z.number().int().optional(),
@@ -264,6 +345,35 @@ export const YearTable = z
   })
   .strict();
 export type YearTable = z.infer<typeof YearTable>;
+
+/**
+ * Reads a stored run summary of any known version as the current one (charges.md §10.4). Version 1
+ * gains nothing: `charges` and `endingAfterTaxReal` stay absent, which says "not modelled".
+ */
+export function upgradeSimSummary(raw: unknown): SimSummary {
+  const version = schemaVersionOf(raw);
+  switch (version) {
+    case 1:
+      return SimSummary.parse({ ...SimSummaryV1.parse(raw), schemaVersion: 2 });
+    case 2:
+      return SimSummary.parse(raw);
+    default:
+      throw new UnsupportedSchemaVersionError("SimSummary", version);
+  }
+}
+
+/** Reads a stored year table of any known version as the current one; the rows of version 1 have no `charges`. */
+export function upgradeYearTable(raw: unknown): YearTable {
+  const version = schemaVersionOf(raw);
+  switch (version) {
+    case 1:
+      return YearTable.parse({ ...YearTableV1.parse(raw), schemaVersion: 2 });
+    case 2:
+      return YearTable.parse(raw);
+    default:
+      throw new UnsupportedSchemaVersionError("YearTable", version);
+  }
+}
 
 // ---- Pure helpers on the stored shapes (strategies-outputs-web §3.9 to §3.11, seams C43, C44) ----
 // Outside the engine every ratio computed from cents truncates (C44, `truncDiv`), and the today's-
@@ -363,7 +473,7 @@ export interface DeflateYearRowOptions {
  * figure, so a percentile table still ends at the reported percentile) and every other total is
  * the deflated total. A group whose nominal parts sum to its nominal total is kept summing with
  * `addUp`: income, spending funded, withdrawals and RMDs by account and by bucket, the federal tax
- * and income tax, taxable income, the parts of adjusted gross income, and the ending balances. Growth is the plug of the roll-forward
+ * and income tax, taxable income, the parts of adjusted gross income, the charges, and the ending balances. Growth is the plug of the roll-forward
  * in today's dollars, `totalReal − (start + contributions + surplus saved − withdrawals)`, so the
  * row adds up in both units. Rates, ages, flags, events and the price levels are copied.
  */
@@ -498,6 +608,42 @@ export function deflateYearRow(row: YearRow, options: DeflateYearRowOptions = {}
     for (const [i, k] of keys.entries()) taxedIncome[k] = parts[i]!.toString();
   }
 
+  // Charges: total = the surcharges + premium − credit + state tax.
+  let charges: YearCharges | undefined;
+  if (row.charges !== undefined) {
+    const ch = row.charges;
+    const n = ch.irmaaPartB.length;
+    const total = flowOf(ch.total);
+    const parts = strings(
+      group(ch.total, total, [...ch.irmaaPartB, ...ch.irmaaPartD, ch.marketplacePremium, (-BigInt(ch.premiumTaxCredit)).toString(), ch.stateTax], flowOf),
+    );
+    const rest = n + ch.irmaaPartD.length;
+    charges = {
+      irmaaPartB: parts.slice(0, n),
+      irmaaPartD: parts.slice(n, rest),
+      irmaaTier: ch.irmaaTier,
+      // The income of two years back at this year's price level, the level its thresholds are in.
+      ...(ch.irmaaMagi === undefined ? {} : { irmaaMagi: flow(ch.irmaaMagi) }),
+      marketplacePremium: parts[rest]!,
+      premiumTaxCredit: (-BigInt(parts[rest + 1]!)).toString(),
+      stateTax: parts[rest + 2]!,
+      total: total.toString(),
+      ...(ch.aca === undefined ? {} : { aca: { ...ch.aca, ...(ch.aca.magiLimit === undefined ? {} : { magiLimit: flow(ch.aca.magiLimit) }) } }),
+      ...(ch.state === undefined
+        ? {}
+        : {
+            state: {
+              code: ch.state.code,
+              base: flow(ch.state.base),
+              additions: flow(ch.state.additions),
+              socialSecuritySubtraction: flow(ch.state.socialSecuritySubtraction),
+              retirementSubtraction: flow(ch.state.retirementSubtraction),
+              taxable: flow(ch.state.taxable),
+            },
+          }),
+    };
+  }
+
   // Ending balances: the total is the engine's own today's-dollars figure.
   const en = row.ending;
   const totalReal = BigInt(en.totalReal);
@@ -542,11 +688,18 @@ export function deflateYearRow(row: YearRow, options: DeflateYearRowOptions = {}
     },
     tax,
     ...(taxedIncome === undefined ? {} : { taxedIncome }),
+    ...(charges === undefined ? {} : { charges }),
     surplusSaved: surplusSaved.toString(),
     growth: growth.toString(),
     ending,
     failed: row.failed,
-    ...(row.preStart === undefined ? {} : { preStart: { takeHome: flow(row.preStart.takeHome), tax: flow(row.preStart.tax) } }),
+    ...(row.preStart === undefined ? {} : {
+          preStart: {
+            takeHome: flow(row.preStart.takeHome),
+            tax: flow(row.preStart.tax),
+            ...(row.preStart.charges === undefined ? {} : { charges: flow(row.preStart.charges) }),
+          },
+        }),
   };
 }
 

@@ -274,6 +274,21 @@ describe("the run-settings form (§5.4, plan decisions 6 and 7)", () => {
     ]);
   });
 
+  it("the Phase 5 settings the form does not show are kept from the base", () => {
+    const base = RunSettings.parse({
+      ...defaultRunSettings(),
+      withdrawalOrder: { kind: "bracket_fill", bracket: 1 },
+      charges: { aca: "off", taborRateCutBp: 15 },
+      conversions: { kind: "fill", irmaaTier: 0 },
+      returnShift: { stocksBp: -100, bondsBp: 0, billsBp: 0 },
+      wealth: { heirTaxBp: 1200 },
+    });
+    expect(parseRunSettingsForm({ ...runSettingsForm(META, base), cashReserve: "10,000" }, base, META)).toEqual({
+      ok: true,
+      settings: { ...base, withdrawalOrder: { kind: "bracket_fill", bracket: 1, cashReserveCents: "1000000" } },
+    });
+  });
+
   it("strategies: the chosen kind from its fields, the others keep their defaults; a typed reserve in dollars", () => {
     const base = defaultRunSettings();
     const form = runSettingsForm(META, base);

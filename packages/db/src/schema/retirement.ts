@@ -4,11 +4,12 @@ import { user } from "./auth.js";
 import { job } from "./sources.js";
 
 /**
- * Phase 4: the retirement planner's five tables (docs/design/phase-4/inputs-and-data.md §2.1 to
- * §2.4, with seams.md C46 and F9). The household profile and its stored baseline are one
+ * The retirement planner's six tables: Phase 4's five (docs/design/phase-4/inputs-and-data.md §2.1
+ * to §2.4, with seams.md C46 and F9) and Phase 5's `plan_study` (docs/design/phase-5/optimizers.md
+ * §6). The household profile and its stored baseline are one
  * singleton row of JSON documents; a scenario is a minimal merge patch over the profile plus its
  * own run settings; a run stores its frozen input with its hash, the versions and seed it ran
- * under, its progress and its results (summary and fan chart as JSON, four per-path series as
+ * under, its progress and its results (summary and fan chart as JSON, the per-path series as
  * little-endian integers, seven percentile year tables). The documents are versioned, strict and
  * hold no floats and no nulls; the services parse them with the shared schemas on every read.
  * Text columns mirror the enums of `packages/shared` (the mirror test in `retirement.test.ts`).
@@ -16,8 +17,20 @@ import { job } from "./sources.js";
 
 /** `sim_run.status` (shared `SimRunStatus`). */
 export const SIM_RUN_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;
-/** `sim_run_series.kind` (shared `SimRunSeriesKind`): ending wealth and lifetime taxes and spending in today's cents, the depletion year. */
-export const SIM_RUN_SERIES_KINDS = ["ending_real_cents", "depletion_year", "lifetime_tax_real_cents", "lifetime_spending_real_cents"] as const;
+/**
+ * `sim_run_series.kind` (shared `SimRunSeriesKind`): ending wealth, lifetime federal taxes, spending
+ * and other charges and the pre-tax and HSA part of ending wealth in today's cents; the depletion year.
+ */
+export const SIM_RUN_SERIES_KINDS = [
+  "ending_real_cents",
+  "depletion_year",
+  "lifetime_tax_real_cents",
+  "lifetime_spending_real_cents",
+  "lifetime_charges_real_cents",
+  "ending_deferred_real_cents",
+] as const;
+/** `plan_study.kind` (shared `StudyKind`). */
+export const STUDY_KINDS = ["withdrawal_order", "roth_conversion", "claiming", "safe_spending", "earliest_retirement", "sensitivity"] as const;
 /** `sim_run_series.encoding` (shared `SeriesEncoding`): signed 64-bit or 16-bit integers, little-endian, path 0 first. */
 export const SERIES_ENCODINGS = ["i64le", "i16le"] as const;
 /** `sim_run.return_model`, a copy of `input.settings.returnModel.kind` for lists (shared `ReturnModelKind`; no database CHECK). */
@@ -191,8 +204,8 @@ export const simRun = pgTable(
 );
 
 /**
- * One value per path of a finished run, in path order: ending wealth, lifetime taxes and lifetime
- * spending in today's cents (`i64le`, 8 bytes each), and the calendar year the plan ran out
+ * One value per path of a finished run, in path order: ending wealth, lifetime taxes, lifetime
+ * spending, lifetime charges and the untaxed (pre-tax and HSA) part of ending wealth in today's cents (`i64le`, 8 bytes each), and the calendar year the plan ran out
  * (`depletion_year`, `i16le`, 2 bytes each, −1 = never; seams C46). `count` = `sim_run.paths`.
  */
 export const simRunSeries = pgTable(
@@ -209,10 +222,10 @@ export const simRunSeries = pgTable(
   },
   (t) => [
     primaryKey({ name: "sim_run_series_pk", columns: [t.runId, t.kind] }),
-    check("sim_run_series_kind_check", sql`"kind" IN ('ending_real_cents', 'depletion_year', 'lifetime_tax_real_cents', 'lifetime_spending_real_cents')`),
+    check("sim_run_series_kind_check", sql`"kind" IN ('ending_real_cents', 'depletion_year', 'lifetime_tax_real_cents', 'lifetime_spending_real_cents', 'lifetime_charges_real_cents', 'ending_deferred_real_cents')`),
     check(
       "sim_run_series_shape",
-      sql`("kind" IN ('ending_real_cents', 'lifetime_tax_real_cents', 'lifetime_spending_real_cents') AND "encoding" = 'i64le' AND octet_length("data") = 8 * "count") OR ("kind" = 'depletion_year' AND "encoding" = 'i16le' AND octet_length("data") = 2 * "count")`,
+      sql`("kind" IN ('ending_real_cents', 'lifetime_tax_real_cents', 'lifetime_spending_real_cents', 'lifetime_charges_real_cents', 'ending_deferred_real_cents') AND "encoding" = 'i64le' AND octet_length("data") = 8 * "count") OR ("kind" = 'depletion_year' AND "encoding" = 'i16le' AND octet_length("data") = 2 * "count")`,
     ),
   ],
 );
@@ -246,5 +259,75 @@ export const simRunPath = pgTable(
     check("sim_run_path_percentile_check", sql`"percentile" BETWEEN 1 AND 99`),
     check("sim_run_path_index_check", sql`"path_index" >= 0 AND "rank" >= 0`),
     check("sim_run_path_year_table_object", sql`jsonb_typeof("year_table") = 'object'`),
+  ],
+);
+
+/**
+ * One study of a scenario (docs/design/phase-5/optimizers.md §6): a question (`kind`), its frozen
+ * input (`StudyInput`: the scenario as resolved, and what the resolver needs to resolve a changed
+ * one), progress in simulated paths, and once `done` the `StudyResult`. At most one study is queued
+ * or running for the whole household (`plan_study_active_idx`). `paths_total` is a budget that may
+ * rise once the search knows what it needs, so it does not bound `paths_done`.
+ */
+export const planStudy = pgTable(
+  "plan_study",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scenarioId: uuid("scenario_id")
+      .notNull()
+      .references(() => scenario.id, { onDelete: "cascade" }),
+    /** The scenario's name when the input was frozen. */
+    scenarioName: text("scenario_name").notNull(),
+    jobId: uuid("job_id").references(() => job.id, { onDelete: "set null" }),
+    kind: text("kind", { enum: STUDY_KINDS }).notNull(),
+    status: text("status", { enum: SIM_RUN_STATUSES }).notNull().default("queued"),
+    cancelRequested: boolean("cancel_requested").notNull().default(false),
+    /** `StudyInput`. */
+    input: jsonb("input").$type<StoredDoc>().notNull(),
+    /** SHA-256 of the question and the inputs it rests on, without the request date: 64 lower-case hex digits. */
+    studyHash: text("study_hash").notNull(),
+    /** `input.base.settings.seed`, 0 to 4294967295. */
+    seed: bigint("seed", { mode: "number" }).notNull(),
+    /** `input.base.data.version`. */
+    dataVersion: text("data_version").notNull(),
+    /** Stamped by the worker when it starts the study. */
+    engineVersion: text("engine_version"),
+    /** `input.base.meta.asOf`. */
+    baselineAsOf: date("baseline_as_of").notNull(),
+    profileRevision: integer("profile_revision").notNull(),
+    scenarioRevision: integer("scenario_revision").notNull(),
+    /** Simulated paths over all candidates: the budget and what is done (counts). */
+    pathsTotal: integer("paths_total").notNull().default(0),
+    pathsDone: integer("paths_done").notNull().default(0),
+    /** Shared `StudyStage`, for the progress line. */
+    stage: text("stage"),
+    /** The last progress write. */
+    progressAt: timestamp("progress_at", { withTimezone: true }),
+    /** `StudyResult`, cents as strings. */
+    result: jsonb("result").$type<StoredDoc>(),
+    errorCode: text("error_code"),
+    /** Sanitized, at most 500 characters. */
+    errorMessage: text("error_message"),
+    /** Milliseconds. */
+    durationMs: integer("duration_ms"),
+    createdBy: uuid("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("plan_study_scenario_idx").on(t.scenarioId, t.kind, t.createdAt.desc()),
+    index("plan_study_hash_idx").on(t.studyHash),
+    uniqueIndex("plan_study_active_idx").on(sql`(true)`).where(sql`"status" IN ('queued', 'running')`),
+    check("plan_study_kind_check", sql`"kind" IN ('withdrawal_order', 'roth_conversion', 'claiming', 'safe_spending', 'earliest_retirement', 'sensitivity')`),
+    check("plan_study_status_check", sql`"status" IN ('queued', 'running', 'done', 'failed', 'cancelled')`),
+    check("plan_study_seed_check", sql`"seed" >= 0 AND "seed" <= 4294967295`),
+    check("plan_study_paths_check", sql`"paths_total" >= 0 AND "paths_done" >= 0`),
+    check("plan_study_input_object", sql`jsonb_typeof("input") = 'object'`),
+    check("plan_study_result_object", sql`"result" IS NULL OR jsonb_typeof("result") = 'object'`),
+    check("plan_study_hash_shape", sql`"study_hash" ~ '^[0-9a-f]{64}$'`),
+    check("plan_study_error_message_length", sql`"error_message" IS NULL OR char_length("error_message") <= 500`),
+    check("plan_study_done_shape", sql`"status" <> 'done' OR ("result" IS NOT NULL AND "engine_version" IS NOT NULL AND "finished_at" IS NOT NULL)`),
+    check("plan_study_failed_shape", sql`"status" <> 'failed' OR "error_code" IS NOT NULL`),
   ],
 );

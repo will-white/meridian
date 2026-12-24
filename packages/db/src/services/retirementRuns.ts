@@ -10,9 +10,12 @@ import {
   rankIndex,
   rankPaths,
   sanitizeText,
-  SimInput,
+  type SimInput,
   SimSummary,
   STORED_PERCENTILES,
+  upgradeSimInput,
+  upgradeSimSummary,
+  upgradeYearTable,
   YearTable,
   type BaselineChange,
   type PlannerEnv,
@@ -62,7 +65,7 @@ import {
  *   enqueue its job with a per-run key.
  * - The job's side: `beginSimRun` (claim; a run whose cancellation was asked is cancelled
  *   instead), `reportSimProgress` (the heartbeat; answers whether to stop), `completeSimRun`
- *   (summary, fan, the four series and the seven stored tables, written with the status flip),
+ *   (summary, fan, the series and the seven stored tables, written with the status flip),
  *   `failSimRun`, `cancelSimRun`. Each is conditional on the run still being active, so a second
  *   delivery or a late result writes nothing; each finishing transaction prunes (`pruneSimRuns`).
  * - The API's side: `requestCancel`, `listRuns`, `getRun`, `getRunInput`, `getRunPath` (a stored
@@ -243,6 +246,9 @@ export interface SimRunResult {
   /** F9's two series, stored when given. */
   lifetimeTaxRealCents?: BigInt64Array | undefined;
   lifetimeSpendingRealCents?: BigInt64Array | undefined;
+  /** Phase 5's two series, stored when given. */
+  lifetimeChargesRealCents?: BigInt64Array | undefined;
+  endingDeferredRealCents?: BigInt64Array | undefined;
   summary: SimSummary;
   fan: FanSeries;
   warnings: ReadonlyArray<{ code: string; message: string }>;
@@ -284,6 +290,8 @@ function resultRows(runId: string, result: SimRunResult) {
   checkSeries("depletionYear", result.depletionYear, paths);
   checkSeries("lifetimeTaxRealCents", result.lifetimeTaxRealCents, paths);
   checkSeries("lifetimeSpendingRealCents", result.lifetimeSpendingRealCents, paths);
+  checkSeries("lifetimeChargesRealCents", result.lifetimeChargesRealCents, paths);
+  checkSeries("endingDeferredRealCents", result.endingDeferredRealCents, paths);
   const summary = SimSummary.safeParse(result.summary);
   if (!summary.success) throw new SimRunResultError(`the summary does not parse: ${summary.error.issues[0]?.message ?? ""}`);
   if (summary.data.paths !== paths || summary.data.successPaths !== result.successPaths) {
@@ -299,6 +307,8 @@ function resultRows(runId: string, result: SimRunResult) {
   const lifetime: Array<[SimRunSeriesKind, BigInt64Array | undefined]> = [
     ["lifetime_tax_real_cents", result.lifetimeTaxRealCents],
     ["lifetime_spending_real_cents", result.lifetimeSpendingRealCents],
+    ["lifetime_charges_real_cents", result.lifetimeChargesRealCents],
+    ["ending_deferred_real_cents", result.endingDeferredRealCents],
   ];
   for (const [kind, values] of lifetime) if (values !== undefined) series.push({ runId, kind, encoding: "i64le", count: paths, data: encodeI64le(values) });
 
@@ -593,18 +603,18 @@ export async function getRun(db: DbOrTx, runId: string, q: PlannerQuery): Promis
   const percentiles = await db.select({ percentile: simRunPath.percentile }).from(simRunPath).where(eq(simRunPath.runId, runId)).orderBy(asc(simRunPath.percentile));
   return {
     ...view,
-    summary: stored?.summary == null ? null : SimSummary.parse(stored.summary),
+    summary: stored?.summary == null ? null : upgradeSimSummary(stored.summary),
     fan: stored?.fan == null ? null : FanSeries.parse(stored.fan),
     warnings: (stored?.warnings ?? []).map((w) => ({ code: w.code, message: w.message })),
     storedPercentiles: percentiles.map((p) => p.percentile),
   };
 }
 
-/** Route 17: the frozen input as stored. */
+/** Route 17: the frozen input, a stored version 1 read as version 2 (every charge off). */
 export async function getRunInput(db: DbOrTx, runId: string): Promise<SimInput> {
   const [row] = await db.select({ input: simRun.input }).from(simRun).where(eq(simRun.id, runId));
   if (row === undefined) throw new PlanError(404, "not_found", "That run does not exist");
-  return SimInput.parse(row.input);
+  return upgradeSimInput(row.input);
 }
 
 /** One path simulated alone (the engine's `simulatePath`, L5): what `getRunPath` needs of the engine. */
@@ -644,7 +654,7 @@ export async function getRunPath(db: DbOrTx, runId: string, percentile: number, 
       source: "stored",
       endingRealCents: stored.endingRealCents.toString(),
       depletionYear: stored.depletionYear,
-      table: YearTable.parse(stored.yearTable),
+      table: upgradeYearTable(stored.yearTable),
     };
   }
 
@@ -666,7 +676,7 @@ export async function getRunPath(db: DbOrTx, runId: string, percentile: number, 
   const k = order[rank]!;
 
   const [row] = await db.select({ input: simRun.input }).from(simRun).where(eq(simRun.id, runId));
-  const result = q.engine.simulatePath(SimInput.parse(row!.input), k);
+  const result = q.engine.simulatePath(upgradeSimInput(row!.input), k);
   if (result.pathIndex !== k || result.endingRealCents !== ending[k] || result.depletionYear !== depletion[k]) {
     throw new PlanError(409, "not_reproducible", `Path ${k} re-simulated does not match the stored run; run the scenario again`);
   }

@@ -38,7 +38,7 @@ export function fakeYearTable(k: number, endingRealCents: bigint = FAKE_ENDINGS[
   const first = { ...exampleYearRow(), year: 2026 };
   const second = exampleYearRow();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     pathIndex: k,
     deathYears: [2070],
     accounts: [{ id: "roth", name: "Roth IRA", bucket: "roth", owner: "p1" }],

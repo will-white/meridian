@@ -480,8 +480,8 @@ function parseStrategy(kind: StrategyKind, f: StrategyFields, errors: FieldError
 
 /**
  * The form as `RunSettings` (§5.4): integers only, checked with the shared schema. What the form
- * does not show is kept from `base` (the asset map, the yield overrides and other tax settings, a
- * fixed test model). The paths of the historical model are kept as they are: it reports its own
+ * does not show is kept from `base` (the asset map, the yield overrides and other tax settings, the
+ * withdrawal order, the charges, the conversion rule, a fixed test model). The paths of the historical model are kept as they are: it reports its own
  * count.
  */
 export function parseRunSettingsForm(
@@ -534,7 +534,7 @@ export function parseRunSettingsForm(
     returnModel,
     portfolio: { ...base.portfolio, taxableRebalance: form.taxableRebalance },
     strategy,
-    withdrawalOrder: { kind: "default", cashReserveCents: (reserve ?? 0n).toString() },
+    withdrawalOrder: { ...base.withdrawalOrder, cashReserveCents: (reserve ?? 0n).toString() },
     taxRuleSet: form.taxRuleSet,
     tax: { ...base.tax, includePayrollTax: form.includePayrollTax },
   });

@@ -226,6 +226,7 @@ function profile(patch: Partial<ProfileResponse> = {}): ProfileResponse {
     exists: true,
     revision: 3,
     doc: RetirementProfileDoc.parse(fixtureProfileDoc()),
+    storedSchemaVersion: 2,
     updatedAt: "2026-11-08T00:00:00.000Z",
     baseline: fixtureBaseline(),
     baselineStored: true,

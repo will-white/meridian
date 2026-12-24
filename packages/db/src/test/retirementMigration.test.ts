@@ -1,14 +1,15 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { job, planProfile, scenario, simRun, simRunPath, simRunSeries } from "../schema/index.js";
+import { job, planProfile, planStudy, scenario, simRun, simRunPath, simRunSeries } from "../schema/index.js";
 import { driverError } from "../services/driverError.js";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "./db.js";
 
 /**
- * Inputs-and-data §7 case 19: the constraints of migration `phase4_retirement` (the planner's five
+ * The planner's migrations. Inputs-and-data §7 case 19: the constraints of migration `phase4_retirement` (the planner's five
  * tables, inputs §2.1 to §2.4 with seams C46 and F9), each verified by an insert or update that
  * must fail and name it; one valid row per table is accepted; deleting a scenario removes its runs,
- * series and path rows.
+ * series and path rows. Then `phase5_studies`: two more series kinds and the table `plan_study`
+ * (Phase 5 optimizers.md §6).
  */
 
 /** A refused query rejects with Postgres's own error, which names the constraint (drizzle-orm wraps it, see driverError). */
@@ -20,7 +21,7 @@ const refused = (query: PromiseLike<unknown>): Promise<unknown> =>
 const PLANNER_TABLES = ["plan_profile", "scenario", "sim_run", "sim_run_series", "sim_run_path"] as const;
 const HASH = "a".repeat(64);
 
-describe.skipIf(!TEST_DATABASE_URL)("migration phase4_retirement", () => {
+describe.skipIf(!TEST_DATABASE_URL)("migrations phase4_retirement and phase5_studies", () => {
   let t: TestDb;
   let scenarioId: string;
 
@@ -142,6 +143,8 @@ describe.skipIf(!TEST_DATABASE_URL)("migration phase4_retirement", () => {
       { runId: r!.id, kind: "depletion_year", encoding: "i16le", count: 10, data: bytes(20) },
       { runId: r!.id, kind: "lifetime_tax_real_cents", encoding: "i64le", count: 10, data: bytes(80) },
       { runId: r!.id, kind: "lifetime_spending_real_cents", encoding: "i64le", count: 10, data: bytes(80) },
+      { runId: r!.id, kind: "lifetime_charges_real_cents", encoding: "i64le", count: 10, data: bytes(80) },
+      { runId: r!.id, kind: "ending_deferred_real_cents", encoding: "i64le", count: 10, data: bytes(80) },
     ]);
     const [stored] = await t.db.select({ data: simRunSeries.data }).from(simRunSeries).where(eq(simRunSeries.kind, "ending_real_cents"));
     expect(stored!.data).toBeInstanceOf(Uint8Array);
@@ -161,6 +164,10 @@ describe.skipIf(!TEST_DATABASE_URL)("migration phase4_retirement", () => {
     await expect(refused(series({ data: bytes(20) }))).rejects.toThrow(/sim_run_series_shape/);
     await expect(refused(series({ encoding: "i16le", data: bytes(20) }))).rejects.toThrow(/sim_run_series_shape/);
     await expect(refused(series({ kind: "lifetime_tax_real_cents", data: bytes(81) }))).rejects.toThrow(/sim_run_series_shape/);
+    for (const kind of ["lifetime_charges_real_cents", "ending_deferred_real_cents"] as const) {
+      await expect(refused(series({ kind, data: bytes(79) }))).rejects.toThrow(/sim_run_series_shape/);
+      await expect(refused(series({ kind, encoding: "i16le", data: bytes(20) }))).rejects.toThrow(/sim_run_series_shape/);
+    }
     await expect(refused(series({ kind: "depletion_year", encoding: "i16le", data: bytes(80) }))).rejects.toThrow(/sim_run_series_shape/);
     await expect(refused(series({ kind: "depletion_year", encoding: "i64le", data: bytes(80) }))).rejects.toThrow(/sim_run_series_shape/);
     await expect(refused(t.db.execute(sql`insert into "sim_run_series" ("run_id", "kind", "encoding", "count", "data") values (${other!.id}, 'depletion_year', 'i8', 2, '\\x0000'::bytea)`))).rejects.toThrow(
@@ -182,13 +189,57 @@ describe.skipIf(!TEST_DATABASE_URL)("migration phase4_retirement", () => {
     await expect(refused(t.db.insert(simRunPath).values(path({ percentile: 60, yearTable: sql`'[]'::jsonb` as never })))).rejects.toThrow(/sim_run_path_year_table_object/);
   });
 
+  it("plan_study: one active study in the household, the kinds, the done and failed shapes, the ranges", async () => {
+    const [other] = await t.db.insert(scenario).values({ name: "Studied too", settings: {} }).returning();
+    const study = (o: Partial<typeof planStudy.$inferInsert> = {}) => ({
+      scenarioId,
+      scenarioName: "Base plan",
+      kind: "claiming" as const,
+      input: { schemaVersion: 1 },
+      studyHash: HASH,
+      seed: 1,
+      dataVersion: "2026.11.1",
+      baselineAsOf: "2026-10-13",
+      profileRevision: 1,
+      scenarioRevision: 1,
+      ...o,
+    });
+    const finished = { status: "done" as const, result: { schemaVersion: 1 }, engineVersion: "2.0.0", finishedAt: new Date() };
+    const [first] = await t.db.insert(planStudy).values(study()).returning();
+    expect(first).toMatchObject({ status: "queued", cancelRequested: false, pathsTotal: 0, pathsDone: 0, stage: null, result: null, engineVersion: null, jobId: null });
+
+    // Of any scenario and any kind.
+    await expect(refused(t.db.insert(planStudy).values(study({ scenarioId: other!.id, kind: "sensitivity" })))).rejects.toThrow(/plan_study_active_idx/);
+    await expect(refused(t.db.insert(planStudy).values(study({ scenarioId: other!.id, status: "running" })))).rejects.toThrow(/plan_study_active_idx/);
+
+    for (const missing of [{ result: null }, { engineVersion: null }, { finishedAt: null }]) {
+      await expect(refused(t.db.update(planStudy).set({ ...finished, ...missing }).where(eq(planStudy.id, first!.id)))).rejects.toThrow(/plan_study_done_shape/);
+    }
+    // The budget may be passed or not used up.
+    await t.db.update(planStudy).set({ ...finished, pathsTotal: 100, pathsDone: 120 }).where(eq(planStudy.id, first!.id));
+
+    const [second] = await t.db.insert(planStudy).values(study({ scenarioId: other!.id, kind: "safe_spending", seed: 4294967295 })).returning();
+    await expect(refused(t.db.update(planStudy).set({ status: "failed" }).where(eq(planStudy.id, second!.id)))).rejects.toThrow(/plan_study_failed_shape/);
+    await t.db.update(planStudy).set({ status: "failed", errorCode: "timeout" }).where(eq(planStudy.id, second!.id));
+
+    const cancelled = (o: Partial<typeof planStudy.$inferInsert>) => t.db.insert(planStudy).values(study({ status: "cancelled", ...o }));
+    await expect(refused(cancelled({ kind: "asset_mix" as never }))).rejects.toThrow(/plan_study_kind_check/);
+    await expect(refused(cancelled({ status: "paused" as never }))).rejects.toThrow(/plan_study_status_check/);
+    await expect(refused(cancelled({ seed: -1 }))).rejects.toThrow(/plan_study_seed_check/);
+    await expect(refused(cancelled({ pathsTotal: -1 }))).rejects.toThrow(/plan_study_paths_check/);
+    await expect(refused(cancelled({ input: sql`'[]'::jsonb` as never }))).rejects.toThrow(/plan_study_input_object/);
+    await expect(refused(cancelled({ result: sql`'[]'::jsonb` as never }))).rejects.toThrow(/plan_study_result_object/);
+    await expect(refused(cancelled({ studyHash: "abc" }))).rejects.toThrow(/plan_study_hash_shape/);
+    await expect(refused(cancelled({ errorMessage: "x".repeat(501) }))).rejects.toThrow(/plan_study_error_message_length/);
+  });
+
   it("deleting a scenario removes its runs, series and path rows, and nothing of another scenario", async () => {
     const count = async (table: "sim_run" | "sim_run_series" | "sim_run_path") => {
       const [row] = await t.db.execute<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`);
       return row!.n;
     };
     const [r] = await t.db.select({ id: simRun.id }).from(simRun).where(eq(simRun.status, "done"));
-    expect([await count("sim_run_series"), await count("sim_run_path")]).toEqual([4, 2]);
+    expect([await count("sim_run_series"), await count("sim_run_path")]).toEqual([6, 2]);
     const ownRuns = (await t.db.select({ id: simRun.id }).from(simRun).where(eq(simRun.scenarioId, scenarioId))).length;
     const allRuns = await count("sim_run");
     expect(ownRuns).toBeGreaterThan(1);
@@ -199,6 +250,8 @@ describe.skipIf(!TEST_DATABASE_URL)("migration phase4_retirement", () => {
     expect(await count("sim_run")).toBe(allRuns - ownRuns);
     expect(await count("sim_run_series")).toBe(0);
     expect(await count("sim_run_path")).toBe(0);
+    // Its study went with it; the other scenario's stays.
+    expect((await t.db.select({ kind: planStudy.kind }).from(planStudy)).map((s) => s.kind)).toEqual(["safe_spending"]);
     expect(await t.db.select().from(simRun).where(eq(simRun.id, r!.id))).toEqual([]);
   });
 });

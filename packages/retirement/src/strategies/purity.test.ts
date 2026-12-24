@@ -34,8 +34,8 @@ function household(strategy: StrategyConfigInput) {
         phases: [{ fromYear: 2040, multiplierBp: 9000 }],
         goals: [{ id: "roof", name: "roof", year: 2030, amountCents: "2000000", dollars: "today" }],
         healthcare: [
-          { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "500000", realGrowthBp: 100, inBase: false },
-          { personId: "p2", preMedicareAnnualCents: "900000", preMedicareFrom: "2027-01", medicareFrom: "2028-06", medicareAnnualCents: "500000", realGrowthBp: 100, inBase: true },
+          { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "500000", realGrowthBp: 100, inBase: false, medicarePartD: true },
+          { personId: "p2", preMedicareAnnualCents: "900000", preMedicareFrom: "2027-01", medicareFrom: "2028-06", medicareAnnualCents: "500000", realGrowthBp: 100, inBase: true, medicarePartD: true },
         ],
         longTermCare: [{ personId: "p2", reserveCents: "10000000", lastYears: 2 }],
       },

@@ -151,4 +151,13 @@ One section per lane; each lane writes only in its own.
 
 ### Lane B
 
+**B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.
+
+- *What a saved plan does.* Profiles and settings upgrade with every charge on; a frozen input upgrades with every charge off. All reads of stored runs go through the upgrades, the worker's included, and write nothing back. A scenario saved unchanged after the update writes no history entry.
+- *The upgraded r1 to r4 inputs* equal the scenario builders and the upgraded version 1 files. No expected figure of R1 to R4 and no golden digest changed.
+- *Resolver.* It writes the version 2 fields: the returns of the two years before the plan, other household members, Part D, and quotes with the enrolled premium filled in. The new warnings, `enrollment: "at_retirement"`, the synthetic Roth account for conversion rules and the check that a schedule and a rule are not both present belong to B2 and are not there yet.
+- *Different from the design documents.* `STATE_TAX_MODULES` maps a state to its name, its rule sets and which of them are disputed, not to a bare list. A study candidate nests its figures under `score`. `ProfileResponse` has a new field, `storedSchemaVersion`: below 2, the saved profile has not been saved since the update, and the web can show the notice of decision 4 (C4).
+- *Two repairs in the web beyond the listed literals*, because version 2 would have lost data or words there: `parseRunSettingsForm` keeps the saved withdrawal order instead of writing `default`, and the scenario history reads settings stored in version 1.
+- *Until the later steps.* The worker does not know `retirement.study` and fails such a job (B5); nothing creates one yet. A run stores the two new series only when the engine's result has them (lane A, then the worker). Settings that the engine does not implement yet, charges included, are accepted and ignored.
+
 ### Lane C

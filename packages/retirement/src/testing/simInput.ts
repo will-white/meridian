@@ -7,12 +7,14 @@
  * Defaults: a plan from January 2027 (`firstYearMonths` 12) to the last person's fixed life
  * expectancy; one person `p1` born January 1962, retired before the plan starts, fixed age 95; one
  * cash account of 0; no income, Social Security, contributions or conversions; spending 0 from the
- * plan start; the default run settings with the fixed model at 0% everywhere; the engine's data
- * version. Like the resolver (seams C24), the builder adds `synthetic:cash` (balance 0) when the
- * accounts it is given include no taxable or cash account.
+ * plan start; the default run settings with the fixed model at 0% everywhere and every charge off
+ * (IRMAA, marketplace, state tax; `charges` turns them on); the engine's data version. Like the
+ * resolver (seams C24), the builder adds `synthetic:cash` (balance 0) when the accounts it is given
+ * include no taxable or cash account.
  */
 
 import {
+  type ChargesSettingsInput,
   type Longevity,
   type PersonId,
   type PlanBucket,
@@ -30,6 +32,7 @@ import {
   type SimInputSpending,
   type StrategyConfigInput,
   type TaxSettingsInput,
+  chargesOff,
   defaultRunSettings,
 } from "@meridian/shared";
 import { DATA_VERSION } from "../version.js";
@@ -63,6 +66,12 @@ export interface SimInputOptions {
   state?: string;
   portfolio?: PortfolioSettings;
   tax?: TaxSettingsInput;
+  /** Default: every charge off (`chargesOff`), as in version 1; `{}` turns them all on. */
+  charges?: ChargesSettingsInput;
+  /** Default none: the tax returns of the two years before the plan. */
+  priorMagi?: SimInput["household"]["priorMagi"];
+  /** Default 0. */
+  otherMembers?: number;
   /** Default: the run settings' default (10,000). */
   paths?: number;
   seed?: number;
@@ -157,7 +166,7 @@ export function buildSimInput(o: SimInputOptions = {}): SimInput {
     : [...given, { ...cashAccount(SYNTHETIC_CASH_ACCOUNT_ID, "0"), name: "Cash (surplus)", allocationSource: "cash" as const, synthetic: true }];
   const raw = {
     schema: SIM_INPUT_SCHEMA,
-    schemaVersion: 1,
+    schemaVersion: 2,
     meta: {
       createdAt: "2026-11-13T00:00:00.000Z",
       today: "2026-11-13",
@@ -172,7 +181,7 @@ export function buildSimInput(o: SimInputOptions = {}): SimInput {
     },
     data: { version: DATA_VERSION },
     plan: { startYear, startMonth, firstYearMonths: 13 - startMonthNumber, endYear: o.endYear ?? lastYear, stepsPerYear: 1, currency: "USD" },
-    household: { filingStatus: people.length === 2 ? "married_joint" : "single", state: o.state ?? "CO", people },
+    household: { filingStatus: people.length === 2 ? "married_joint" : "single", state: o.state ?? "CO", people, priorMagi: o.priorMagi ?? [], otherMembers: o.otherMembers ?? 0 },
     accounts,
     incomes: o.incomes ?? [],
     socialSecurity: o.socialSecurity ?? { people: people.map((p) => ({ personId: p.id, mode: "none" })), spousal: true, survivor: true },
@@ -196,6 +205,7 @@ export function buildSimInput(o: SimInputOptions = {}): SimInput {
       ...(o.taxRuleSet === undefined ? {} : { taxRuleSet: o.taxRuleSet }),
       portfolio: o.portfolio ?? settings.portfolio,
       tax: o.tax ?? settings.tax,
+      charges: o.charges ?? chargesOff(),
       returnModel: o.returnModel ?? { kind: "fixed", series: [{ stocksPpm: 0, bondsPpm: 0, billsPpm: 0, inflationPpm: 0 }] },
       strategy: o.strategy ?? settings.strategy,
       withdrawalOrder: { kind: "default", cashReserveCents: o.cashReserveCents ?? "0" },

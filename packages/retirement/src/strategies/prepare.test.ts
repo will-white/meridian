@@ -116,7 +116,7 @@ describe("prepareStrategies", () => {
   });
 
   it("contracts-01: healthcare growth outside the profile's 0 to 1,000 bp and long-term-care years outside 1 to 10 are spending_invalid (an input that did not pass the schema)", () => {
-    const hc = { personId: "p1" as const, preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "1", realGrowthBp: 0, inBase: false };
+    const hc = { personId: "p1" as const, preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "1", realGrowthBp: 0, inBase: false, medicarePartD: true };
     const base = buildSimInput({ spending: { healthcare: [hc] } });
     const withHealthcare = (realGrowthBp: number) => ({ ...base, spending: { ...base.spending, healthcare: [{ ...hc, realGrowthBp }] } });
     for (const bad of [1001, 1_000_000_000, -1, -10000]) expect(code(() => prepareStrategies(withHealthcare(bad))), `${bad}`).toBe("spending_invalid");
@@ -128,7 +128,7 @@ describe("prepareStrategies", () => {
   });
 
   it("refuses a malformed spending block", () => {
-    const hc = { preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "1", realGrowthBp: 0, inBase: false };
+    const hc = { preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "1", realGrowthBp: 0, inBase: false, medicarePartD: true };
     expect(code(() => prepareStrategies(buildSimInput({ spending: { baseAnnualCents: "100", essentialAnnualCents: "101" } })))).toBe("spending_invalid");
     expect(code(() => prepareStrategies(buildSimInput({ spending: { goals: [{ id: "g", name: "g", year: 2026, amountCents: "1", dollars: "today" }] } })))).toBe(
       "spending_invalid",

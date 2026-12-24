@@ -2,6 +2,8 @@ import { z } from "zod";
 import { DollarBasis, OwnerId, PersonId } from "../enums.js";
 import type { RetirementBaseline } from "./baseline.js";
 import { bp, ClassWeights, ExpenseRatioPpm, PlanCents, PlanItemId, PlanMonth, PlanYear, schemaVersionOf, UnsupportedSchemaVersionError } from "./primitives.js";
+import { TaxFilingStatus } from "./tax.js";
+import { RetirementProfileDocV1 } from "./v1.js";
 
 /**
  * The household profile document (`plan_profile.doc`, inputs-and-data §4.2), one versioned
@@ -206,6 +208,24 @@ export const SpendingGoal = z
   .strict();
 export type SpendingGoal = z.infer<typeof SpendingGoal>;
 
+/**
+ * One person's marketplace plan (charges.md §5.1): today's monthly prices at a stated age. The
+ * benchmark is the area's second-lowest silver plan; without `enrolledMonthlyCents` the plan bought
+ * is the benchmark.
+ */
+export const MarketplaceQuote = z
+  .object({ benchmarkMonthlyCents: PlanCents, enrolledMonthlyCents: PlanCents.optional(), quotedAtAge: z.number().int().min(21).max(64) })
+  .strict();
+export type MarketplaceQuote = z.infer<typeof MarketplaceQuote>;
+
+export const MedicareEnrollment = z.enum(["at_65", "at_retirement"]);
+export type MedicareEnrollment = z.infer<typeof MedicareEnrollment>;
+
+/** A past tax return's status and income (adjusted gross income plus tax-exempt interest), which IRMAA reads two years later. */
+export const PriorMagi = z.object({ filingStatus: TaxFilingStatus, magiCents: PlanCents }).strict();
+export type PriorMagi = z.infer<typeof PriorMagi>;
+export const MAX_PRIOR_MAGI_YEARS = 10;
+
 export const Spending = z
   .object({
     base: LiveOrManual,
@@ -226,6 +246,16 @@ export const Spending = z
         preMedicareAnnualCents: PlanCents.default("0"),
         medicareAnnualCents: PlanCents.default("0"),
         realGrowthBp: bp(0, 1000).default(0),
+        /** With a quote, `preMedicareAnnualCents` means the other health costs before Medicare (charges.md C4). */
+        marketplace: z.object({ p1: MarketplaceQuote.optional(), p2: MarketplaceQuote.optional() }).strict().default({}),
+        medicare: z
+          .object({
+            /** `at_retirement`: an employer's plan stays primary past 65 while working. */
+            enrollment: MedicareEnrollment.default("at_65"),
+            partD: z.boolean().default(true),
+          })
+          .strict()
+          .default({}),
       })
       .strict(),
     /** A reserve per named person, spent evenly over the last `lastYears` years of that person's life. */
@@ -248,9 +278,9 @@ export type RothConversion = z.infer<typeof RothConversion>;
 
 export const RetirementProfileDoc = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     people: z.object({ p1: Person, p2: Person.optional() }).strict(),
-    /** Stored, not taxed in v1; decides the joint-account basis share at a death (seams C19). */
+    /** Decides the state income tax (`STATE_TAX_MODULES`) and the joint-account basis share at a death (seams C19). */
     state: z.string().regex(/^[A-Z]{2}$/, "a two-letter state code"),
     accounts: z.record(z.string().uuid(), AccountSetting).default({}),
     allocation: z.object({ unclassified: ClassWeights.optional(), glidePath: GlidePath.optional() }).strict(),
@@ -268,16 +298,29 @@ export const RetirementProfileDoc = z
     spending: Spending,
     contributions: z.record(z.string().uuid(), ContributionSetting).default({}),
     rothConversions: z.record(PlanItemId, RothConversion).default({}),
+    /** By tax year, so it stays right as the plan start moves. */
+    priorMagi: z
+      .record(z.string().regex(/^(19|20|21)\d{2}$/, "a tax year"), PriorMagi)
+      .refine((r) => Object.keys(r).length <= MAX_PRIOR_MAGI_YEARS, `at most ${MAX_PRIOR_MAGI_YEARS} years`)
+      .default({}),
+    /** Dependents beside the one or two people: they raise the poverty guideline of the marketplace credit. */
+    otherHouseholdMembers: z.number().int().min(0).max(10).default(0),
   })
   .strict();
 export type RetirementProfileDoc = z.infer<typeof RetirementProfileDoc>;
 export type RetirementProfileDocInput = z.input<typeof RetirementProfileDoc>;
 
-/** Reads a stored profile document of any known version as the current one. Version 1 is the identity. */
+/**
+ * Reads a stored profile document of any known version as the current one: version 2 is the
+ * identity, version 1 gains empty charge fields (charges.md §10.4). A scenario's patch must be
+ * compared with the upgraded document, never the stored one. Nothing is written back.
+ */
 export function upgradeProfileDoc(raw: unknown): RetirementProfileDoc {
   const version = schemaVersionOf(raw);
   switch (version) {
     case 1:
+      return RetirementProfileDoc.parse({ ...RetirementProfileDocV1.parse(raw), schemaVersion: 2 });
+    case 2:
       return RetirementProfileDoc.parse(raw);
     default:
       throw new UnsupportedSchemaVersionError("RetirementProfileDoc", version);
@@ -313,7 +356,7 @@ export function defaultProfileDoc(people: { p1: Person; p2?: Person | undefined 
   const accounts: Record<string, AccountSetting> = {};
   for (const account of baseline.accounts) if (account.bucket !== undefined) accounts[account.accountId] = {};
   return RetirementProfileDoc.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     people: people.p2 === undefined ? { p1: people.p1 } : { p1: people.p1, p2: people.p2 },
     state: "CO",
     accounts,

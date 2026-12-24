@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   decodeI16le,
@@ -31,7 +32,7 @@ import {
 import { RETIREMENT_SEED_NOW, RETIREMENT_SEED_TODAY, retirementFixtureDoc, seedRetirementFixture, type RetirementSeed } from "../test/retirementSeed.js";
 import type { AuditContext } from "./audit.js";
 import { claimNextJob } from "./jobs.js";
-import { putProfile } from "./retirementProfile.js";
+import { getProfile, putProfile } from "./retirementProfile.js";
 import {
   beginSimRun,
   cancelSimRun,
@@ -51,7 +52,7 @@ import {
   setRunFlags,
   SimRunResultError,
 } from "./retirementRuns.js";
-import { updateScenario } from "./retirementScenarios.js";
+import { getScenario, updateScenario } from "./retirementScenarios.js";
 
 /**
  * Inputs-and-data §7 database cases 24 to 30: requesting a run (with the baseline refresh, the
@@ -184,7 +185,7 @@ describe.skipIf(!TEST_DATABASE_URL)("requestRun (inputs case 24)", () => {
     expect(row).toMatchObject({
       scenarioName: "Base plan",
       status: "queued",
-      inputSchemaVersion: 1,
+      inputSchemaVersion: 2,
       seed: 1,
       paths: 10000,
       returnModel: "bootstrap",
@@ -754,5 +755,79 @@ describe.skipIf(!TEST_DATABASE_URL)("percentile paths and the run list (inputs c
     expect(page2).toMatchObject({ items: [{ id: runId, status: "done", current: true }], nextCursor: null });
     expect((await listRuns(s.t.db, { ...q, scenarioId: "00000000-0000-4000-8000-0000000000ff" })).items).toEqual([]);
     await expect(listRuns(s.t.db, { ...q, cursor: "nonsense" })).rejects.toMatchObject({ status: 400, code: "invalid_cursor" });
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)("documents stored by Phase 4, in version 1 (charges.md §10.4)", () => {
+  /** Written by the version 1 schemas (packages/shared/src/retirement/fixtures/v1). */
+  const v1 = (name: string) => JSON.parse(readFileSync(new URL(`../../../shared/src/retirement/fixtures/v1/${name}.json`, import.meta.url), "utf8")) as Record<string, unknown>;
+  let s: Setup;
+  let runId: string;
+
+  beforeAll(async () => {
+    s = await setup();
+    await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false }, ctx());
+    runId = (await drainFakeRuns(s.t.db))[0]!.runId;
+    // The rows as Phase 4 left them: the profile without the version 2 fields, and the other documents from the files.
+    const doc = structuredClone(RetirementProfileDoc.parse(s.doc)) as Record<string, any>;
+    delete doc["priorMagi"];
+    delete doc["otherHouseholdMembers"];
+    delete doc["spending"].healthcare.marketplace;
+    delete doc["spending"].healthcare.medicare;
+    await s.t.db.update(planProfile).set({ schemaVersion: 1, doc: { ...doc, schemaVersion: 1 } as never });
+    await s.t.db.update(scenario).set({ settings: v1("settings") as never, overrides: { people: { p1: { retirementAge: 58 } } } });
+    await s.t.db.update(simRun).set({ input: v1("input") as never, summary: v1("summary") as never }).where(eq(simRun.id, runId));
+    await s.t.db.update(simRunPath).set({ yearTable: v1("yearTable") as never }).where(eq(simRunPath.runId, runId));
+  });
+  afterAll(async () => {
+    await s?.t.cleanup();
+  });
+
+  it("the run opens: its summary, its input with every charge off, its stored and re-simulated paths", async () => {
+    const run = await getRun(s.t.db, runId, q);
+    expect(SimRunDetail.parse(run)).toEqual(run);
+    expect(run.summary).toMatchObject({ schemaVersion: 2 });
+    expect(run.summary).not.toHaveProperty("charges");
+    const input = await getRunInput(s.t.db, runId);
+    expect(input).toMatchObject({ schemaVersion: 2, settings: { charges: { irmaa: false, aca: "off", stateTax: false }, conversions: { kind: "schedule" } } });
+    const engine = fakePlannerEngine();
+    const p50 = await getRunPath(s.t.db, runId, 50, { env, engine });
+    expect(p50).toMatchObject({ source: "stored", table: { schemaVersion: 2 } });
+    expect(p50.table.rows[0]).not.toHaveProperty("charges");
+    expect(await getRunPath(s.t.db, runId, 60, { env, engine })).toMatchObject({ source: "resimulated" });
+    // Reading writes nothing back.
+    expect((await runRow(s.t, runId)).input).toEqual(v1("input"));
+  });
+
+  it("the profile and the scenario open as version 2 with every charge on; the profile says which version is stored", async () => {
+    const p = await getProfile(s.t.db, q);
+    expect(p).toMatchObject({ storedSchemaVersion: 1, doc: { schemaVersion: 2, priorMagi: {} } });
+    const view = await getScenario(s.t.db, s.base, q);
+    expect(view.settings).toEqual(defaultRunSettings());
+    expect(view.overrides).toEqual({ people: { p1: { retirementAge: 58 } } });
+  });
+
+  it("saving the scenario unchanged writes nothing, and saving one change records that change alone", async () => {
+    const audits = async () => (await s.t.db.select().from(auditLog)).length;
+    const before = await audits();
+    const view = await getScenario(s.t.db, s.base, q);
+    const p = await getProfile(s.t.db, q);
+    const effective = structuredClone(p.doc!);
+    effective.people.p1.retirementAge = 58;
+    await updateScenario(s.t.db, s.base, { expectedRevision: view.revision, settings: view.settings, doc: effective, profileRevision: p.revision }, q, ctx());
+    expect(await audits()).toBe(before);
+    const [row] = await s.t.db.select().from(scenario).where(eq(scenario.id, s.base));
+    expect(row!.settings).toEqual(v1("settings"));
+
+    const audit = ctx();
+    await updateScenario(s.t.db, s.base, { expectedRevision: view.revision, settings: { ...view.settings, seed: 9 } }, q, audit);
+    const [entry] = await s.t.db.select().from(auditLog).where(eq(auditLog.batchId, audit.batchId));
+    expect(entry).toMatchObject({ before: { settings: defaultRunSettings() }, after: { settings: { ...defaultRunSettings(), seed: 9 } } });
+  });
+
+  it("saving the profile stores version 2", async () => {
+    const p = await getProfile(s.t.db, q);
+    const saved = await putProfile(s.t.db, { ...q, doc: { ...p.doc!, otherHouseholdMembers: 1 }, expectedRevision: p.revision }, ctx());
+    expect(saved).toMatchObject({ storedSchemaVersion: 2, doc: { otherHouseholdMembers: 1 } });
   });
 });

@@ -285,6 +285,47 @@ export const RetirementRulesView = z.object({
       gainDistributionRateBp: z.number().int(),
     }),
   ),
+  /**
+   * The charges beside federal tax (charges.md §10.5): the surcharge tiers, the marketplace's
+   * guideline and bands, the states modelled, and each figure's mark. Dollars and basis points as the
+   * data files hold them.
+   */
+  charges: z
+    .object({
+      /** The year the figures below are for. */
+      year: z.number().int(),
+      irmaa: z.object({
+        standardPartB: z.number(),
+        thresholds: z.object({ single: z.array(z.number()), mfj: z.array(z.number()) }),
+        partB: z.array(z.number()),
+        partD: z.array(z.number()),
+      }),
+      aca: z.object({
+        /** The guideline of the contiguous states. */
+        povertyGuideline: z.object({ one: z.number(), each: z.number() }),
+        ruleSets: z.array(
+          z.object({
+            id: z.string(),
+            label: z.string(),
+            illustrative: z.boolean(),
+            /** Null without an income limit. */
+            cliffRatioBp: z.number().int().nullable(),
+            bands: z.array(z.object({ fromBp: z.number().int(), toBp: z.number().int().nullable(), startBp: z.number().int(), endBp: z.number().int() })),
+          }),
+        ),
+      }),
+      states: z.array(
+        z.object({
+          code: z.string(),
+          name: z.string(),
+          ruleSets: z.array(
+            z.object({ id: z.string(), label: z.string(), disputed: z.boolean(), brackets: z.array(z.object({ from: z.number(), rateBp: z.number().int() })) }),
+          ),
+        }),
+      ),
+      figures: z.array(z.object({ id: z.string(), label: z.string(), status: z.enum(["primary", "secondary", "unverified"]), source: z.string() })),
+    })
+    .optional(),
   notModelled: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string() })),
   /**
    * Each Social Security rule the engine codes, with the weakest verification mark of the figures

@@ -25,7 +25,7 @@ describe("SimInput (inputs-and-data §4.5, seams §2.1)", () => {
   });
 
   it("C35: healthcare keeps the entered amounts and says whether they are in base spending", () => {
-    const entry = { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "700000", realGrowthBp: 100, inBase: true };
+    const entry = { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "700000", realGrowthBp: 100, inBase: true, medicarePartD: true };
     expect(SimInputHealthcare.parse(entry)).toEqual(entry);
     const { inBase: _dropped, ...without } = entry;
     expect(SimInputHealthcare.safeParse(without).success).toBe(false);
@@ -75,7 +75,7 @@ describe("SimInput (inputs-and-data §4.5, seams §2.1)", () => {
   it("literals, counts and the settings block", () => {
     const input = fixtureSimInput();
     expect(ok({ ...input, schema: "meridian.retirement.engine" })).toBe(false);
-    expect(ok({ ...input, schemaVersion: 2 })).toBe(false);
+    expect(ok({ ...input, schemaVersion: 1 })).toBe(false);
     expect(ok({ ...input, plan: { ...input.plan, firstYearMonths: 0 } })).toBe(false);
     expect(ok({ ...input, plan: { ...input.plan, firstYearMonths: 13 } })).toBe(false);
     expect(ok({ ...input, plan: { ...input.plan, currency: "EUR" } })).toBe(false);
@@ -102,7 +102,7 @@ describe("SimInput (inputs-and-data §4.5, seams §2.1)", () => {
     // The review's probe: realGrowthBp 1,000,000,000 and 2^53 parsed, and the second could not be hashed.
     for (const bad of [1_000_000_000, 2 ** 53, 1001, -501]) expect(at((i) => void (i.incomes[1]!.realGrowthBp = bad)), `income ${bad}`).toBe(false);
     for (const good of [-500, 0, 1000]) expect(at((i) => void (i.incomes[1]!.realGrowthBp = good)), `income ${good}`).toBe(true);
-    const hc = { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "700000", inBase: true };
+    const hc = { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "700000", inBase: true, medicarePartD: true };
     for (const bad of [1001, -1, 2 ** 53]) expect(SimInputHealthcare.safeParse({ ...hc, realGrowthBp: bad }).success, `healthcare ${bad}`).toBe(false);
     for (const good of [0, 1000]) expect(SimInputHealthcare.safeParse({ ...hc, realGrowthBp: good }).success, `healthcare ${good}`).toBe(true);
     const ltc = (lastYears: number) => (i: ReturnType<typeof fixtureSimInput>) => void (i.spending.longTermCare = [{ personId: "p1", reserveCents: "100", lastYears }]);

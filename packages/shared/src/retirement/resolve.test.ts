@@ -274,8 +274,8 @@ describe("HC-D1 11. full resolution of the fixture (inputs-and-data §7 test 11,
       ],
       goals: [{ id: "roof", name: "Roof", year: 2031, amountCents: "1800000", dollars: "today" }],
       healthcare: [
-        { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true },
-        { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2039-09", medicareFrom: "2042-09", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true },
+        { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true, medicarePartD: true },
+        { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2039-09", medicareFrom: "2042-09", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true, medicarePartD: true },
       ],
       longTermCare: [],
     });

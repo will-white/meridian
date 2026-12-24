@@ -56,6 +56,13 @@ describe("the run settings in words", () => {
 });
 
 describe("the scenario's history", () => {
+  it("an entry whose settings were stored in version 1 still says what changed", () => {
+    const { charges: _c, conversions: _r, wealth: _w, ...rest } = defaultRunSettings();
+    const v1 = { ...rest, schemaVersion: 1 };
+    expect(rows(stored({ settings: v1 }), stored({ settings: { ...v1, seed: 7 } })).lines).toEqual(["Seed: 1 → 7"]);
+    expect(rows(stored({ settings: v1 }), stored({ settings: { ...v1, schemaVersion: 9 } })).lines).toEqual(["Changed the run settings"]);
+  });
+
   it("a changed value, a run setting and a rename read before and after, and can be reverted", () => {
     const row = rows(stored(), stored({ name: "Early", overrides: { people: { p1: { retirementAge: 62 } } }, settings: { ...defaultRunSettings(), seed: 7 } }));
     expect(row.revertible).toBe(true);

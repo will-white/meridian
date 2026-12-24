@@ -158,14 +158,21 @@ describe("YearRow and YearTable (seams C37, C43, C45)", () => {
     expect(YearTable.parse({ ...table, historicalStartYear: 1966 }).historicalStartYear).toBe(1966);
     expect(ok(YearTable, { ...table, accounts: [{ ...table.accounts[0], bucket: "preTax" }] })).toBe(false);
     expect(ok(YearTable, { ...table, accounts: [{ ...table.accounts[0], type: "roth" }] })).toBe(false);
-    expect(ok(YearTable, { ...table, schemaVersion: 2 })).toBe(false);
+    expect(ok(YearTable, { ...table, schemaVersion: 1 })).toBe(false);
   });
 });
 
 describe("per-path series (inputs §2.4, seams F9)", () => {
-  it("four kinds with their encodings; −1 is a path that never ran out", () => {
-    expect(SimRunSeriesKind.options).toEqual(["ending_real_cents", "depletion_year", "lifetime_tax_real_cents", "lifetime_spending_real_cents"]);
-    expect(SERIES_ENCODING).toEqual({ ending_real_cents: "i64le", depletion_year: "i16le", lifetime_tax_real_cents: "i64le", lifetime_spending_real_cents: "i64le" });
+  it("six kinds with their encodings; −1 is a path that never ran out", () => {
+    expect(SimRunSeriesKind.options).toEqual([
+      "ending_real_cents",
+      "depletion_year",
+      "lifetime_tax_real_cents",
+      "lifetime_spending_real_cents",
+      "lifetime_charges_real_cents",
+      "ending_deferred_real_cents",
+    ]);
+    expect(SERIES_ENCODING).toEqual({ ending_real_cents: "i64le", depletion_year: "i16le", lifetime_tax_real_cents: "i64le", lifetime_spending_real_cents: "i64le", lifetime_charges_real_cents: "i64le", ending_deferred_real_cents: "i64le" });
     expect(NEVER_DEPLETED).toBe(-1);
   });
 });
@@ -465,7 +472,7 @@ function storyRow(year: number, o: { taxable: bigint; preTax: bigint; roth: bigi
 
 function storyTable(rows: YearRow[]): YearTable {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     pathIndex: 7,
     deathYears: [2053],
     accounts: [

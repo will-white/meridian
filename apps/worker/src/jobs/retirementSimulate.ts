@@ -10,7 +10,8 @@ import {
   type SimOutput,
   type SimProgress,
 } from "@meridian/retirement/node";
-import { SimInput, type YearTable } from "@meridian/shared";
+import { upgradeSimInput, type SimInput, type YearTable } from "@meridian/shared";
+import { ZodError } from "zod";
 import { retirementConfigOf } from "../env.js";
 import { WorkerStoppingError, type JobContext, type SimEngine } from "./context.js";
 
@@ -181,12 +182,14 @@ async function simulateRun(ctx: JobContext, job: JobRow, runId: string): Promise
   if (begun.dataVersion !== sim.DATA_VERSION) {
     return failed(ctx, runId, "data_version_changed", `The run was frozen with data ${begun.dataVersion}; this worker carries data ${sim.DATA_VERSION}. Request the run again.`, keep);
   }
-  const parsed = SimInput.safeParse(begun.input);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return failed(ctx, runId, "bad_input", `The stored input does not parse${issue ? ` at ${issue.path.join(".") || "(root)"}: ${issue.message}` : ""}.`, keep);
+  let input: SimInput;
+  try {
+    input = upgradeSimInput(begun.input);
+  } catch (err) {
+    const issue = err instanceof ZodError ? err.issues[0] : undefined;
+    const why = issue === undefined ? `: ${errorMessageOf(err)}` : ` at ${issue.path.join(".") || "(root)"}: ${issue.message}`;
+    return failed(ctx, runId, "bad_input", `The stored input does not parse${why}.`, keep);
   }
-  const input = parsed.data;
 
   const controller = new AbortController();
   const progress = progressWriter(ctx, runId, controller);

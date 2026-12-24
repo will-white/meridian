@@ -61,6 +61,8 @@ export const JobType = z.enum([
   "simplefin.reprocess_transactions",
   // Phase 4: one run of the retirement planner (inputs-and-data §6.3)
   "retirement.simulate",
+  // Phase 5: one study of a scenario (optimizers.md §7)
+  "retirement.study",
 ]);
 export type JobType = z.infer<typeof JobType>;
 
@@ -117,6 +119,8 @@ export const AuditEntity = z.enum([
   "plan_baseline",
   "scenario",
   "sim_run",
+  // Phase 5: a study of a scenario (its deletion only)
+  "plan_study",
 ]);
 export type AuditEntity = z.infer<typeof AuditEntity>;
 

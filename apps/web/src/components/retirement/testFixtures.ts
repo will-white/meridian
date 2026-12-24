@@ -36,6 +36,7 @@ export function savedProfile(patch: Partial<ProfileResponse> = {}): ProfileRespo
     exists: true,
     revision: 3,
     doc,
+    storedSchemaVersion: 2,
     updatedAt: "2026-10-14T12:00:00.000Z",
     baseline,
     baselineStored: true,

@@ -60,9 +60,23 @@ export const StrategyConfig = z.discriminatedUnion("kind", [
 export type StrategyConfig = z.infer<typeof StrategyConfig>;
 export type StrategyConfigInput = z.input<typeof StrategyConfig>;
 
-/** v1 has one order (cash, taxable, pre-tax, Roth; penalties last) and a cash reserve in today's dollars. */
+/**
+ * A position in the ordinary schedule of the plan's rule set: 0 = the first rate, 1 to 3 = the
+ * brackets that are 12%, 22% and 24% under current law. The top bracket has no end and is not offered.
+ */
+export const BracketIndex = z.number().int().min(0).max(5);
+export type BracketIndex = z.infer<typeof BracketIndex>;
+
+/**
+ * Which accounts pay first (Phase 5 optimizers.md §3.2), with a cash reserve in today's dollars.
+ * `default`: cash, taxable, pre-tax, Roth; `proportional`: taxable, pre-tax and free Roth money in
+ * proportion to what each holds; `bracket_fill`: pre-tax money up to the top of a bracket first.
+ * Penalties come last in all three.
+ */
 export const WithdrawalOrderConfig = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("default"), cashReserveCents: PlanCents.default("0") }).strict(),
+  z.object({ kind: z.literal("proportional"), cashReserveCents: PlanCents.default("0") }).strict(),
+  z.object({ kind: z.literal("bracket_fill"), bracket: BracketIndex, cashReserveCents: PlanCents.default("0") }).strict(),
 ]);
 export type WithdrawalOrderConfig = z.infer<typeof WithdrawalOrderConfig>;
 

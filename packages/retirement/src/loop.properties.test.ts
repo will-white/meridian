@@ -265,6 +265,7 @@ function household(h: number): Household {
         medicareAnnualCents: cents(int(2, 8) * 1000),
         realGrowthBp: int(0, 200),
         inBase: chance(0.5),
+        medicarePartD: true,
       }))
     : [];
   const models: ReturnModelConfigInput[] = [

@@ -42,7 +42,7 @@ export const IDS = {
 /** `retirementFixtureDoc(seed)` of inputs §7.0, as the wizard would send it (defaults left out). */
 export function fixtureProfileDoc(): RetirementProfileDocInput {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     people: {
       p1: { name: "Alex", birthYear: 1975, birthMonth: 6, retirementAge: 60, longevity: { mode: "fixed", age: 95 } },
       p2: { name: "Sam", birthYear: 1977, birthMonth: 9, retirementAge: 62, longevity: { mode: "fixed", age: 95 } },
@@ -282,7 +282,7 @@ export function fixtureSimInput(): SimInput {
   const salary = { dollars: "today", cola: { mode: "cpi" }, survivorBp: 0, taxableBp: 10000, earned: true } as const;
   return {
     schema: "meridian.retirement.input",
-    schemaVersion: 1,
+    schemaVersion: 2,
     meta: {
       createdAt: "2026-10-14T12:00:00.000Z",
       today: "2026-10-14",
@@ -307,6 +307,8 @@ export function fixtureSimInput(): SimInput {
         { id: "p1", name: "Alex", birthYear: 1975, birthMonth: 6, retirementMonth: "2035-06", longevity: { mode: "fixed", age: 95 } },
         { id: "p2", name: "Sam", birthYear: 1977, birthMonth: 9, retirementMonth: "2039-09", longevity: { mode: "fixed", age: 95 } },
       ],
+      priorMagi: [],
+      otherMembers: 0,
     },
     accounts: [
       { id: IDS.K, name: "Acme 401(k)", type: "401k", bucket: "pre_tax", owner: "p1", balanceCents: "15000000", allocation: target, allocationSource: "household_target", expenseRatioPpm: 0, synthetic: false },
@@ -380,8 +382,8 @@ export function fixtureSimInput(): SimInput {
       ],
       goals: [{ id: "roof", name: "Roof", year: 2031, amountCents: "1800000", dollars: "today" }],
       healthcare: [
-        { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true },
-        { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2039-09", medicareFrom: "2042-09", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true },
+        { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2035-06", medicareFrom: "2040-06", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true, medicarePartD: true },
+        { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2039-09", medicareFrom: "2042-09", medicareAnnualCents: "0", realGrowthBp: 0, inBase: true, medicarePartD: true },
       ],
       longTermCare: [],
     },
@@ -501,7 +503,7 @@ export function exampleYearRow(): YearRow {
 
 export function exampleYearTable(): YearTable {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     pathIndex: 0,
     deathYears: [2056],
     accounts: [{ id: "roth", name: "Roth IRA", bucket: "roth", owner: "p1" }],
@@ -519,7 +521,7 @@ export function exampleYearTable(): YearTable {
  */
 export function exampleSimSummary(): SimSummary {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     paths: 10,
     successPaths: 8,
     fullPlanPaths: 8,

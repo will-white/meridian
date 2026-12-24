@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { AccountType, AllocationSource, BasisCoverage, DollarBasis, OwnerId, PersonId, PlanBucket, PlanIncomeKind } from "../enums.js";
 import { IsoDateString, MonthString } from "../wire.js";
-import { bp, ClassWeights, ExpenseRatioPpm, PlanIssue, PlanYear, StoredCents } from "./primitives.js";
+import { chargesOff } from "./charges.js";
+import { bp, ClassWeights, ExpenseRatioPpm, PlanIssue, PlanYear, schemaVersionOf, StoredCents, UnsupportedSchemaVersionError } from "./primitives.js";
 import { Cola, Longevity } from "./profile.js";
-import { RunSettings } from "./settings.js";
+import { RunSettings, upgradeRunSettings } from "./settings.js";
 import { TaxFilingStatus } from "./tax.js";
+import { SimInputV1 } from "./v1.js";
 
 /**
  * The frozen run input (`sim_run.input`, inputs-and-data §4.5, with seams §2.1): the only input
@@ -168,6 +170,13 @@ export const SimInputHealthcare = z
     medicareAnnualCents: StoredCents,
     realGrowthBp: HealthcareGrowthBp,
     inBase: z.boolean(),
+    /** Whether the Part D surcharge applies beside Part B's. */
+    medicarePartD: z.boolean(),
+    /** Today's monthly prices at `quotedAtAge`; absent = no marketplace cover. The resolver writes the enrolled amount explicitly. */
+    marketplace: z
+      .object({ benchmarkMonthlyCents: StoredCents, enrolledMonthlyCents: StoredCents, quotedAtAge: z.number().int().min(21).max(64) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type SimInputHealthcare = z.infer<typeof SimInputHealthcare>;
@@ -210,7 +219,7 @@ export type SimInputConversion = z.infer<typeof SimInputConversion>;
 export const SimInput = z
   .object({
     schema: z.literal(SIM_INPUT_SCHEMA),
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     meta: SimInputMeta,
     /** The data manifest version the run must load. */
     data: z.object({ version: z.string() }).strict(),
@@ -220,6 +229,10 @@ export const SimInput = z
         filingStatus: TaxFilingStatus,
         state: z.string(),
         people: z.array(SimInputPerson).min(1).max(2),
+        /** The returns of the two years before the plan, ascending; an absent year is unknown (no surcharge from it). */
+        priorMagi: z.array(z.object({ year: PlanYear, filingStatus: TaxFilingStatus, magiCents: StoredCents }).strict()).max(2),
+        /** Dependents beside the people above. */
+        otherMembers: z.number().int().min(0).max(10),
       })
       .strict(),
     accounts: z.array(SimInputAccount).min(1),
@@ -239,3 +252,29 @@ export const SimInput = z
   })
   .strict();
 export type SimInput = z.infer<typeof SimInput>;
+
+/**
+ * Reads a stored frozen input of any known version as the current one (charges.md §10.4): version 2
+ * is the identity. Version 1 upgrades with every charge off, so the plan it describes keeps the
+ * numbers it had. Nothing is written back: `sim_run.input` and its hash stay as frozen, and a hash
+ * of the upgraded input differs from the stored one.
+ */
+export function upgradeSimInput(raw: unknown): SimInput {
+  const version = schemaVersionOf(raw);
+  switch (version) {
+    case 1: {
+      const v1 = SimInputV1.parse(raw);
+      return SimInput.parse({
+        ...v1,
+        schemaVersion: 2,
+        household: { ...v1.household, priorMagi: [], otherMembers: 0 },
+        spending: { ...v1.spending, healthcare: v1.spending.healthcare.map((h) => ({ ...h, medicarePartD: true })) },
+        settings: { ...upgradeRunSettings(v1.settings), charges: chargesOff() },
+      } satisfies SimInput);
+    }
+    case 2:
+      return SimInput.parse(raw);
+    default:
+      throw new UnsupportedSchemaVersionError("SimInput", version);
+  }
+}

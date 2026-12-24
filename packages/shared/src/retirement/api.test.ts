@@ -229,6 +229,7 @@ describe("response contracts", () => {
         exists: true,
         revision: 1,
         doc: fixtureProfileDoc(),
+        storedSchemaVersion: 1,
         updatedAt: "2026-10-14T12:00:00.000Z",
         baseline: fixtureBaseline(),
         baselineStored: true,

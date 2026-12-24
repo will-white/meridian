@@ -147,7 +147,7 @@ export function scenarioChanges(profile: StoredProfile, sc: Pick<ScenarioRow, "o
 
 /** The scenario's columns as `writeAudit` records them (§6.2). */
 export function scenarioAuditJson(r: ScenarioRow): Record<string, unknown> {
-  return { name: r.name, notes: r.notes, isDefault: r.isDefault, archived: r.archived, position: r.position, overrides: r.overrides, settings: r.settings };
+  return { name: r.name, notes: r.notes, isDefault: r.isDefault, archived: r.archived, position: r.position, overrides: r.overrides, settings: scenarioSettings(r) };
 }
 
 /** True when the database refused a write with a unique violation, on `constraint` when given. */

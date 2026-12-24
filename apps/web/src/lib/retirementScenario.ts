@@ -3,7 +3,8 @@ import {
   jsonEqual,
   overrideChanges,
   RetirementProfileDoc,
-  RunSettings,
+  upgradeRunSettings,
+  type RunSettings,
   type AuditEntryView,
   type ProfileResponse,
   type ScenarioSummary,
@@ -105,11 +106,16 @@ function overrideLines(doc: RetirementProfileDoc, before: unknown, after: unknow
 
 function settingsLines(before: unknown, after: unknown, ruleSets: ReadonlyArray<{ id: string; label: string }>): string[] {
   if (jsonEqual(before, after)) return [];
-  const a = RunSettings.safeParse(before);
-  const b = RunSettings.safeParse(after);
-  if (!a.success || !b.success) return ["Changed the run settings"];
-  const old = settingsRows(a.data, ruleSets);
-  const lines = settingsRows(b.data, ruleSets).flatMap((row, i) => (row.value === old[i]!.value ? [] : [`${row.label}: ${old[i]!.value} → ${row.value}`]));
+  let old: Array<{ label: string; value: string }>;
+  let now: Array<{ label: string; value: string }>;
+  try {
+    // An entry holds the settings as they were stored then, so in any version.
+    old = settingsRows(upgradeRunSettings(before), ruleSets);
+    now = settingsRows(upgradeRunSettings(after), ruleSets);
+  } catch {
+    return ["Changed the run settings"];
+  }
+  const lines = now.flatMap((row, i) => (row.value === old[i]!.value ? [] : [`${row.label}: ${old[i]!.value} → ${row.value}`]));
   return lines.length > 0 ? lines : ["Changed other run settings"];
 }
 

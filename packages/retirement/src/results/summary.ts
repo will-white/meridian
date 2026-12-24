@@ -49,7 +49,7 @@ export function toSimSummary(result: EngineResult, input: SimInput): SimSummary 
   const ew = result.endingWealthReal;
   const en = result.endingWealthNominal;
   const summary: SimSummary = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     paths: result.paths,
     successPaths: result.successCount,
     fullPlanPaths: result.fullPlanCount,

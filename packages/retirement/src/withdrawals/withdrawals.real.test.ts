@@ -52,7 +52,7 @@ function oneYear(o: {
       healthcare:
         o.healthcareCents === undefined
           ? []
-          : [{ personId: "p1", preMedicareAnnualCents: o.healthcareCents, preMedicareFrom: `${o.year}-01`, medicareFrom: `${o.year}-01`, medicareAnnualCents: o.healthcareCents, realGrowthBp: 0, inBase: false }],
+          : [{ personId: "p1", preMedicareAnnualCents: o.healthcareCents, preMedicareFrom: `${o.year}-01`, medicareFrom: `${o.year}-01`, medicareAnnualCents: o.healthcareCents, realGrowthBp: 0, inBase: false, medicarePartD: true }],
     },
     ...(o.strategy === undefined ? {} : { strategy: o.strategy }),
     ...(o.cashReserveCents === undefined ? {} : { cashReserveCents: o.cashReserveCents }),

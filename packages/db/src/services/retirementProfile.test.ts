@@ -74,7 +74,7 @@ describe.skipIf(!TEST_DATABASE_URL)("the profile service (inputs cases 21 and 22
 
       const live = await computeBaseline(t.db, { today: TODAY, now: NOW });
       const [row] = await t.db.select().from(planProfile);
-      expect(row).toMatchObject({ id: 1, schemaVersion: 1, revision: 1, baselineAsOf: "2026-10-13", baselineHash: await baselineHash(live) });
+      expect(row).toMatchObject({ id: 1, schemaVersion: 2, revision: 1, baselineAsOf: "2026-10-13", baselineHash: await baselineHash(live) });
       expect(row!.baseline).toEqual(live);
       expect(p.baselineHash).toBe(row!.baselineHash);
 

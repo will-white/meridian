@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -368,6 +369,16 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate with a fake engine (inp
       expect(await runRow(runId)).toMatchObject({ status: "failed", errorCode: "worker_crashed" });
       expect((await runRow(runId)).errorMessage).toMatch(/^The worker stopped during each of the 2 attempts/);
       expect(await jobRow(jobId)).toMatchObject({ status: "done", attempts: 3 });
+    });
+
+    it("a run queued by Phase 4 (version 1 input) runs, with every charge off", async () => {
+      const { runId } = await queueRun();
+      const input = JSON.parse(readFileSync(new URL("../../../../packages/shared/src/retirement/fixtures/v1/input.json", import.meta.url), "utf8")) as Record<string, unknown>;
+      await db.update(simRun).set({ input: input as never }).where(eq(simRun.id, runId));
+      let given: SimInput | undefined;
+      const sim = fakeSim({ during: (i) => void (given = i) });
+      expect(await drain(ctxOf(sim))).toMatchObject([{ runId, outcome: "done" }]);
+      expect(given).toMatchObject({ schemaVersion: 2, settings: { charges: { irmaa: false, aca: "off", stateTax: false } } });
     });
 
     it("a stored input that does not parse fails the run bad_input", async () => {

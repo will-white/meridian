@@ -92,6 +92,7 @@ export function referenceR2Input(): SimInput {
     medicareAnnualCents: "600000",
     realGrowthBp: 0,
     inBase: false,
+    medicarePartD: true,
   });
   const tax: TaxSettingsInput = { includePayrollTax: true, taxDrag: { us_stock: { dividendYieldBp: 150, qualifiedShareBp: 10000 } } };
   return buildSimInput({

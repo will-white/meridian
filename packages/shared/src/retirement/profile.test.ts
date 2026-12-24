@@ -27,7 +27,7 @@ describe("RetirementProfileDoc (inputs-and-data §4.2)", () => {
     expect(doc.socialSecurity).toMatchObject({ spousal: true, survivor: true });
     expect(doc.spending).toMatchObject({ excludedCategoryIds: {}, includeUncategorized: true, survivorBp: 10000, phaseAnchor: "p1" });
     expect(doc.spending.goals["roof"]).toEqual({ name: "Roof", year: 2031, amountCents: "1800000", dollars: "today" });
-    expect(doc.spending.healthcare).toEqual({ includedInBase: true, preMedicareAnnualCents: "0", medicareAnnualCents: "0", realGrowthBp: 0 });
+    expect(doc.spending.healthcare).toEqual({ includedInBase: true, preMedicareAnnualCents: "0", medicareAnnualCents: "0", realGrowthBp: 0, marketplace: {}, medicare: { enrollment: "at_65", partD: true } });
     expect(doc.spending.longTermCare).toEqual({ reserveCents: "0", lastYears: 2, people: "each" });
     expect(doc.contributions).toEqual({});
     expect(doc.rothConversions["conv1"]).toEqual({ personId: "p1", fromYear: 2036, toYear: 2036, annualCents: "3000000", dollars: "today" });
@@ -55,7 +55,7 @@ describe("RetirementProfileDoc (inputs-and-data §4.2)", () => {
     expect(at((d) => Object.assign(d.incomes?.["salary_p1"] ?? {}, { bonusCents: "1" }))).toBe(false);
     expect(at((d) => Object.assign(d.spending.healthcare, { dental: "0" }))).toBe(false);
     expect(at((d) => Object.assign(d.socialSecurity, { p3: { mode: "none" } }))).toBe(false);
-    expect(at((d) => Object.assign(d, { schemaVersion: 2 }))).toBe(false);
+    expect(at((d) => Object.assign(d, { schemaVersion: 1 }))).toBe(false);
     expect(at((d) => Object.assign(d, { state: "co" }))).toBe(false);
   });
 
@@ -144,14 +144,14 @@ describe("contracts-03: canonical cents in the stored documents", () => {
 });
 
 describe("upgradeProfileDoc", () => {
-  it("is the identity for version 1", () => {
+  it("is the identity for version 2", () => {
     const doc = RetirementProfileDoc.parse(fixtureProfileDoc());
     expect(upgradeProfileDoc(doc)).toEqual(doc);
     expect(upgradeProfileDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
   });
 
   it("refuses an unknown version", () => {
-    expect(() => upgradeProfileDoc({ ...fixtureProfileDoc(), schemaVersion: 2 })).toThrow(UnsupportedSchemaVersionError);
+    expect(() => upgradeProfileDoc({ ...fixtureProfileDoc(), schemaVersion: 3 })).toThrow(UnsupportedSchemaVersionError);
     expect(() => upgradeProfileDoc({})).toThrow("RetirementProfileDoc: schemaVersion undefined is not supported");
     expect(() => upgradeProfileDoc(null)).toThrow(UnsupportedSchemaVersionError);
   });
@@ -178,7 +178,7 @@ describe("defaultProfileDoc (inputs-and-data §4.2)", () => {
       { label: "Late life", fromAge: 85, multiplierBp: 10000 },
     ]);
     expect(doc.spending.goals).toEqual({});
-    expect(doc.spending.healthcare).toEqual({ includedInBase: false, preMedicareAnnualCents: "0", medicareAnnualCents: "0", realGrowthBp: 0 });
+    expect(doc.spending.healthcare).toEqual({ includedInBase: false, preMedicareAnnualCents: "0", medicareAnnualCents: "0", realGrowthBp: 0, marketplace: {}, medicare: { enrollment: "at_65", partD: true } });
     expect(doc.spending.longTermCare).toEqual({ reserveCents: "0", lastYears: 2, people: "each" });
     expect(doc.contributions).toEqual({});
     expect(doc.rothConversions).toEqual({});

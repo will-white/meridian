@@ -38,6 +38,8 @@ export const JOB_TYPES = [
   "simplefin.reprocess_transactions",
   // Phase 4
   "retirement.simulate",
+  // Phase 5
+  "retirement.study",
 ] as const;
 
 /** A data source: a SimpleFIN access URL, a CSV mapping profile, or manual entry. */

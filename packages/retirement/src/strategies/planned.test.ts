@@ -47,6 +47,7 @@ describe("ST-2 goal, survivor, long-term care, month window, reserve", () => {
         medicareAnnualCents: "600000",
         realGrowthBp: 0,
         inBase: false,
+        medicarePartD: true,
       })),
       longTermCare: [{ personId: "p2", reserveCents: "6000000", lastYears: 2 }],
     },
@@ -124,8 +125,8 @@ describe("C35 healthcare included in base", () => {
         people: [{ birthYear: 1957 }, { birthYear: 1959 }],
         spending: {
           healthcare: [
-            { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "800000", realGrowthBp: 0, inBase: true },
-            { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "500000", realGrowthBp: 0, inBase: false },
+            { personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "800000", realGrowthBp: 0, inBase: true, medicarePartD: true },
+            { personId: "p2", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "500000", realGrowthBp: 0, inBase: false, medicarePartD: true },
           ],
         },
       }),
@@ -151,7 +152,7 @@ describe("C35 healthcare included in base", () => {
         people: [{ birthYear: 1963, birthMonth: 6 }],
         spending: {
           healthcare: [
-            { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2026-11", medicareFrom: "2028-06", medicareAnnualCents: "600000", realGrowthBp: 200, inBase: false },
+            { personId: "p1", preMedicareAnnualCents: "1200000", preMedicareFrom: "2026-11", medicareFrom: "2028-06", medicareAnnualCents: "600000", realGrowthBp: 200, inBase: false, medicarePartD: true },
           ],
         },
       }),

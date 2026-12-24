@@ -13,7 +13,7 @@ import { RetirementReturnModelsMeta, YearTable } from "@meridian/shared";
  * properties of the table and the R1 figures the plan records.
  */
 export const R1_YEAR_TABLE: YearTable = YearTable.parse({
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pathIndex": 0,
   "deathYears": [2047, 2047],
   "accounts": [{"id": "cash", "name": "cash", "bucket": "cash", "owner": "joint"}, {"id": "taxable", "name": "taxable", "bucket": "taxable", "owner": "joint"}, {"id": "pre_tax_a", "name": "pre_tax_a", "bucket": "pre_tax", "owner": "p1"}, {"id": "pre_tax_b", "name": "pre_tax_b", "bucket": "pre_tax", "owner": "p2"}, {"id": "roth_a", "name": "roth_a", "bucket": "roth", "owner": "p1"}],

@@ -303,7 +303,7 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
   }
 
   const table: YearTable = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     pathIndex: detail.pathIndex,
     deathYears: Array.from(detail.deathIdx, (d) => run.startYear + d),
     accounts,

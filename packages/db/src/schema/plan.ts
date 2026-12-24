@@ -35,6 +35,8 @@ export const AUDIT_ENTITIES = [
   "plan_baseline",
   "scenario",
   "sim_run",
+  // Phase 5
+  "plan_study",
 ] as const;
 
 /** Category groups sit under bucket headers in the grid. A group belongs to exactly one bucket. */

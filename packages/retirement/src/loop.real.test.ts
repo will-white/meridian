@@ -326,7 +326,7 @@ describe("E9 the HSA split with the year's qualified medical spending, through t
       spending: {
         startMonth: "2026-01",
         healthcare: [
-          { personId: "p1", preMedicareAnnualCents: "600000", preMedicareFrom: o.preFrom, medicareFrom: o.medicareFrom, medicareAnnualCents: "600000", realGrowthBp: 0, inBase: true },
+          { personId: "p1", preMedicareAnnualCents: "600000", preMedicareFrom: o.preFrom, medicareFrom: o.medicareFrom, medicareAnnualCents: "600000", realGrowthBp: 0, inBase: true, medicarePartD: true },
         ],
       },
     });

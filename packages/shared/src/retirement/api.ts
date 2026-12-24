@@ -222,6 +222,11 @@ export const ProfileResponse = z.object({
   /** 0 when it does not exist. */
   revision: z.number().int(),
   doc: RetirementProfileDoc.nullable(),
+  /**
+   * The version the document was last saved in; null when there is none. Below 2, `doc` was upgraded
+   * on reading: state tax and surcharges now count in saved plans, and the first page view says so.
+   */
+  storedSchemaVersion: z.number().int().nullable(),
   updatedAt: z.string().nullable(),
   /** Stored; a live preview when the profile does not exist. */
   baseline: RetirementBaseline,

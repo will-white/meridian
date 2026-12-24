@@ -23,7 +23,7 @@ import {
 } from "./input.js";
 import { effectiveProfileDoc, isPlainObject } from "./mergePatch.js";
 import { BASELINE_MAX_DAYS, BASELINE_STALE_DAYS, MAX_EXPENSE_RATIO_PPM, PLAN_LIMITS, type ClassWeights, type PlanIssue } from "./primitives.js";
-import type { AccountSetting, ContributionSetting, GlidePath, IncomeStream, Person, RetirementProfileDoc, When } from "./profile.js";
+import type { AccountSetting, ContributionSetting, GlidePath, IncomeStream, MarketplaceQuote, Person, RetirementProfileDoc, When } from "./profile.js";
 import type { RunSettings } from "./settings.js";
 import { classWeights } from "./weights.js";
 
@@ -848,6 +848,8 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
     medicareAnnualCents: hc.medicareAnnualCents,
     realGrowthBp: hc.realGrowthBp,
     inBase: hc.includedInBase,
+    medicarePartD: hc.medicare.partD,
+    ...frozenQuote(hc.marketplace[p.id]),
   }));
   const noHealthcareAmounts = BigInt(hc.preMedicareAnnualCents) === 0n && BigInt(hc.medicareAnnualCents) === 0n;
   if (noHealthcareAmounts && !hc.includedInBase) warn("healthcare_zero", "spending.healthcare", "No healthcare costs are entered and they are not part of base spending.");
@@ -1066,9 +1068,14 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
   }));
   const socialSecurity: SimInput["socialSecurity"] = { people: ssPeople, spousal: doc.socialSecurity.spousal, survivor: doc.socialSecurity.survivor };
   if (doc.socialSecurity.adjustment !== undefined) socialSecurity.adjustment = { ...doc.socialSecurity.adjustment };
+  // The returns IRMAA looks back to in the plan's first two years.
+  const priorMagi = [startYear - 2, startYear - 1].flatMap((year) => {
+    const known = doc.priorMagi[String(year)];
+    return known === undefined ? [] : [{ year, ...known }];
+  });
   const draft = {
     schema: SIM_INPUT_SCHEMA,
-    schemaVersion: 1,
+    schemaVersion: 2,
     meta: {
       createdAt: ctx.meta.createdAt,
       today: ctx.today,
@@ -1083,7 +1090,7 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
     },
     data: { version: ctx.dataVersion },
     plan: { startYear, startMonth, firstYearMonths, endYear, stepsPerYear: 1, currency: "USD" },
-    household: { filingStatus, state: doc.state, people: simPeople },
+    household: { filingStatus, state: doc.state, people: simPeople, priorMagi, otherMembers: doc.otherHouseholdMembers },
     accounts,
     incomes,
     socialSecurity,
@@ -1116,6 +1123,13 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
     if (engineIssues.length > 0) return { issues, effective, doc };
   }
   return { input, issues, effective, doc };
+}
+
+/** A marketplace quote as the input freezes it: the plan bought is the benchmark unless one was typed. */
+function frozenQuote(quote: MarketplaceQuote | undefined): Pick<SimInputHealthcare, "marketplace"> {
+  if (quote === undefined) return {};
+  const { benchmarkMonthlyCents, enrolledMonthlyCents = benchmarkMonthlyCents, quotedAtAge } = quote;
+  return { marketplace: { benchmarkMonthlyCents, enrolledMonthlyCents, quotedAtAge } };
 }
 
 /** Where on the form the engine's issues belong (a dot path into the profile document, or the run settings). */

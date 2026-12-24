@@ -150,7 +150,7 @@ function household(h: number): Household {
       survivorBp: int(5000, 10000),
       goals: chance(0.3) ? [{ id: "g", name: "goal", year: startYear + int(0, lastYear - startYear), amountCents: cents(int(5, 60) * 1000), dollars: "today" }] : [],
       healthcare: chance(0.4)
-        ? people.map((_, i) => ({ personId: ids[i]!, preMedicareAnnualCents: cents(int(2, 15) * 1000), preMedicareFrom: planStart, medicareFrom: planStart, medicareAnnualCents: cents(int(2, 8) * 1000), realGrowthBp: 0, inBase: chance(0.5) }))
+        ? people.map((_, i) => ({ personId: ids[i]!, preMedicareAnnualCents: cents(int(2, 15) * 1000), preMedicareFrom: planStart, medicareFrom: planStart, medicareAnnualCents: cents(int(2, 8) * 1000), realGrowthBp: 0, inBase: chance(0.5), medicarePartD: true }))
         : [],
       longTermCare: chance(0.1) ? [{ personId: "p1", reserveCents: cents(int(20, 100) * 1000), lastYears: int(1, 2) }] : [],
     },

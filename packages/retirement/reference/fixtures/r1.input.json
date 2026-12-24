@@ -1,6 +1,6 @@
 {
   "schema": "meridian.retirement.input",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "meta": {
     "createdAt": "2026-11-13T00:00:00.000Z",
     "today": "2026-11-13",
@@ -50,7 +50,9 @@
           "age": 85
         }
       }
-    ]
+    ],
+    "priorMagi": [],
+    "otherMembers": 0
   },
   "accounts": [
     {
@@ -234,7 +236,7 @@
     }
   ],
   "settings": {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "paths": 10000,
     "seed": 1,
     "stepsPerYear": 1,
@@ -270,6 +272,19 @@
           "dividendYieldBp": 0
         }
       }
+    },
+    "charges": {
+      "irmaa": false,
+      "aca": "off",
+      "stateTax": false,
+      "stateRuleSet": "current_law",
+      "taborRateCutBp": 0
+    },
+    "conversions": {
+      "kind": "schedule"
+    },
+    "wealth": {
+      "heirTaxBp": 2200
     }
   }
 }

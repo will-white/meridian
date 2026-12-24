@@ -225,7 +225,7 @@ describe("ST-16 phases", () => {
           baseAnnualCents: "6000000",
           startMonth: "2029-01",
           goals: [{ id: "roof", name: "roof", year: 2028, amountCents: "2000000", dollars: "today" }],
-          healthcare: [{ personId: "p1", preMedicareAnnualCents: "500000", preMedicareFrom: "2027-01", medicareFrom: "2030-01", medicareAnnualCents: "0", realGrowthBp: 0, inBase: false }],
+          healthcare: [{ personId: "p1", preMedicareAnnualCents: "500000", preMedicareFrom: "2027-01", medicareFrom: "2030-01", medicareAnnualCents: "0", realGrowthBp: 0, inBase: false, medicarePartD: true }],
         },
       },
     );
@@ -250,7 +250,7 @@ describe("ST-16 phases", () => {
           baseAnnualCents: "6000000",
           essentialAnnualCents: "3000000",
           goals: [{ id: "car", name: "car", year: 2027, amountCents: "1000000", dollars: "nominal" }],
-          healthcare: [{ personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "700000", realGrowthBp: 0, inBase: false }],
+          healthcare: [{ personId: "p1", preMedicareAnnualCents: "0", preMedicareFrom: "2027-01", medicareFrom: "2027-01", medicareAnnualCents: "700000", realGrowthBp: 0, inBase: false, medicarePartD: true }],
         },
       },
     );
@@ -276,6 +276,7 @@ describe("C35 healthcare included in base", () => {
       medicareAnnualCents: "600000",
       realGrowthBp: 0,
       inBase,
+      medicarePartD: true,
     });
     for (const inBase of [true, false]) {
       const tb = tables({ kind: "constant_dollar" }, { spending: { baseAnnualCents: "4000000", healthcare: [entry(inBase)] } });
