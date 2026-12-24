@@ -12,10 +12,10 @@ describe("versions (engine-and-returns decision 31; seams §8 D1)", () => {
     expect(ENGINE_VERSION).toBe("1.0.1");
   });
 
-  it("D1 DATA_VERSION equals dataVersion of data/manifest.json, which started at 2026.11.0 and is 2026.11.1 since the 2027 plan limits", () => {
+  it("D1 DATA_VERSION equals dataVersion of data/manifest.json, which started at 2026.11.0 and is 2026.12.0 since the Phase 5 charge files", () => {
     const onDisk = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as { dataVersion: string };
     expect(DATA_VERSION).toBe(onDisk.dataVersion);
-    expect(DATA_VERSION).toBe("2026.11.1");
+    expect(DATA_VERSION).toBe("2026.12.0");
   });
 
   it("D1 DATA_CHECKSUM is the SHA-256 of the files' hashes joined by newlines in manifest order", () => {

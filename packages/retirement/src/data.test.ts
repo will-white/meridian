@@ -61,6 +61,8 @@ const RELEASED_CHECKSUMS: Record<string, string> = {
   "2026.11.0": "dd158592fa7882bb605d0326440ffb5cf5c74d775771703cbe47639ac139fb37",
   // The 2027 plan and IRA limits of Notice 2026-66 (tax/federal-2027.json), nothing pending.
   "2026.11.1": "fa6a47029ac14255a654e0e72523b55589a570bf9ce62522693f1c94a8e343b9",
+  // Phase 5 step A1: tax/irmaa.json, tax/aca.json, tax/states/CO.json and the runbook.
+  "2026.12.0": "6b581f78e3236ecd6840caa24c0075aecdf8ff97b3eed970abc112e557cf99e3",
 };
 
 describe("D1 manifest.json (tax-rmd-ss A1)", () => {
@@ -73,17 +75,20 @@ describe("D1 manifest.json (tax-rmd-ss A1)", () => {
 
   it("D1 every entry carries its retrieval date and a description; every data entry its source URL", () => {
     for (const f of DATA_MANIFEST.files) {
-      // federal-2027.json took the 2027 plan limits of Notice 2026-66, retrieved on 2026-11-14 (2026.11.1).
-      expect(f.retrieved, f.path).toBe(f.path === "tax/federal-2027.json" ? "2026-11-14" : "2026-11-13");
+      // federal-2027.json took the 2027 plan limits of Notice 2026-66, retrieved on 2026-11-14 (2026.11.1);
+      // the charge files and their runbook came on 2026-12-24 (2026.12.0).
+      const phase5 = ["README.md", "tax/irmaa.json", "tax/aca.json", "tax/states/CO.json"].includes(f.path);
+      expect(f.retrieved, f.path).toBe(phase5 ? "2026-12-24" : f.path === "tax/federal-2027.json" ? "2026-11-14" : "2026-11-13");
       expect(f.description?.length ?? 0, f.path).toBeGreaterThan(10);
       if (f.path !== "README.md") expect(f.sourceUrl, f.path).toMatch(/^https:\/\//);
     }
   });
 
-  it("A1 D1 dataVersion is 2026.11.1, firstTaxYear 2026, lastPublishedYear 2027", () => {
+  it("A1 D1 dataVersion is 2026.12.0, firstTaxYear 2026, lastPublishedYear 2027", () => {
     // Seams C11 and phase-4-plan "Data files" fix the first version at 2026.11.0; the 2027 plan
-    // limits of Notice 2026-66 (published 2026-11-12) are the first data edit, so 2026.11.1.
-    expect(DATA_VERSION).toBe("2026.11.1");
+    // limits of Notice 2026-66 (published 2026-11-12) are the first data edit, so 2026.11.1; the charge
+    // files of Phase 5, added in December, make it 2026.12.0.
+    expect(DATA_VERSION).toBe("2026.12.0");
     expect(DATA_MANIFEST.firstTaxYear).toBe(2026);
     expect(DATA_MANIFEST.lastPublishedYear).toBe(2027);
     expect(TAX_DATA_FIRST_YEAR).toBe(2026);
@@ -723,6 +728,6 @@ describe("seams §9 item 20: static JSON imports under the repository's toolchai
     const out = join(dir, "out.mjs");
     execFileSync(process.execPath, [join(REPO_ROOT, "scripts", "bundle.mjs"), entry, out], { cwd: REPO_ROOT, stdio: "pipe" });
     const printed = execFileSync(process.execPath, [out], { cwd: dir, encoding: "utf8" });
-    expect(JSON.parse(printed)).toEqual(["2026.11.1", 101, 33200, 4, 0.438112]);
+    expect(JSON.parse(printed)).toEqual(["2026.12.0", 101, 33200, 4, 0.438112]);
   });
 });

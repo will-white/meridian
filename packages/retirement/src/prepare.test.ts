@@ -1,5 +1,6 @@
 import { type AssetClassMap, type SimInput, type SimInputAccount, SimInput as SimInputSchema } from "@meridian/shared";
-import { fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { withEngineData } from "./testing/engineData.js";
 import { describe, expect, it } from "vitest";
 import { detPow } from "./detmath.js";
 import { EngineInputError } from "./errors.js";
@@ -10,6 +11,8 @@ import { AD, PR, accountDragOffset, progOffset } from "./tax/layout.js";
 import { TRADE_FLOWS_ONLY, TRADE_FULL } from "./trades.js";
 import { account, buildSimInput, cashAccount, incomeStream } from "./testing/simInput.js";
 import { DATA_VERSION } from "./version.js";
+
+const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 
 function code(f: () => unknown): string | undefined {
   try {

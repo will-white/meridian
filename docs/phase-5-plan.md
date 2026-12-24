@@ -149,6 +149,23 @@ One section per lane; each lane writes only in its own.
 
 ### Lane A
 
+**A1, data files and the charge functions (2026-12-24).** `data/tax/irmaa.json`, `aca.json`, `states/CO.json`, the runbook, `DATA_VERSION` 2026.12.0, and `src/tax/charges/` with every case I1 to I10, A1 to A11, S1 to S7, the table of DR 1098's base amounts, and the federal, state and premium parts of K5 and K6 on the real federal function. Nothing in the loop calls it yet.
+
+- Every primary figure was read again in the document downloaded that day; the PDFs and the CMS and ASPE pages have the hashes of `charges.md` §15. The applicable percentages and the age curve were copied by script. Secondary figures: a search on the same day agreed on Colorado's 4.4% for 2026, the pending suits, the thresholds' indexing and the rating age. It found no extension of the enhanced credit for 2027, and nothing newer than the design on the brackets not being indexed.
+- `ChargeLaw` numbers sit in typed arrays (`LP` slots), and `CLIFF_NONE` is read from there: choosing between a module constant and a computed double boxed the double (44 bytes a call, measured). 100,000 calls and 1,000 table fills now move the heap by about 10 KB.
+
+Different from `charges.md`:
+
+- `fillChargeTables(law, priceFactor, prog, out)` takes the path's period price factors, not `ps.cpi`: it runs before the year loop, when `ps.cpi` is still empty.
+- `CI` slots 19 to 22 hold the months on Part B and Part D per person, which `irmaaYearFrom` needs and §3.3 did not list. The IRMAA switch zeroes the surcharges in the table; the thresholds stay filled for the conversion ceilings.
+- New `marketplaceYearInto(law, table, off, ci)` writes the year's quotes (`BENCH_*`, `ENROLLED_*`).
+- The slots of `PP` and `CARRY` the charges read are repeated in `charges/layout.ts`, because `assess.ts` imports the tax area; a test holds them equal.
+- The CO file has `disputed` per rule set. The registry's functions are `STATE_MODULES` and `stateModule(code)`.
+
+**Asked of lane C (or of B1, whoever pushes the files first):** `reference/fixtures/r1` to `r4.input.json` still say `"version": "2026.11.1"`, so `src/reference.test.ts` and `src/gate.test.ts` stop with `data_version_mismatch` until that one line in each reads `2026.12.0`. With the four lines changed locally both suites passed, expected values untouched.
+
+**Asked of lane B:** the literals `2026.11.1` in `packages/shared/src/retirement/testFixtures.ts` can follow at leisure; lane A's suites no longer depend on them (`src/testing/engineData.ts`). `STATE_TAX_MODULES` must equal the data file: CO with `current_law` (disputed) and `flat_4_40`.
+
 ### Lane B
 
 ### Lane C

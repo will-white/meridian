@@ -1,7 +1,10 @@
 import { RetirementProfileDoc, freezeInput, inputHash, resolvePlan, type PlannerEnv, type ResolveContext, type SimInput } from "@meridian/shared";
-import { fixtureProfileDoc, fixtureResolveArgs, fixtureResolveContext, fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { fixtureProfileDoc, fixtureResolveArgs, fixtureResolveContext, fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
 import { describe, expect, it } from "vitest";
 import { DATA_VERSION, ENGINE_VERSION, TAX_DATA_FIRST_YEAR, contributionLimit, listTaxRuleSets, prepare, simulatePath, validateInput } from "./index.js";
+import { withEngineData } from "./testing/engineData.js";
+
+const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 
 // Seams §11 step 23 against the real engine: the planner environment the API and the worker build
 // from this package (inputs-and-data §6.1, seams C13), the resolver's frozen input accepted by
@@ -26,8 +29,8 @@ function context(o: Partial<ResolveContext> = {}): ResolveContext {
 const strip = (input: SimInput) => ({ ...input, meta: undefined });
 
 describe("the resolver through the real planner environment (seams §11 step 23)", () => {
-  it("the environment carries the engine's facts: data version 2026.11.1, current law first, tax data from 2026", () => {
-    expect(ENV.dataVersion).toBe("2026.11.1");
+  it("the environment carries the engine's facts: data version 2026.12.0, current law first, tax data from 2026", () => {
+    expect(ENV.dataVersion).toBe("2026.12.0");
     expect(ENV.ruleSets[0]).toBe("current_law");
     expect(ENV.minStartYear).toBe(2026);
   });
@@ -88,7 +91,7 @@ describe("the resolver through the real planner environment (seams §11 step 23)
     doc.people!.p1!.longevity = { mode: "mortality", sex: "female", maxAge: 119 };
     const args = fixtureResolveArgs({ doc: RetirementProfileDoc.parse(doc) });
     args.settings = { ...args.settings, paths: 100_000, returnModel: { kind: "historical", cohorts: "auto" } };
-    const browser = resolvePlan(args, fixtureResolveContext());
+    const browser = resolvePlan(args, fixtureResolveContext({ dataVersion: DATA_VERSION }));
     expect(browser.input).toBeDefined(); // without the engine's check the plan resolves
     const r = resolvePlan(args, context());
     expect(r.input).toBeUndefined();
@@ -109,7 +112,7 @@ describe("the resolver through the real planner environment (seams §11 step 23)
       doc.people!.p2!.birthYear = birthYear;
       const args = fixtureResolveArgs({ doc: RetirementProfileDoc.parse(doc) });
       const server = resolvePlan(args, context());
-      const browser = resolvePlan(args, fixtureResolveContext());
+      const browser = resolvePlan(args, fixtureResolveContext({ dataVersion: DATA_VERSION }));
       const errorsOf = (r: typeof server) => r.issues.filter((i) => i.severity === "error").map((i) => `${i.code}@${i.path}`);
       expect(server.input, String(birthYear)).toBeUndefined();
       expect(errorsOf(server), String(birthYear)).toEqual(expected);

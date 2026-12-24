@@ -1,5 +1,6 @@
 import type { SimInput } from "@meridian/shared";
-import { fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { withEngineData } from "./testing/engineData.js";
 import { describe, expect, it } from "vitest";
 import { runsInOwnFile } from "./testIsolation.js";
 import { planClock } from "./clock.js";
@@ -19,6 +20,8 @@ import {
 } from "./flows.js";
 import { prepare, validateInput } from "./prepare.js";
 import { account, buildSimInput, incomeStream } from "./testing/simInput.js";
+
+const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 
 /** cpi[0] = 1, cpi[t + 1] = cpi[t] × (1 + inflation[t]), by multiplication in order (engine §3.1). */
 function cpiPath(inflation: readonly number[]): Float64Array {

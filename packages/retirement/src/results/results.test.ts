@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { FanSeries, PlanBucket, SimSummary, type SimInput, type YearRow, YearTable, deflateYearTable, pathStory } from "@meridian/shared";
-import { fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { withEngineData } from "../testing/engineData.js";
 import { describe, expect, it } from "vitest";
 import { type EngineResult, aggregate } from "../aggregate.js";
 import { TAX_FUNCTIONS } from "../hooks.js";
@@ -16,6 +17,8 @@ import { dollarsToCentsBigInt } from "../units.js";
 import { createEngineHooks } from "../withdrawals/plan.js";
 import { failureSummary, toFanSeries, toSimSummary } from "./summary.js";
 import { essentialCoverageBp, toYearTable, withdrawalRateBp } from "./yearTable.js";
+
+const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 
 // Build step 20: the result mappers (strategies-outputs-web §3.9 to §3.11 and §7.3; seams C9,
 // C37, C40, C43 to C46, C52, F9) on the engine's own runs. R1 and R2 are the regenerated sheets
