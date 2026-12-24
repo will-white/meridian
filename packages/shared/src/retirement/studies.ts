@@ -130,6 +130,8 @@ export const StudyScore = z
     /** IRMAA, the net marketplace premium and state tax. */
     chargesMean: Cents,
     irmaaMean: Cents,
+    /** The rest of `chargesMean` is the marketplace premium less its credit. */
+    stateTaxMean: Cents,
     socialSecurityMean: Cents,
     /** Converted over a lifetime; absent when nothing converts. */
     convertedMean: Cents.optional(),
@@ -333,6 +335,8 @@ export const StudyResult = z
     kind: StudyKind,
     objective: StudyObjective.optional(),
     heirTaxBp: z.number().int(),
+    /** Which charges the futures were run with; one that is false is 0 in every score because nobody computed it. */
+    chargesModelled: z.object({ irmaa: z.boolean(), aca: z.boolean(), stateTax: z.boolean() }).strict(),
     /** FNV-1a over every scored candidate's columns in scoring order: 8 hex digits. */
     digest: z.string().regex(/^[0-9a-f]{8}$/, "8 lower-case hex digits"),
     /** In list order: naive, the current plan, then simpler before more complex. Empty for the solvers and sensitivity. */

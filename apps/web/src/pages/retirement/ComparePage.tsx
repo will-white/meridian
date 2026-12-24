@@ -10,7 +10,7 @@ import { RETIREMENT_STALE_MS, runKey, useComparison, useRetirementMeta, useRetir
 import { Card, Empty, ErrorText } from "../../components/ui.js";
 import { api } from "../../lib/api.js";
 import { shortDate } from "../../lib/format.js";
-import { changesView, compareChoices, comparisonFigures, measureAgainst, outdatedText, pairingNotice, parseCompareIds, toggleCompared, type FigureRow } from "../../lib/retirementCompare.js";
+import { changesView, compareChoices, comparisonFigures, measureAgainst, outdatedText, pairingNotice, parseCompareIds, runAllWarnings, toggleCompared, type FigureRow } from "../../lib/retirementCompare.js";
 import { wholeDollars } from "../../lib/retirementFormat.js";
 import { bracketRates } from "../../lib/retirementRules.js";
 import { changeNames } from "../../lib/retirementScenario.js";
@@ -96,6 +96,7 @@ function Comparison({ c, ids, today, isViewer }: { c: ComparisonResponse; ids: r
   });
   const notice = pairingNotice(c);
   const outdated = outdatedText(c);
+  const warnings = runAllWarnings(c, runAll.data?.warnings);
   const active = c.scenarios.filter((s) => s.scenario.activeRunId !== null).map((s) => s.scenario.name);
   const first = c.scenarios[0]!.scenario;
   const canRun = !isViewer && (notice?.runHelps === true || outdated !== null);
@@ -104,6 +105,13 @@ function Comparison({ c, ids, today, isViewer }: { c: ComparisonResponse; ids: r
       {active.length > 0 && (
         <div className="notice" role="status">
           Running: {active.join(", ")}. The figures below are of the runs before.
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="notice" role="status">
+          {warnings.map((w) => (
+            <p key={w}>{w}</p>
+          ))}
         </div>
       )}
       {(notice || outdated) && (

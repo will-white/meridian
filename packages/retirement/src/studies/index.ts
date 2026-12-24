@@ -8,6 +8,7 @@ import type { StudyInput, StudyNote, StudyResult } from "@meridian/shared";
 import { claimingCandidates, claimsOnFixedLife, conversionWindow, orderCandidates, rothCandidates, rothVariants } from "./candidates.js";
 import { compareCandidates, type ComparisonResult } from "./driver.js";
 import { solveEarliestRetirement } from "./earliestRetirement.js";
+import { stateModule } from "../tax/charges/index.js";
 import { solveSafeSpending } from "./safeSpending.js";
 import { measureSensitivity } from "./sensitivity.js";
 import { StudyRun } from "./track.js";
@@ -66,6 +67,12 @@ function samplingNotes(run: StudyRun, { base, kind }: StudyInput): StudyNote[] {
   return kind !== "sensitivity" && (market === "historical" || market === "fixed") ? ["fresh_lifetimes_only"] : [];
 }
 
+/** The charges the engine computes for this plan, by the run summary's rule: a state without a module has no tax. */
+function modelledCharges({ base }: StudyInput): StudyResult["chargesModelled"] {
+  const { irmaa, aca, stateTax } = base.settings.charges;
+  return { irmaa, aca: aca !== "off", stateTax: stateTax && stateModule(base.household.state) !== undefined };
+}
+
 /** Runs a study. The same frozen input and engine version give the same result, byte for byte, for any thread count. */
 export async function runStudy(frozen: StudyInput, deps: StudyDeps): Promise<StudyResult> {
   const run = new StudyRun(frozen, deps);
@@ -77,6 +84,7 @@ export async function runStudy(frozen: StudyInput, deps: StudyDeps): Promise<Stu
     candidates: [],
     ...comparison,
     heirTaxBp: run.heirTaxBp,
+    chargesModelled: modelledCharges(frozen),
     digest: run.digest(),
     ...(answer === undefined ? {} : { answer }),
     reasons,

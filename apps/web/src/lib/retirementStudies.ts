@@ -262,6 +262,7 @@ function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][numbe
       return r.kind === "roth_conversion" && r.winnerKey === r.naiveKey ? "Your plan does not convert, so there is nothing to change." : "Your plan already does this.";
     case "naive_leads": {
       if (r.objective === "success") return `The closest other choice, ${doing}, was no better (${wonLost(data, unit)}).`;
+      if (cents("meanDiffCents") === "0") return `The closest other choice, ${doing}, came out the same on average.`;
       return `The closest other choice, ${doing}, came out ${aboutDollars(magnitude(cents("meanDiffCents")))} behind on average.`;
     }
     case "median_not_ahead":
@@ -413,7 +414,7 @@ export function verdictText(r: StudyResult, names: StudyNames = {}): VerdictText
 
 /** The latest answer in one line for a card, from the list's view of a study (no `result`, so no amounts of a comparison). */
 export function answerLine(s: Pick<StudyView, "question" | "verdict" | "winner" | "answer">, names: StudyNames = {}): string {
-  if (s.answer !== null) return verdictText({ schemaVersion: 1, kind: s.question.kind, heirTaxBp: 0, digest: "", candidates: [], reasons: [], notes: [], answer: s.answer }, names).headline;
+  if (s.answer !== null) return verdictText({ schemaVersion: 1, kind: s.question.kind, heirTaxBp: 0, chargesModelled: { irmaa: false, aca: false, stateTax: false }, digest: "", candidates: [], reasons: [], notes: [], answer: s.answer }, names).headline;
   const kind = { kind: s.question.kind };
   if (s.verdict === null || s.winner === null) return "Finished.";
   const doing = capital(doingText(s.winner, names));

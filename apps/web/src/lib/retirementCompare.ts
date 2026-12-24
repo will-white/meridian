@@ -90,8 +90,20 @@ export function pairingNotice(c: Pick<ComparisonResponse, "pairing" | "scenarios
     reasons: ids.map((id) => `${nameOf.get(id) ?? "A scenario"}: ${reasons.filter((r) => r.scenarioId === id).map(reasonText).join("; ")}`),
     runHelps: reasons.some((r) => !SETTING_REASONS.includes(r.code)),
   };
-  if (reasons.some((r) => SETTING_REASONS.includes(r.code))) notice.settingsText = "Give the scenarios the same seed, return model and number of futures in their run settings, then run them again.";
+  if (reasons.some((r) => SETTING_REASONS.includes(r.code))) notice.settingsText = SETTINGS_ADVICE;
   return notice;
+}
+
+const SETTINGS_ADVICE = "Give the scenarios the same seed, return model and number of futures in their run settings, then run them again.";
+
+/**
+ * What "Run all" answered beside its runs: settings that will keep the new runs apart. Empty while
+ * the notice above already gives that advice from the finished runs.
+ */
+export function runAllWarnings(c: Pick<ComparisonResponse, "pairing" | "scenarios">, warnings: readonly PairingReason[] | undefined): string[] {
+  if (warnings === undefined || warnings.length === 0 || pairingNotice(c)?.settingsText !== undefined) return [];
+  const nameOf = new Map(c.scenarios.map((s) => [s.scenario.id, s.scenario.name]));
+  return [...warnings.map((w) => `${nameOf.get(w.scenarioId) ?? "A scenario"} will not pair with the first: ${reasonText(w)}.`), SETTINGS_ADVICE];
 }
 
 // ---- What changed ----

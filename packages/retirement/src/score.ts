@@ -28,6 +28,7 @@ export interface PathScores {
   /** Every charge beside the federal tax: IRMAA, the marketplace's net premium and the state tax (charges.md §10.2). */
   readonly charges: Float64Array;
   readonly irmaa: Float64Array;
+  readonly stateTax: Float64Array;
   readonly socialSecurity: Float64Array;
   /** Converted to Roth. */
   readonly convertedReal: Float64Array;
@@ -53,6 +54,7 @@ export function createPathScores(from: number, to: number): PathScores {
     federalTax: new Float64Array(n),
     charges: new Float64Array(n),
     irmaa: new Float64Array(n),
+    stateTax: new Float64Array(n),
     socialSecurity: new Float64Array(n),
     convertedReal: new Float64Array(n),
     convertingYears: new Uint16Array(n),
@@ -83,7 +85,9 @@ function recordScore(out: PathScores, i: number, ps: PathState): void {
   out.federalTax[i] = sc[PATH_SCALAR.TAXES_REAL]!;
   const irmaa = sc[PATH_SCALAR.IRMAA_REAL]!;
   out.irmaa[i] = irmaa;
-  out.charges[i] = irmaa + sc[PATH_SCALAR.ACA_NET_REAL]! + sc[PATH_SCALAR.STATE_TAX_REAL]!;
+  const stateTax = sc[PATH_SCALAR.STATE_TAX_REAL]!;
+  out.stateTax[i] = stateTax;
+  out.charges[i] = irmaa + sc[PATH_SCALAR.ACA_NET_REAL]! + stateTax;
   out.socialSecurity[i] = sc[PATH_SCALAR.SOCIAL_SECURITY_REAL]!;
   out.convertedReal[i] = sc[PATH_SCALAR.CONVERTED_REAL]!;
   out.convertingYears[i] = ps.convertingYears;
@@ -101,7 +105,7 @@ export function scoreChunk(run: PreparedRun, from: number, count: number, ps: Pa
   return out;
 }
 
-const COLUMNS = ["success", "free", "deferred", "spend", "federalTax", "charges", "irmaa", "socialSecurity", "convertedReal", "convertingYears", "taxFromPreTaxYears"] as const;
+const COLUMNS = ["success", "free", "deferred", "spend", "federalTax", "charges", "irmaa", "stateTax", "socialSecurity", "convertedReal", "convertingYears", "taxFromPreTaxYears"] as const;
 
 /** Copies a chunk's columns into the scores of a range that holds it. */
 export function addScores(out: PathScores, chunk: PathScores): void {

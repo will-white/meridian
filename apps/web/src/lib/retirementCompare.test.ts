@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COMPARE_IDS as ID, exampleComparison, pairedMoney, unpaired } from "../components/retirement/compareFixtures.js";
-import { changesView, compareChoices, compareHref, comparisonFigures, measureAgainst, outcomeSentences, outdatedText, pairingNotice, parseCompareIds, toggleCompared } from "./retirementCompare.js";
+import { changesView, compareChoices, compareHref, comparisonFigures, measureAgainst, outcomeSentences, outdatedText, pairingNotice, parseCompareIds, runAllWarnings, toggleCompared } from "./retirementCompare.js";
 
 const NAMES = { setting: { rates: [0.1, 0.12, 0.22] } };
 
@@ -93,6 +93,24 @@ describe("runs that do not pair", () => {
     expect(outdatedText(c)).toBeNull();
     c.scenarios[1]!.run!.current = false;
     expect(outdatedText(c)).toMatch(/^Convert: the plan, the settings or the planner changed since the last run/);
+  });
+});
+
+describe("what Run all answers beside its runs", () => {
+  const seed = [{ scenarioId: ID.convert, code: "seed_differs" as const, first: "1", other: "7" }];
+
+  it("settings that will keep the new runs apart, by scenario, and what to do", () => {
+    expect(runAllWarnings(exampleComparison(), seed)).toEqual([
+      "Convert will not pair with the first: different seeds: 1 and 7.",
+      "Give the scenarios the same seed, return model and number of futures in their run settings, then run them again.",
+    ]);
+    expect(runAllWarnings(exampleComparison(), [])).toEqual([]);
+    expect(runAllWarnings(exampleComparison(), undefined)).toEqual([]);
+  });
+
+  it("not a second time when the finished runs already say it", () => {
+    expect(runAllWarnings(unpaired([{ code: "seed_differs", first: "1", other: "7" }]), seed)).toEqual([]);
+    expect(runAllWarnings(unpaired([{ code: "baseline_differs", first: "2026-11-08", other: "2026-12-20" }]), seed)).toHaveLength(2);
   });
 });
 

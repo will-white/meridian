@@ -59,18 +59,27 @@ function badgesOf(r: StudyResult, c: StudyCandidate): ChoiceRow["badges"] {
   return out;
 }
 
-const restOf = (s: StudyScore): ChoiceRow["rest"] => [
+type Charge = keyof StudyResult["chargesModelled"];
+
+/** A charge's average. The marketplace's part is what the total holds beside the other two, so the parts add up to it. */
+const CHARGE_OF: Readonly<Record<Charge, (s: StudyScore) => string>> = {
+  irmaa: (s) => s.irmaaMean,
+  aca: (s) => (BigInt(s.chargesMean) - BigInt(s.irmaaMean) - BigInt(s.stateTaxMean)).toString(),
+  stateTax: (s) => s.stateTaxMean,
+};
+const NOT_MODELLED = "not modelled";
+const chargeText = (r: Pick<StudyResult, "chargesModelled">, charge: Charge, s: StudyScore): string => (r.chargesModelled[charge] ? wholeDollars(CHARGE_OF[charge](s)) : NOT_MODELLED);
+
+const restOf = (r: StudyResult, s: StudyScore): ChoiceRow["rest"] => [
   { label: "Left after tax, 10th percentile", value: wholeDollars(s.afterTaxReal.p10) },
   { label: "Left after tax, median", value: wholeDollars(s.afterTaxReal.p50) },
   { label: "Federal tax", value: wholeDollars(s.federalTaxMean) },
-  { label: "IRMAA", value: wholeDollars(s.irmaaMean) },
-  { label: "Marketplace and state", value: wholeDollars(otherCharges(s)) },
+  { label: "IRMAA", value: chargeText(r, "irmaa", s) },
+  { label: "Marketplace, after credit", value: chargeText(r, "aca", s) },
+  { label: "State tax", value: chargeText(r, "stateTax", s) },
   { label: "Futures scored", value: countText(s.paths) },
 ];
-export const REST_COLUMNS = ["Left after tax, 10th percentile", "Left after tax, median", "Federal tax", "IRMAA", "Marketplace and state", "Futures scored"] as const;
-
-/** The charges total holds IRMAA; the other two are stored as one figure. */
-const otherCharges = (s: StudyScore): string => (BigInt(s.chargesMean) - BigInt(s.irmaaMean)).toString();
+export const REST_COLUMNS = ["Left after tax, 10th percentile", "Left after tax, median", "Federal tax", "IRMAA", "Marketplace, after credit", "State tax", "Futures scored"] as const;
 
 const gainOf = (r: Pick<StudyResult, "objective">, p: PairedDifference): { gain: string; distinct: boolean } =>
   r.objective === "success" ? { gain: signedCount(p.won - p.lost), distinct: p.successDistinct } : { gain: signed(p.meanDiff), distinct: p.moneyDistinct };
@@ -79,7 +88,7 @@ export function choiceRows(r: StudyResult, names: StudyNames = {}): ChoiceRow[] 
   return byGain(r).map((c) => {
     const base = { key: c.key, choice: choiceText(c.label, names), badges: badgesOf(r, c) };
     if (c.score === undefined) return { ...base, success: "—", gain: "—", rest: [], issue: c.issue?.message ?? notApplicableText(undefined) };
-    const row: ChoiceRow = { ...base, success: successOf(c.score, exactOf(r)), gain: "—", rest: restOf(c.score) };
+    const row: ChoiceRow = { ...base, success: successOf(c.score, exactOf(r)), gain: "—", rest: restOf(r, c.score) };
     if (c.vsNaive !== undefined) {
       const { gain, distinct } = gainOf(r, c.vsNaive);
       row.gain = gain;
@@ -152,13 +161,15 @@ export function taxesView(r: StudyResult, names: StudyNames = {}): SideBySide | 
     const [x, y] = [of(a), of(b)];
     return { label: name, winner: wholeDollars(x), naive: wholeDollars(y), difference: signed((BigInt(x) - BigInt(y)).toString()) };
   };
+  const charge = (name: string, key: Charge): SideRow => (r.chargesModelled[key] ? row(name, CHARGE_OF[key]) : { label: name, winner: NOT_MODELLED, naive: NOT_MODELLED, difference: "—" });
   return {
     winner: choiceText(label, names),
     naive: r.kind === "claiming" ? "Your plan" : choiceText(naive.label, names),
     rows: [
       row("Federal tax", (s) => s.federalTaxMean),
-      row("Medicare surcharges (IRMAA)", (s) => s.irmaaMean),
-      row("Marketplace premium after credit, and state tax", otherCharges),
+      charge("Medicare surcharges (IRMAA)", "irmaa"),
+      charge("Marketplace premium after credit", "aca"),
+      charge("State tax", "stateTax"),
       row("All of them", (s) => (BigInt(s.federalTaxMean) + BigInt(s.chargesMean)).toString()),
       ...(r.kind === "claiming" ? [row("Social Security received", (s) => s.socialSecurityMean)] : []),
     ],

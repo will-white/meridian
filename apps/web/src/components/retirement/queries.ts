@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import type {
   AuditList,
   BaselinePreviewResponse,
+  CompareRunsResponse,
   ComparisonResponse,
   ProfileResponse,
   RetirementMeta,
@@ -117,7 +118,7 @@ export function useComparison(ids: readonly string[], today: string): UseQueryRe
 export function useRunAll(ids: readonly string[], today: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api("/retirement/compare/runs", { method: "POST", body: { scenarioIds: ids, today } }),
+    mutationFn: () => api<CompareRunsResponse>("/retirement/compare/runs", { method: "POST", body: { scenarioIds: ids, today } }),
     onSettled: () => invalidateRetirement(qc),
   });
 }

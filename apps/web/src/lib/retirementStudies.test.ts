@@ -22,6 +22,8 @@ describe("the verdict of a comparison (optimizers.md §12)", () => {
     ] });
     const v = verdictText(r, NAMES);
     expect(v.headline).toBe("No conversion beat leaving the money alone.");
+    const level = verdictText({ ...r, reasons: [{ code: "naive_leads", data: { key: "fill:b1", won: 0, lost: 0, meanDiffCents: "0" } }] }, NAMES);
+    expect(level.details).toEqual(["The closest other choice, filling the 12% bracket with conversions, came out the same on average."]);
     expect(v.details).toEqual([
       "The closest other choice, filling the 12% bracket with conversions, came out $12,300 behind on average.",
       "If your heirs pay 12%, filling the 12% bracket with conversions does not pay off; it would above 19%.",
@@ -133,7 +135,8 @@ describe("tables of a comparison", () => {
       ["level:9", "—", []],
     ]);
     expect(rows[4]!.issue).toBe("The amount is too large.");
-    expect(rows[1]!.rest.find((x) => x.label === "Marketplace and state")!.value).toBe("$69,000");
+    // 95,000 in all, less 26,000 of IRMAA and 51,000 of state tax.
+    expect(rows[1]!.rest.slice(3, 6)).toEqual([{ label: "IRMAA", value: "$26,000" }, { label: "Marketplace, after credit", value: "$18,000" }, { label: "State tax", value: "$51,000" }]);
   });
 
   it("the search's gain beside the fresh one, with 1.96 standard errors", () => {
@@ -145,10 +148,22 @@ describe("tables of a comparison", () => {
 
   it("taxes against the naive plan, how much converts, and other heirs' rates", () => {
     const t = taxesView(rothResult(), NAMES)!;
-    expect(t.rows.map((r) => [r.label, r.difference])).toEqual([["Federal tax", "−$40,000"], ["Medicare surcharges (IRMAA)", "+$6,000"], ["Marketplace premium after credit, and state tax", "−$1,000"], ["All of them", "−$35,000"]]);
+    expect(t.rows.map((r) => [r.label, r.difference])).toEqual([["Federal tax", "−$40,000"], ["Medicare surcharges (IRMAA)", "+$6,000"], ["Marketplace premium after credit", "+$3,000"], ["State tax", "−$4,000"], ["All of them", "−$35,000"]]);
     // 800,000 a path over 10 converting years a path; 30,000 of 100,000 of those years.
     expect(conversionFacts(rothResult())).toEqual(["It converts $80,000 in an average converting year and $800,000 over a lifetime, in today's dollars.", "In 30% of those years the tax had to come from pre-tax money."]);
     expect(heirRateRows(rothResult())).toEqual([{ rate: "0%", gain: "+$200,000", own: false }, { rate: "12%", gain: "+$248,000", own: false }, { rate: "22%", gain: "+$288,000", own: true }, { rate: "32%", gain: "+$328,000", own: false }]);
+  });
+});
+
+describe("charges a study did not compute", () => {
+  it("read not modelled, never 0; the total is of what was computed", () => {
+    const r = rothResult({ chargesModelled: { irmaa: true, aca: false, stateTax: false } });
+    expect(choiceRows(r, NAMES)[1]!.rest.slice(3, 6).map((x) => x.value)).toEqual(["$26,000", "not modelled", "not modelled"]);
+    expect(taxesView(r, NAMES)!.rows.slice(1, 4)).toEqual([
+      { label: "Medicare surcharges (IRMAA)", winner: "$26,000", naive: "$20,000", difference: "+$6,000" },
+      { label: "Marketplace premium after credit", winner: "not modelled", naive: "not modelled", difference: "—" },
+      { label: "State tax", winner: "not modelled", naive: "not modelled", difference: "—" },
+    ]);
   });
 });
 

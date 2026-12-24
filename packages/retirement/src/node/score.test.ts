@@ -32,7 +32,7 @@ function fixture(paths: number, model?: SimInput["settings"]["returnModel"]): Si
   return { ...input, settings: { ...input.settings, paths, ...(model === undefined ? {} : { returnModel: model }) } };
 }
 
-const COLUMNS = ["success", "free", "deferred", "spend", "federalTax", "charges", "irmaa", "socialSecurity", "convertedReal", "convertingYears", "taxFromPreTaxYears"] as const;
+const COLUMNS = ["success", "free", "deferred", "spend", "federalTax", "charges", "irmaa", "stateTax", "socialSecurity", "convertedReal", "convertingYears", "taxFromPreTaxYears"] as const;
 
 /** Every column's bytes. */
 const bytes = (s: PathScores, from = s.from, to = s.to) =>
@@ -87,7 +87,7 @@ describe("the scores against a whole run and a path's detail", () => {
     expect((await p.run(input)).summary.digest).toBe(before.summary.digest);
   }, 60_000);
 
-  it("charges and IRMAA are the sums of the path's own years in today's dollars (step A3)", async () => {
+  it("charges, IRMAA and state tax are the sums of the path's own years in today's dollars (step A3)", async () => {
     // Incomes high enough for surcharges: twelve times the pension.
     const base = fixture(20);
     const input: SimInput = {
@@ -101,16 +101,20 @@ describe("the scores against a whole run and a path's detail", () => {
       const detail = simulatePathDetail(run, k);
       let total = 0;
       let irmaa = 0;
+      let stateTax = 0;
       for (let t = 0; t < detail.rows; t++) {
         const c = (slot: number) => detail.charges[t * CH_REC + slot]!;
         const c0 = yr(detail, t, YR.CPI_START);
         total += yr(detail, t, YR.OTHER_CHARGES) / c0;
         irmaa += (c(CH.IRMAA_B_0) + c(CH.IRMAA_B_1) + c(CH.IRMAA_D_0) + c(CH.IRMAA_D_1)) / c0;
+        stateTax += c(CH.STATE_TAX) / c0;
       }
       expect(s.charges[k]).toBeCloseTo(total, 4);
       expect(s.irmaa[k]).toBeCloseTo(irmaa, 6);
+      expect(s.stateTax[k]).toBeCloseTo(stateTax, 6);
     }
     expect(Math.max(...s.irmaa)).toBeGreaterThan(0);
+    expect(Math.min(...s.stateTax)).toBeGreaterThan(0);
     expect(Math.min(...s.charges)).toBeGreaterThan(0);
   }, 60_000);
 
