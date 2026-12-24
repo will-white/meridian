@@ -178,11 +178,19 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 1 conformance, second round (audit a1
         const released = new Promise<void>((resolve) => {
           release = resolve;
         });
+        let locked!: () => void;
+        const holdsLock = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
         const pass = t.db.transaction(async (tx) => {
           await lockLedger(tx);
+          locked();
           await released;
           return pairTransfersInDb(tx, { since: "2026-09-15", until: "2026-09-15" });
         });
+        // The pass has the lock before the entry starts. The other way round the entry's own pairing sees two
+        // equal outflows, the checking side and its mirror leg, and row ids, which are random, break the tie.
+        await holdsLock;
         // The first leg links the bank row (marking it a transfer); the mirror leg gets a derived row, and the pairing pass runs.
         const entry = createInvestmentTxn(
           t.db,
