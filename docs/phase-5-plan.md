@@ -229,6 +229,27 @@ Different from `charges.md`:
 - *Gate.* `gate.test.ts` runs the Phase 5 suites and checks, suite by suite, that O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 are run and hold the designs' figures. The studies on G1 to G4 (§5 items 1 to 6) are not in it.
 - *Asked of lane B:* a finished run now stores a sixth series. The two lists of series kinds in `apps/worker/src/jobs/retirementSimulate.engine.test.ts` (about line 147) and `apps/api/src/retirementGate.test.ts` (about line 105) need `"lifetime_charges_real_cents"` between `"ending_real_cents"` and `"lifetime_spending_real_cents"`; until then those two assertions fail.
 
+**A8, speed (2026-12-24).** `packages/retirement/bench/charges.ts` (`npx tsx bench/charges.ts`), 10,000 paths, five rounds in turn, other builders at work (load 1.1 to 2.7). The machine ran slower than when Phase 4 recorded 3.2 µs: Phase 4's own engine gave 5.3 to 8.7 µs that hour. So read the ratios, not the times.
+
+| Plan | Setting | One thread, µs per path-year | Three threads, µs wall | `assess` calls per path-year (most for one plan of a year) | `assess` against no charge code |
+| --- | --- | --- | --- | --- | --- |
+| Bench, 60 years | charges off | 7.3 | 3.2 | 1.7 (10) | 1.12× |
+| | charges on | 8.6 (1.06 to 1.17×) | 3.2 (1.0×) | 1.8 (11) | 1.32× |
+| | fill, charges off | 13.3 (1.6 to 1.8×) | 5.3 (1.6×) | 6.0 (11) | 1.18× |
+| | fill, charges on | 13.7 (1.9×) | 5.6 (1.7×) | 5.1 (11) | 1.32× |
+| R5's plan, 16 years | charges off | 9.5 | 3.5 | 4.6 (10) | 1.12× |
+| | charges on | 8.2 (0.9 to 1.0×) | 4.4 (1.15 to 1.23×) | 5.8 (14) | 1.28× |
+| | fill, charges off | 24.6 (2.6 to 2.9×) | 11.3 (3.2×) | 22.8 (12) | 1.13× |
+| | fill, charges on | 37.1 (3.8 to 3.9×) | 11.7 (3.3×) | 23.5 (14) | 1.29× |
+
+No garbage collection over 2,000 paths in any row. The times are the best round, the ratios those of the best rounds and the median of the rounds'. R5's plan runs on the parametric model, because its own has one path, and with an empty Roth account for the first person, because a fill needs one.
+
+- *`assess` had grown by half, and "charges off" hid it.* The charge functions ran in full with the charges off, so off against on showed no difference. Against Phase 4's engine, each in its own process, `assess` took about 370 ns then and 560 ns after A3, on or off. That is past the quarter `charges.md` §13 allows, so it was tuned: a year without marketplace cover and a plan without a state module now stop at once, the brackets end at the income, and the ages under 55 skip Colorado's subtractions. Now about 425 ns with the charges off (1.15×) and 500 ns with all on (1.35×). Results are bit for bit the same: the nine run hashes, and four charged workloads and R5 before and after.
+- *Still over the quarter with all charges on.* About 60 ns are Colorado's formula and 20 ns the marketplace's. §13's remedy, the Social Security shares once a year, would save one division and was not built. `assess` is a small part of a year: a whole run costs 0 to 23% more with the charges on.
+- *Charges off against Phase 4's engine*, six runs each in turn: median 8.0 against 7.9 µs (parametric) and 7.0 against 6.9 (bootstrap) on one thread; a second run on a started pool 2.5 against 2.2 s and 2.5 against 2.5 s.
+- *T47 with `PERF=1`* (before the tuning): 5 of 9 rows passed. The four timing rows failed at 5.4 and 5.6 µs (budget 5) and 2.4 and 3.1 s (budget 2). The calls and garbage-collection rows held. The machine has not been quiet enough to judge the budget; run it alone at the gate.
+- *Against `optimizers.md` §9.* The factor 3 for a fill holds on three threads (1.7 to 3.4). The worst Roth study there, 140,000 paths of 29 years, comes to at most 47 s at R5's 11.7 µs, were every candidate a fill: within the table's 27 to 73 s and far from the 3 minutes at which `n1` would be lowered. This is an estimate; lane B's record has measured studies.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.

@@ -24,12 +24,21 @@ export function marketplaceYearInto(law: ChargeLaw, table: Float64Array, off: nu
 
 /**
  * The period's premium and credit, and the annual figures behind them, into the `CH` slots from
- * `PREMIUM` to `CONTRIBUTION`. `off` is `chargeOffset(t)`. Always computed: without cover the months
- * are 0. Allocates nothing.
+ * `PREMIUM` to `CONTRIBUTION`. `off` is `chargeOffset(t)`. A year without cover, which is most of a
+ * plan, writes its zeros and stops: every assessment comes through here. Allocates nothing.
  */
 export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number, ci: Float64Array, to: Float64Array, out: Float64Array): void {
   const p = law.params;
-  const on = p[LP.ACA_ON]!;
+  const both = ci[CI.MKT_BOTH]!;
+  const only0 = ci[CI.MKT_ONLY_0]!;
+  const only1 = ci[CI.MKT_ONLY_1]!;
+  const none = p[LP.CLIFF_NONE]!;
+  if (p[LP.ACA_ON]! === 0 || both + only0 + only1 === 0) {
+    for (let k = CH.PREMIUM; k <= CH.CREDIT; k++) out[k] = 0;
+    out[CH.CLIFF_ROOM] = none;
+    for (let k = CH.FPL_RATIO; k <= CH.CONTRIBUTION; k++) out[k] = 0;
+    return;
+  }
   const f0 = ci[CI.FRACTION]!;
   const f = f0 > 0 && f0 < 1 ? f0 : 1;
   const magi = to[TO.MAGI_ACA]! / f;
@@ -51,11 +60,7 @@ export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number
   const share = Math.min(1, (ratio - from) / (bands[b + BAND.TO]! - from));
   const bandRate = start + (bands[b + BAND.END]! - start) * share;
 
-  const both = ci[CI.MKT_BOTH]! * on;
-  const only0 = ci[CI.MKT_ONLY_0]! * on;
-  const only1 = ci[CI.MKT_ONLY_1]! * on;
-  const covered = both + only0 + only1 > 0 ? 1 : 0;
-  const allowed = magi >= fpl && (hasCliff === 0 || magi <= limit) ? covered : 0;
+  const allowed = magi >= fpl && (hasCliff === 0 || magi <= limit) ? 1 : 0;
   const rate = allowed * bandRate;
   const contribution = rate * magi;
   const monthly = contribution / 12;
@@ -68,11 +73,10 @@ export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number
     only0 * Math.max(0, Math.min(enrolled0, bench0 - monthly)) +
     only1 * Math.max(0, Math.min(enrolled1, bench1 - monthly));
   const room = limit - magi;
-  const none = p[LP.CLIFF_NONE]!;
   out[CH.PREMIUM] = both * (enrolled0 + enrolled1) + only0 * enrolled0 + only1 * enrolled1;
   out[CH.CREDIT] = allowed * credit;
-  out[CH.CLIFF_ROOM] = covered * hasCliff === 1 ? room : none;
-  out[CH.FPL_RATIO] = covered * ratio;
+  out[CH.CLIFF_ROOM] = hasCliff === 1 ? room : none;
+  out[CH.FPL_RATIO] = ratio;
   out[CH.APPLICABLE_RATE] = rate;
   out[CH.CONTRIBUTION] = contribution;
 }

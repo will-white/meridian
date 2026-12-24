@@ -60,10 +60,16 @@ export function compileColorado(
 /**
  * Colorado's tax and its lines into the `CH.STATE_*` slots, the period's dollars. `off` is
  * `chargeOffset(t)`; `pp` the per-person columns, `to` and `ti` the federal result and inputs.
- * Computed on annual amounts (÷ f) and scaled back; everything × `LP.STATE_ON`. Allocates nothing.
+ * Computed on annual amounts (÷ f) and scaled back. Without the module (`LP.STATE_ON` 0) it writes
+ * zeros and stops. Allocates nothing.
  */
 export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: Float64Array, to: Float64Array, ti: Float64Array, out: Float64Array): void {
   const p = law.params;
+  if (p[LP.STATE_ON]! === 0) {
+    out[CH.STATE_TAX] = 0;
+    for (let k = CH.STATE_BASE; k <= CH.STATE_TAXABLE; k++) out[k] = 0;
+    return;
+  }
   const f0 = ci[CI.FRACTION]!;
   const f = f0 > 0 && f0 < 1 ? f0 : 1;
   const joint = ci[CI.STATUS]! === 1;
@@ -76,35 +82,31 @@ export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: 
   const addback = agi > p[LP.CO_ADDBACK_AGI]! ? excess : 0;
   const additions = (ti[TI.TAX_EXEMPT_INTEREST]! / f) * (1 - p[LP.CO_IN_STATE_MUNI]!) + addback;
 
-  const limitSingle = p[LP.CO_SS_AGI_SINGLE]!;
-  const limitJoint = p[LP.CO_SS_AGI_JOINT]!;
-  const underLimit = agi <= (joint ? limitJoint : limitSingle);
-  const taxableSs = to[TO.TAXABLE_SS]! / f;
-  const grossSs = pp[CPP.SS_GROSS]! + pp[CPP.REC + CPP.SS_GROSS]!;
-  const perGross = taxableSs / Math.max(grossSs, 1e-9);
-  const living = Math.max(1, ci[CI.ALIVE_0]! + ci[CI.ALIVE_1]!);
-  const household = pp[CPP.HOUSEHOLD_COLUMN * CPP.REC + CPP.PENSION]! / living;
   const fromAge = p[LP.CO_FROM_AGE]!;
-  const fullAge = p[LP.CO_FULL_AGE]!;
-  const capPart = p[LP.CO_CAP]!;
-  const capFull = p[LP.CO_FULL_CAP]!;
+  const alive0 = ci[CI.ALIVE_0]!;
+  const alive1 = ci[CI.ALIVE_1]!;
   let subSs = 0;
   let subRetirement = 0;
-  for (let i = 0; i < 2; i++) {
-    const o = i * CPP.REC;
-    const age = ci[CI.AGE_0 + i]!;
-    const alive = ci[CI.ALIVE_0 + i]!;
-    const ss = perGross * pp[o + CPP.SS_GROSS]!;
-    const income =
-      (pp[o + CPP.PENSION]! + household + pp[o + CPP.TRAD_DIST]! - pp[o + CPP.TRAD_PENALTY]! + p[LP.CO_CONVERSIONS]! * pp[o + CPP.ROTH_CONV]!) / f;
-    const full = age >= fullAge ? 1 : 0;
-    const part = age >= fromAge ? 1 - full : 0;
-    const cap = full * capFull + part * capPart;
-    const capped = Math.min(ss, cap);
-    const partSs = underLimit ? ss : capped;
-    const s = alive * (full * ss + part * partSs);
-    subSs += s;
-    subRetirement += alive * Math.min(Math.max(0, income), Math.max(0, cap - s));
+  // Before the first age that subtracts anything there is nothing to work out.
+  if ((alive0 > 0 && ci[CI.AGE_0]! >= fromAge) || (alive1 > 0 && ci[CI.AGE_1]! >= fromAge)) {
+    const underLimit = agi <= (joint ? p[LP.CO_SS_AGI_JOINT]! : p[LP.CO_SS_AGI_SINGLE]!);
+    const grossSs = pp[CPP.SS_GROSS]! + pp[CPP.REC + CPP.SS_GROSS]!;
+    const perGross = grossSs > 0 ? to[TO.TAXABLE_SS]! / f / grossSs : 0;
+    const household = pp[CPP.HOUSEHOLD_COLUMN * CPP.REC + CPP.PENSION]! / Math.max(1, alive0 + alive1);
+    const fullAge = p[LP.CO_FULL_AGE]!;
+    const conversions = p[LP.CO_CONVERSIONS]!;
+    for (let i = 0; i < 2; i++) {
+      const age = ci[CI.AGE_0 + i]!;
+      if (ci[CI.ALIVE_0 + i]! === 0 || age < fromAge) continue;
+      const o = i * CPP.REC;
+      const full = age >= fullAge;
+      const cap = full ? p[LP.CO_FULL_CAP]! : p[LP.CO_CAP]!;
+      const ss = perGross * pp[o + CPP.SS_GROSS]!;
+      const s = full || underLimit ? ss : Math.min(ss, cap);
+      const income = (pp[o + CPP.PENSION]! + household + pp[o + CPP.TRAD_DIST]! - pp[o + CPP.TRAD_PENALTY]! + conversions * pp[o + CPP.ROTH_CONV]!) / f;
+      subSs += s;
+      subRetirement += Math.min(Math.max(0, income), Math.max(0, cap - s));
+    }
   }
 
   const taxable = Math.max(0, base + additions - subSs - subRetirement);
@@ -114,13 +116,13 @@ export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: 
   let tax = 0;
   for (let k = 0; k < STATE_BRACKETS; k++) {
     const from = thr[b + k]!;
+    if (from >= taxable) break; // the higher brackets hold nothing
     tax += rates[b + k]! * Math.max(0, Math.min(taxable, thr[b + k + 1]!) - from);
   }
-  const scale = f * p[LP.STATE_ON]!;
-  out[CH.STATE_TAX] = tax * scale;
-  out[CH.STATE_BASE] = base * scale;
-  out[CH.STATE_ADDITIONS] = additions * scale;
-  out[CH.STATE_SUB_SS] = subSs * scale;
-  out[CH.STATE_SUB_RETIREMENT] = subRetirement * scale;
-  out[CH.STATE_TAXABLE] = taxable * scale;
+  out[CH.STATE_TAX] = tax * f;
+  out[CH.STATE_BASE] = base * f;
+  out[CH.STATE_ADDITIONS] = additions * f;
+  out[CH.STATE_SUB_SS] = subSs * f;
+  out[CH.STATE_SUB_RETIREMENT] = subRetirement * f;
+  out[CH.STATE_TAXABLE] = taxable * f;
 }
