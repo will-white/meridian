@@ -586,6 +586,7 @@ describe("run warnings of the aggregate (C41, C39, engine-and-returns §2.6)", (
       decideSpending: createEngineHooks().decideSpending,
       planWithdrawals: (view, _decision, _assess, w) => {
         for (let a = 0; a < view.accountCount; a++) w[a] = view.available[a]!;
+        return false;
       },
     });
     const result = aggregate(run, simulateRun(run, ps));

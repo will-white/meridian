@@ -41,6 +41,24 @@
  * The slope is above 1 where more income makes more of the benefits taxable. Sales that follow can
  * add a little ordinary income, so the bracket is a target of the order, not a promise.
  *
+ * The marketplace credit ends at a limit of annual income (Phase 5 charges.md §7): one dollar above
+ * it `net` falls by the whole remaining credit, so `net(total) ≤ TOL` no longer says that no smaller
+ * amount pays the year. `assess` reports the income left below the limit (`cliffRoom`), and when the
+ * limit lies between `lo` (0, or `wd`) and `total`, the last amount below it is tried first:
+ *
+ * ```
+ * (a, b) = (lo, total), room(a) ≥ 0 > room(b)
+ * at most CLIFF_CALLS times, until room(a) ≤ 0.01 or b − a ≤ TOL / 2:
+ *     x = false position on room, aimed at 0.005 (Illinois halving; the midpoint outside (a, b))
+ *     room(x) ≥ 0: a = x, else b = x
+ * |net(a)| ≤ TOL:  w = fill(a)
+ * net(a) > TOL:    w = fill(solve(lo, a))      the year is paid below the limit
+ * otherwise        lo = a, and on with total as above
+ * ```
+ *
+ * When no amount pays the year, everything is taken, as without a limit. The hook returns whether the
+ * year ended as this contract says; false only when the solver ran out of calls.
+ *
  * In a target year with nothing to take (`total = 0`) the second evaluation would repeat the first
  * and is skipped. The hook makes at most `ASSESS_MAX_CALLS` calls of `assess`; if the solver has
  * not converged by then, `w` is the smallest amount found with `net ≥ 0` (F4) and the loop saves the
@@ -81,6 +99,13 @@ export interface WithdrawalPlanner extends SolveState {
   released: number;
   /** `bracket_fill`: `h` at the last amount evaluated. */
   bracketGap: number;
+  /** `Assessment.cliffRoom` at the last amount evaluated, at `lo` and at `hi`. */
+  room: number;
+  roomLo: number;
+  roomHi: number;
+  /** The largest amount found below the limit of the credit, and its net. */
+  xc: number;
+  hxc: number;
 }
 
 const NO_ASSESS: AssessFn = () => undefined;
@@ -103,8 +128,13 @@ export function createWithdrawalPlanner(accountCount = 0, limit: number = ASSESS
     w: new Float64Array(0),
     released: Number.NaN,
     bracketGap: 0,
+    room: 0,
+    roomLo: 0,
+    roomHi: 0,
+    xc: 0,
+    hxc: 0,
   };
-  return doubleFields(p, [...SOLVE_DOUBLES, "released", "bracketGap"]);
+  return doubleFields(p, [...SOLVE_DOUBLES, "released", "bracketGap", "room", "roomLo", "roomHi", "xc", "hxc"]);
 }
 
 /** `net(p.x)`: fill, assess, `p.hx = net`; counts the call. */
@@ -115,6 +145,83 @@ function netAt(p: WithdrawalPlanner): void {
   p.calls += 1;
   p.assess(p.w, p.probe);
   p.hx = p.probe.net;
+  p.room = p.probe.cliffRoom;
+}
+
+/** The most evaluations spent on finding the limit of the credit, the room aimed at and the room that is near enough, in dollars. */
+const CLIFF_CALLS = 8;
+const CLIFF_AIM = 0.005;
+const CLIFF_NEAR = 0.01;
+
+/**
+ * The largest amount below the limit of the marketplace credit in `[p.lo, p.hi]`, where
+ * `p.roomLo ≥ 0 > p.roomHi`, into `p.xc` with its net in `p.hxc` (module comment). Income is
+ * continuous, piecewise linear and not decreasing in the amount, so false position closes in quickly.
+ */
+function findLimit(p: WithdrawalPlanner): void {
+  let a = p.lo;
+  let ha = p.hlo;
+  let b = p.hi;
+  let room = p.roomLo;
+  let ra = p.roomLo - CLIFF_AIM;
+  let rb = p.roomHi - CLIFF_AIM;
+  let side = 0;
+  for (let k = 0; k < CLIFF_CALLS; k++) {
+    if (room <= CLIFF_NEAR || b - a <= CASH_TOL / 2) break;
+    const trial = a + ((b - a) * ra) / (ra - rb);
+    const midpoint = (a + b) / 2;
+    const inside = trial > a && trial < b;
+    const x = inside ? trial : midpoint;
+    p.x = x;
+    netAt(p);
+    const r = p.room - CLIFF_AIM;
+    const halfRa = ra / 2;
+    const halfRb = rb / 2;
+    if (p.room >= 0) {
+      a = x;
+      ha = p.hx;
+      room = p.room;
+      ra = r;
+      rb = side === 1 ? halfRb : rb;
+      side = 1;
+    } else {
+      b = x;
+      rb = r;
+      ra = side === -1 ? halfRa : ra;
+      side = -1;
+    }
+  }
+  p.xc = a;
+  p.hxc = ha;
+}
+
+/**
+ * The year's amount into `p.x` once `p.lo` is known to leave it short (`p.hlo < −TOL`, its room in
+ * `p.roomLo`) and more than `p.lo` exists: the module comment from `hT` on.
+ */
+function fundAbove(p: WithdrawalPlanner, total: number): void {
+  p.x = total;
+  netAt(p);
+  const hT = p.hx;
+  p.hi = total;
+  p.hhi = hT;
+  p.roomHi = p.room;
+  if (p.roomLo >= 0 && p.roomHi < 0) {
+    findLimit(p);
+    if (p.hxc >= -CASH_TOL) {
+      p.x = p.xc;
+      if (p.hxc <= CASH_TOL) return;
+      p.hi = p.xc;
+      p.hhi = p.hxc;
+      solve(p, netAt);
+      return;
+    }
+    p.lo = p.xc;
+    p.hlo = p.hxc;
+  }
+  p.x = total;
+  if (hT <= CASH_TOL) return;
+  solve(p, netAt);
 }
 
 const BRACKET_CALLS = 3;
@@ -129,13 +236,14 @@ function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView, preTax: number
   p.calls += 1;
   p.assess(p.w, p.probe);
   p.hx = p.probe.net;
+  p.room = p.probe.cliffRoom;
   const r = p.probe.taxResult;
   p.bracketGap = view.bracketTop - r[TO.ORD_TAXABLE]! + r[TO.UNUSED_DEDUCTION]!;
 }
 
 /**
  * `bracket_fill`'s room `X` into `tiers.bracketRoom` (module comment). Its first call is `net(0)`,
- * left in `p.hx` and `p.hlo` for the caller; a target year that needs nothing stops there.
+ * left in `p.hx` and `p.hlo` for the caller with its room in `p.roomLo`; a target year that needs nothing stops there.
  */
 function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear: boolean): void {
   const tiers = p.tiers;
@@ -145,6 +253,7 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   p.x = 0;
   bracketGapAt(p, view, preTax);
   p.hlo = p.hx;
+  p.roomLo = p.room;
   let gap = p.bracketGap;
   if ((targetYear && p.hx >= -CASH_TOL) || !(gap > 0) || !(preTax > 0)) return;
   let last = 0;
@@ -165,8 +274,8 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   tiers.bracketRoom = x;
 }
 
-/** The planner's form of `planWithdrawals`: the year's tiers, the contract of the module comment, `w` written. */
-export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, decision: Readonly<SpendDecision>, assess: AssessFn, w: Float64Array): void {
+/** The planner's form of `planWithdrawals`: the year's tiers, the contract of the module comment, `w` written; false when the solver ran out of calls. */
+export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, decision: Readonly<SpendDecision>, assess: AssessFn, w: Float64Array): boolean {
   if (p.tiers.accountCount !== view.accountCount) p.tiers = createWithdrawalTiers(view.accountCount);
   const tiers = p.tiers;
   p.assess = assess;
@@ -186,21 +295,13 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
       p.x = 0;
       netAt(p);
       p.hlo = p.hx;
+      p.roomLo = p.room;
     }
-    const h0 = p.hlo;
-    if (h0 >= -tol || !(total > 0)) x = 0;
+    if (p.hlo >= -tol || !(total > 0)) x = 0;
     else {
-      p.x = total;
-      netAt(p);
-      if (p.hx <= tol) x = total;
-      else {
-        p.lo = 0;
-        p.hlo = h0;
-        p.hi = total;
-        p.hhi = p.hx;
-        solve(p, netAt);
-        x = p.x;
-      }
+      p.lo = 0;
+      fundAbove(p, total);
+      x = p.x;
     }
   } else {
     let rmd = 0;
@@ -214,23 +315,18 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
     const h1 = p.hx;
     if (h1 >= -tol || wd >= total) x = wd;
     else {
-      p.x = total;
-      netAt(p);
-      if (p.hx <= tol) x = total;
-      else {
-        p.lo = wd;
-        p.hlo = h1;
-        p.hi = total;
-        p.hhi = p.hx;
-        solve(p, netAt);
-        x = p.x;
-      }
+      p.lo = wd;
+      p.hlo = h1;
+      p.roomLo = p.room;
+      fundAbove(p, total);
+      x = p.x;
     }
   }
   tiers.amount = x;
   fillTiers(tiers, w);
   p.x = x;
   p.assess = NO_ASSESS;
+  return p.converged === 1;
 }
 
 /** The plan's order as an `EngineHooks["planWithdrawals"]`, with its own planner (one per thread). */

@@ -211,6 +211,9 @@ function chargedHousehold(h: number): Household {
   return { input: SimInput.parse(charged), ss };
 }
 
+/** The most calls a year with charges off may use, as in version 1 (the hook's limit is higher for the jumps that charges bring). */
+const SMOOTH_MAX_CALLS = 24;
+
 interface Sweep {
   years: number;
   drawdownYears: number;
@@ -228,6 +231,10 @@ interface Sweep {
   surplus: number;
   /** Years with a charge beside the federal tax. */
   charged: number;
+  /** Charged years: the hook out of calls; short years probed; short years that some sampled amount would have paid. */
+  notConverged: number;
+  shortProbed: number;
+  unfunded: string[];
 }
 
 /**
@@ -267,7 +274,26 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number, charged =
           }
         }
       }
-      planner(view, decision, assess, w);
+      const converged = planner(view, decision, assess, w);
+      if (charged && ps !== null) {
+        assessInto(ps, w, true, out);
+        if (!converged) sweep.notConverged++;
+        if (out.net < -CASH_TOL) {
+          // Everything was taken and the year is short: no amount of 200 along the order may pay it.
+          sweep.shortProbed++;
+          buildTiers(view, tiers);
+          for (let k = 0; k < 200; k++) {
+            const x = (tiers.total * k) / 200;
+            fill(tiers, x, wProbe);
+            assessInto(ps, wProbe, true, out);
+            if (out.net >= 0) {
+              sweep.unfunded.push(`household ${h} year ${view.t}: ${x} of ${tiers.total} leaves ${out.net}`);
+              break;
+            }
+          }
+        }
+      }
+      return converged;
     },
   };
   ps = createPathState(run, hooks, { ...TAX_FUNCTIONS, socialSecurityYear: fixedSocialSecurity(ss) });
@@ -303,7 +329,7 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number, charged =
     if (atRule && net > CASH_TOL) sweep.surplus++;
     if (y(YR.OTHER_CHARGES) > 0) sweep.charged++;
     // With charges on, a year can end with a surplus above a jump of the credit (charges.md §7.1).
-    if (!charged && (calls > ASSESS_MAX_CALLS || !(converged || atRule || everything))) sweep.contractFailures.push(`${where}: calls ${calls}, net ${net}, taken ${taken}, wd ${wd}, available ${available}`);
+    if (!charged && (calls > SMOOTH_MAX_CALLS || !(converged || atRule || everything))) sweep.contractFailures.push(`${where}: calls ${calls}, net ${net}, taken ${taken}, wd ${wd}, available ${available}`);
     if (!charged && (y(YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED) !== 0) sweep.contractFailures.push(`${where}: not converged`);
     // WD-21: income + withdrawals = tax + contributions + payroll tax + funded + surplus (drawdown rows, C52).
     if (y(YR.PHASE) === 1) {
@@ -321,7 +347,7 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number, charged =
 }
 
 function newSweep(): Sweep {
-  return { years: 0, drawdownYears: 0, calls: [], solved: 0, contractFailures: [], identityRows: 0, identityFailures: [], monotoneYears: 0, monotoneFailures: [], gross: 0, topUps: 0, short: 0, surplus: 0, charged: 0 };
+  return { years: 0, drawdownYears: 0, calls: [], solved: 0, contractFailures: [], identityRows: 0, identityFailures: [], monotoneYears: 0, monotoneFailures: [], gross: 0, topUps: 0, short: 0, surplus: 0, charged: 0, notConverged: 0, shortProbed: 0, unfunded: [] };
 }
 
 let sweptCharged: Sweep | null = null;
@@ -354,7 +380,7 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
     const sorted = [...sweep.calls].sort((a, b) => a - b);
     expect(sweep.years).toBeGreaterThanOrEqual(5000);
     expect(sweep.contractFailures).toEqual([]);
-    expect(sorted[sorted.length - 1]!).toBeLessThanOrEqual(ASSESS_MAX_CALLS);
+    expect(sorted[sorted.length - 1]!).toBeLessThanOrEqual(SMOOTH_MAX_CALLS);
     // The sweep covers what the contract is about.
     expect(sweep.solved).toBeGreaterThan(1000);
     expect(sweep.gross).toBeGreaterThan(500);
@@ -380,7 +406,7 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
     expect(sorted[sorted.length - 1]!).toBeLessThanOrEqual(12);
   });
 
-  it("WD-20 monotonicity: for 1,000 household-years, net(x + 1) > net(x) at 50 points along the order", () => {
+  it("WD-20 monotonicity, charges off (with them on, net falls at the limit of the marketplace credit): for 1,000 household-years, net(x + 1) > net(x) at 50 points along the order", () => {
     const sweep = theSweep();
     expect(sweep.monotoneYears).toBe(1000);
     expect(sweep.monotoneFailures).toEqual([]);
@@ -390,6 +416,15 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
     const sweep = theSweep();
     expect(sweep.identityRows).toBeGreaterThanOrEqual(1000);
     expect(sweep.identityFailures).toEqual([]);
+  });
+
+  it("K a year is funded whenever any of 200 amounts along the order funds it: 2,000 household-years with every charge on", () => {
+    const sweep = theChargedSweep();
+    expect(sweep.years).toBeGreaterThanOrEqual(2000);
+    expect(sweep.shortProbed).toBeGreaterThan(50);
+    expect(sweep.unfunded).toEqual([]);
+    expect(sweep.notConverged).toBe(0);
+    expect(Math.max(...sweep.calls)).toBeLessThanOrEqual(ASSESS_MAX_CALLS);
   });
 
   it("WD-21 with IRMAA, the marketplace and state tax on, 2,000 household-years: the same identity, charges beside the tax", () => {

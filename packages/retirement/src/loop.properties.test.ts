@@ -61,7 +61,14 @@ describe("T45 contract guards", () => {
     tax: ZERO_YIELDS,
   });
   const run = prepare(input);
-  const hook = (planWithdrawals: EngineHooks["planWithdrawals"]): EngineHooks => ({ decideSpending, planWithdrawals });
+  /** A hook that writes `w` and says it did not converge, so a surplus it leaves is flagged. */
+  const hook = (write: (...a: Parameters<EngineHooks["planWithdrawals"]>) => void): EngineHooks => ({
+    decideSpending,
+    planWithdrawals: (...a) => {
+      write(...a);
+      return false;
+    },
+  });
   const simulate = (h: EngineHooks) => {
     const ps = createPathState(run, h, stubTaxFunctions({ federalTaxInto: flatTaxInto(0, 0) }));
     simulatePath(ps, 0);
@@ -81,15 +88,15 @@ describe("T45 contract guards", () => {
     expect(invariantCode(() => simulate(hook((_v, _d, _a, w) => void (w[0] = 39999.99))))).toBe("withdrawal_short");
   });
 
-  it("T45 a 25th assess call in one year raises assess_calls; 24 are allowed", () => {
+  it("T45 a 49th assess call in one year raises assess_calls; 48 are allowed (24 before the charges)", () => {
     const calls = (n: number) =>
       hook((v, _d, assess, w) => {
         const out = { net: 0, tax: 0, otherCharges: 0, cliffRoom: CLIFF_NONE, taxResult: new Float64Array(32), charges: new Float64Array(CH_REC) };
         for (let k = 0; k < n; k++) assess(w, out);
         w[0] = 40000 < v.available[0]! ? 40000 : v.available[0]!;
       });
-    expect(invariantCode(() => simulate(calls(25)))).toBe("assess_calls");
-    expect(invariantCode(() => simulate(calls(24)))).toBeUndefined();
+    expect(invariantCode(() => simulate(calls(49)))).toBe("assess_calls");
+    expect(invariantCode(() => simulate(calls(48)))).toBeUndefined();
   });
 
   it("T45 a hook that stops with a positive net: grossup_not_converged and the surplus saved", () => {
@@ -504,7 +511,7 @@ describe("T45 invariants over 300 seeded random households on the real tax funct
     expect(real.penaltyYears).toBeGreaterThan(50);
     expect(real.singleAfterDeath).toBeGreaterThan(500);
     expect(real.partYears).toBeGreaterThan(200);
-    // The reference order solver converges within its 24 calls in every year on the real function
+    // The reference order solver converges within its calls in every year on the real function
     // (13,606 path-years, 11,601 in drawdown, 5,433 with an RMD, 200 with an additional tax, 1,451
     // capped, 317 paths with a first death, as measured when the test was written).
     expect(real.notConverged).toBe(0);

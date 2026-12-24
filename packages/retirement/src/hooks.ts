@@ -37,8 +37,13 @@ import { TAX_OUT } from "./tax/layout.js";
 export { TAX_FUNCTIONS } from "./tax/functions.js";
 export type { TaxFunctions } from "./tax/functions.js";
 
-/** The most `assess` calls a withdrawal hook may make in one year (engine-and-returns §3.9, `LIMITS.assessMaxCalls`). */
-export const ASSESS_MAX_CALLS = 24;
+/**
+ * The most `assess` calls a withdrawal hook may make in one year (engine-and-returns §3.9). 24 in
+ * version 1, whose years needed at most 12. With charges `net` jumps, and a root on a jump needs the
+ * bracket halved down to it: 2 calls, 3 for the order `bracket_fill`, 8 for the limit of the credit
+ * and 10 trials of the solver leave 25 halvings, enough for a bracket of 80,000 dollars.
+ */
+export const ASSESS_MAX_CALLS = 48;
 
 /** The view of one path-year the hooks read (engine-and-returns §4.3, seams §2.5 and C40). */
 export interface YearView extends SpendingView {
@@ -137,7 +142,10 @@ export interface EngineHooks {
    * strategies-outputs-web §3.6): when `assess(0).net ≥ −CASH_TOL` in a target or accumulation
    * year, `w = 0`; otherwise the `w` along the order with `|net| ≤ CASH_TOL`, or all of `available`
    * when even that leaves `net < 0`; if not converged by the last call, the smallest amount found
-   * with `net ≥ 0` (the loop then saves the small surplus and counts `grossup_not_converged`).
+   * with `net ≥ 0`. All of it is taken only when no amount the hook found pays the year: `net` can
+   * fall as `w` grows (`Assessment.cliffRoom`, charges.md §7). Returns whether the year ended as this
+   * says; false (out of calls) with a surplus left makes the loop save it and count
+   * `grossup_not_converged`, while a surplus above a jump of `net` is only saved.
    */
-  planWithdrawals(view: YearView, decision: Readonly<SpendDecision>, assess: AssessFn, w: Float64Array): void;
+  planWithdrawals(view: YearView, decision: Readonly<SpendDecision>, assess: AssessFn, w: Float64Array): boolean;
 }

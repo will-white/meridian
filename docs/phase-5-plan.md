@@ -203,6 +203,12 @@ Different from `charges.md`:
 - *Falling prices.* A poverty guideline that rounds to 0 (30 years at −50% a year, an input the validator accepts) made the ratio 0 ÷ 0. It is now 0.
 - `score.ts`: `charges` and `irmaa` are filled, in today's dollars.
 
+**A4, the limit of the marketplace credit in the gross-up (2026-12-24).** `plan.ts` tries the last amount below the limit before it goes past it or takes everything; the hook returns whether it converged. K1 to K6 are in `src/withdrawals/cliff.test.ts`, with the design's figures. Over 2,000 random household-years with every charge on, no short year could have been paid by any of 200 amounts along the order (30,000 years once by hand, the same). Charges off: the nine run hashes, the T41 digests and R1 to R4 are the same.
+
+- *The solver did change, against §7.2.* The design expected its bracket to close on an upward jump. It did not: false position only creeps toward one (the credit's start at 100% of the guideline, Colorado's 300,000 AGI limit), and 3 of 2,000 random years ran out of calls, with a paid year but a few to a few hundred dollars too much taken. After 10 trials `solve` now halves the bracket. A year without a jump never needed as many, so nothing else moves.
+- *`ASSESS_MAX_CALLS` is 48, not 24 or 32.* 32 still left 2 of those years; the count is derived beside the constant. R5, the gate household (10,000 paths) and the benchmark report no `grossup_not_converged`; the sweep with charges off still has to stay within 24.
+- *A look ahead at C2, not committed:* one run of the engine on `r5.input.json` agrees with `r5.expected.csv` in withdrawals, federal tax, surcharges, premium, credit, state tax and ending balance: 176 cells over 16 years, the largest difference half a cent.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.
