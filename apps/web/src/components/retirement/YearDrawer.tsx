@@ -1,7 +1,7 @@
 import type { YearRow, YearTableAccount } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { ageLabel, agePhrase, percentText } from "../../lib/retirementFormat.js";
-import { yearDrawer, type DrawerLine } from "../../lib/retirementTable.js";
+import { yearDrawer, type ChargesModelled, type DrawerFact, type DrawerLine } from "../../lib/retirementTable.js";
 import { useModal } from "./useModal.js";
 
 function Lines({ caption, lines, total }: { caption: string; lines: readonly DrawerLine[]; total?: { label: string; cents: string } }) {
@@ -38,9 +38,38 @@ function Lines({ caption, lines, total }: { caption: string; lines: readonly Dra
   );
 }
 
+function Facts({ caption, facts }: { caption: string; facts: readonly DrawerFact[] }) {
+  if (facts.length === 0) return null;
+  return (
+    <table className="table small ret-lines">
+      <caption className="ret-caption">{caption}</caption>
+      <tbody>
+        {facts.map((f) => (
+          <tr key={f.label}>
+            <td>
+              {f.label}
+              {f.detail && <span className="muted"> ({f.detail})</span>}
+            </td>
+            <td className="num">{f.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+interface YearDetailProps {
+  row: YearRow;
+  accounts: readonly YearTableAccount[];
+  people: readonly string[] | undefined;
+  dollars: "today" | "nominal";
+  /** Which charges the run computed (`SimSummary.charges`). */
+  modelled?: ChargesModelled;
+}
+
 /** One year's cash and tax, each list adding up to the row (§5.5 item 7); `row` is in the unit shown. */
-export function YearDetail({ row, accounts, people, dollars }: { row: YearRow; accounts: readonly YearTableAccount[]; people: readonly string[] | undefined; dollars: "today" | "nominal" }) {
-  const { cash, tax } = yearDrawer(row, accounts, people);
+export function YearDetail({ row, accounts, people, dollars, modelled }: YearDetailProps) {
+  const { cash, tax, charges } = yearDrawer(row, accounts, people, { dollars, modelled });
   return (
     <>
       <p className="muted small">
@@ -63,13 +92,22 @@ export function YearDetail({ row, accounts, people, dollars }: { row: YearRow; a
           {tax.payroll.label}: {money(tax.payroll.cents)}
         </p>
       )}
-      <p className="muted small">{tax.footnote}</p>
+      {charges && (
+        <>
+          <h3>State tax and charges</h3>
+          <Lines caption="Paid" lines={charges.lines} total={{ label: "Total", cents: charges.totalCents }} />
+          <Facts caption="Medicare surcharges (IRMAA)" facts={charges.irmaa} />
+          <Facts caption="Marketplace cover" facts={charges.marketplace} />
+          {charges.state && <Lines caption={`State taxable income (${charges.state.code})`} lines={charges.state.lines} />}
+        </>
+      )}
+      {tax.footnote && <p className="muted small">{tax.footnote}</p>}
     </>
   );
 }
 
 /** The year's detail in a panel beside the table; Escape and Close leave it, the arrows step through the years. */
-export function YearDrawer({ row, onStep, hasPrevious, hasNext, onClose, ...rest }: { row: YearRow; accounts: readonly YearTableAccount[]; people: readonly string[] | undefined; dollars: "today" | "nominal"; onStep: (by: 1 | -1) => void; hasPrevious: boolean; hasNext: boolean; onClose: () => void }) {
+export function YearDrawer({ row, onStep, hasPrevious, hasNext, onClose, ...rest }: YearDetailProps & { onStep: (by: 1 | -1) => void; hasPrevious: boolean; hasNext: boolean; onClose: () => void }) {
   const ref = useModal();
   return (
     <dialog

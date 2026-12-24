@@ -94,3 +94,38 @@ export const VERIFICATION_TEXT: Record<RetirementRulesView["socialSecurityRules"
   secondary: { label: "Checked in a second source", tone: "neutral" },
   unverified: { label: "Not verified", tone: "warn" },
 };
+
+// ---- State tax, IRMAA and the marketplace credit (charges.md §10.5) ----
+
+type RulesCharges = NonNullable<RetirementRulesView["charges"]>;
+
+/** A premium, which has cents: 209.4 → "$209.40". The data file prints two decimals. */
+export function premiumText(dollars: number): string {
+  const cents = Math.round(dollars * 100);
+  return `$${countText(Math.trunc(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+const ratePercent = (bp: number) => rateText(bp / 10_000);
+
+/** The surcharge tiers: tiers 1 to 4 start above their income, the top one at it (CMS's wording). */
+export function irmaaRows(c: RulesCharges["irmaa"]): Array<{ tier: string; single: string; joint: string; partB: string; partD: string }> {
+  const last = c.partB.length - 1;
+  const from = (amount: number | undefined, i: number) => (amount === undefined ? "—" : `${i === last ? "from" : "above"} ${dollarsText(amount)}`);
+  return c.partB.map((b, i) => ({ tier: String(i + 1), single: from(c.thresholds.single[i], i), joint: from(c.thresholds.mfj[i], i), partB: premiumText(b), partD: premiumText(c.partD[i] ?? 0) }));
+}
+
+/** The share of income paid before the credit, by income over the poverty line. */
+export function acaRows(set: RulesCharges["aca"]["ruleSets"][number]): Array<{ income: string; share: string }> {
+  return set.bands.map((b) => ({
+    income: b.toBp === null ? `${ratePercent(b.fromBp)} and above` : `${ratePercent(b.fromBp)} to ${ratePercent(b.toBp)}`,
+    share: b.startBp === b.endBp ? ratePercent(b.startBp) : `${ratePercent(b.startBp)} to ${ratePercent(b.endBp)}`,
+  }));
+}
+
+export function acaLimitText(set: RulesCharges["aca"]["ruleSets"][number]): string {
+  return set.cliffRatioBp === null ? "No income limit." : `No credit above ${ratePercent(set.cliffRatioBp)} of the poverty line.`;
+}
+
+export function stateBracketRows(set: RulesCharges["states"][number]["ruleSets"][number]): Array<{ rate: string; from: string }> {
+  return set.brackets.map((b) => ({ rate: ratePercent(b.rateBp), from: dollarsText(b.from) }));
+}

@@ -39,6 +39,7 @@ export function successTone(successBp: number): SuccessTone {
 // ---- Change labels (§5.3 ChangeChips) ----
 
 export type { ChangeNames };
+export { settingLabel, settingLabels, type SettingNames } from "./retirementChoices.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
