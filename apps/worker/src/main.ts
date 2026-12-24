@@ -42,9 +42,13 @@ console.log(`[worker] ${describeRetirementConfig(retirementConfigOf(config))}`);
 const stopRunner = startRunner(ctx);
 const stopScheduler = startScheduler(ctx);
 
+let stopping = false;
 async function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
   console.log(`[worker] ${signal} received, stopping`);
-  stopRunner();
+  // The simulation in progress goes back to the queue before the database client closes.
+  await stopRunner();
   await stopScheduler();
   await client.end({ timeout: 5 });
   process.exit(0);

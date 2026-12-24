@@ -14,7 +14,7 @@ import {
   type RetirementProfileDocInput,
 } from "@meridian/shared";
 import { fixtureSimInput, IDS } from "@meridian/shared/src/retirement/testFixtures.js";
-import { auditLog, balanceSnapshot, job, planProfile, simRun, simRunPath, simRunSeries } from "../schema/index.js";
+import { auditLog, balanceSnapshot, job, planProfile, scenario, simRun, simRunPath, simRunSeries } from "../schema/index.js";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import {
   drainFakeRuns,
@@ -44,6 +44,7 @@ import {
   getRunPath,
   listRuns,
   pruneSimRuns,
+  releaseSimRun,
   reportSimProgress,
   requestCancel,
   requestRun,
@@ -494,6 +495,61 @@ describe.skipIf(!TEST_DATABASE_URL)("runs after a cancellation and cancelling (i
     expect(await reportSimProgress(s.t.db, r3.run.id, 5, 10)).toBe(true);
     expect(await completeSimRun(s.t.db, r3.run.id, fakeRunResult())).toBe(false);
     expect(await runRow(s.t, r3.run.id)).toMatchObject({ status: "cancelled" });
+  });
+
+  it("p4core-03: Run right after Cancel makes a new run; the one being cancelled is finished at once and its late worker writes nothing", async () => {
+    const r1 = await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false, force: true }, ctx());
+    await beginSimRun(s.t.db, r1.run.id, { engineVersion: FAKE_ENGINE_VERSION, threads: 1 });
+    // Before the cancellation the active run answers.
+    expect((await freezeScenarioInput(s.t.db, s.base, q)).reusableRunId).toBe(r1.run.id);
+    expect(await requestCancel(s.t.db, r1.run.id, q)).toMatchObject({ status: "running", cancelRequested: true });
+    expect((await freezeScenarioInput(s.t.db, s.base, q)).reusableRunId).not.toBe(r1.run.id);
+    const r2 = await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false, force: true }, ctx());
+    expect(r2).toMatchObject({ created: true, reused: false, run: { status: "queued", cancelRequested: false } });
+    expect(r2.run.id).not.toBe(r1.run.id);
+    expect(await runRow(s.t, r1.run.id)).toMatchObject({ status: "cancelled" });
+    expect(await reportSimProgress(s.t.db, r1.run.id, 5, 10)).toBe(true);
+    expect(await completeSimRun(s.t.db, r1.run.id, fakeRunResult())).toBe(false);
+    expect(await drainFakeRuns(s.t.db)).toEqual([
+      { runId: r1.run.id, outcome: "skipped" },
+      { runId: r2.run.id, outcome: "done" },
+    ]);
+  });
+
+  it("p4core-01: cancelled just before its worker died: other inputs are not refused with run_in_progress, and a second Cancel ends it at once", async () => {
+    const stalledCancel = async () => {
+      const r = await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false, force: true }, ctx());
+      expect((await claimNextJob(s.t.db, "dead-worker"))!.payload["runId"]).toBe(r.run.id);
+      await beginSimRun(s.t.db, r.run.id, { engineVersion: FAKE_ENGINE_VERSION, threads: 2 });
+      await requestCancel(s.t.db, r.run.id, q);
+      await s.t.db.update(simRun).set({ progressAt: sql`now() - interval '125 seconds'` }).where(eq(simRun.id, r.run.id));
+      expect(await getRun(s.t.db, r.run.id, q)).toMatchObject({ status: "running", stalled: true, cancelRequested: true });
+      return r.run.id;
+    };
+    const first = await stalledCancel();
+    expect(await requestCancel(s.t.db, first, q)).toMatchObject({ status: "cancelled" });
+
+    const second = await stalledCancel();
+    const [sc] = await s.t.db.select().from(scenario).where(eq(scenario.id, s.base));
+    await s.t.db.update(scenario).set({ settings: { ...sc!.settings, seed: 77 } }).where(eq(scenario.id, s.base));
+    const next = await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false }, ctx());
+    expect(next).toMatchObject({ created: true, run: { seed: 77 } });
+    expect(await runRow(s.t, second)).toMatchObject({ status: "cancelled" });
+    await s.t.db.update(scenario).set({ settings: sc!.settings }).where(eq(scenario.id, s.base));
+    expect(await drainFakeRuns(s.t.db)).toEqual([{ runId: next.run.id, outcome: "done" }]);
+  });
+
+  it("p4core-02: releaseSimRun puts a running run back to queued from path 0, cancels one being cancelled, and leaves a finished one", async () => {
+    const r = await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false, force: true }, ctx());
+    await beginSimRun(s.t.db, r.run.id, { engineVersion: FAKE_ENGINE_VERSION, threads: 1 });
+    await reportSimProgress(s.t.db, r.run.id, 4, 10);
+    expect(await releaseSimRun(s.t.db, r.run.id)).toBe("queued");
+    expect(await runRow(s.t, r.run.id)).toMatchObject({ status: "queued", pathsDone: 0, startedAt: null, progressAt: null });
+    await beginSimRun(s.t.db, r.run.id, { engineVersion: FAKE_ENGINE_VERSION, threads: 1 });
+    await requestCancel(s.t.db, r.run.id, q);
+    expect(await releaseSimRun(s.t.db, r.run.id)).toBe("cancelled");
+    expect(await releaseSimRun(s.t.db, r.run.id)).toBe("inactive");
+    expect(await drainFakeRuns(s.t.db)).toEqual([{ runId: r.run.id, outcome: "skipped" }]);
   });
 
   it("case 27: a queued run is cancelled at once and its job skips", async () => {

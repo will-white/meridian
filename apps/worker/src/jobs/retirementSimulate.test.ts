@@ -1,6 +1,8 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  beginSimRun,
+  claimNextJob,
   getRun,
   job,
   putProfile,
@@ -40,7 +42,7 @@ import {
 } from "@meridian/retirement/node";
 import { decodeI16le, decodeI64le, type SimInput } from "@meridian/shared";
 import type { WorkerConfig } from "../env.js";
-import { drainQueue, sweepStaleJobs } from "../runner.js";
+import { drainQueue, startRunner, STOP_WAIT_MS, sweepStaleJobs } from "../runner.js";
 import type { JobContext, SimEngine } from "./context.js";
 import { PROGRESS_INTERVAL_MS } from "./retirementSimulate.js";
 
@@ -471,6 +473,98 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate with a fake engine (inp
       // Nothing is left for a second sweep, and a run whose job is only requeued is left alone.
       expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0 });
       expect(await requeueStaleJobs(db, 30)).toEqual({ requeued: 0, failed: 0 });
+    });
+
+    it("p4core-02: a worker that died mid-run is noticed after 120 seconds of silence, not 30 minutes: the job is due at once and the second attempt finishes the run", async () => {
+      const { runId, jobId } = await queueRun();
+      const died = await claimNextJob(db, "dead-worker");
+      expect(died!.id).toBe(jobId);
+      await beginSimRun(db, runId, { engineVersion: FAKE_ENGINE_VERSION, threads: 2 });
+      const silentFor = async (seconds: number) => {
+        await db.update(job).set({ startedAt: sql`now() - make_interval(secs => 300)` }).where(eq(job.id, jobId));
+        await db.update(simRun).set({ progressAt: sql`now() - make_interval(secs => ${seconds}::double precision)` }).where(eq(simRun.id, runId));
+      };
+      // Still writing progress 110 seconds ago: left alone.
+      await silentFor(110);
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0 });
+      await silentFor(121);
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 1, failed: 0, orphanedRuns: 0 });
+      expect(await jobRow(jobId)).toMatchObject({ status: "queued", attempts: 1, lockedBy: null });
+      expect(await drain(ctxOf(fakeSim()))).toMatchObject([{ runId, outcome: "done" }]);
+      expect(await jobRow(jobId)).toMatchObject({ status: "done", attempts: 2 });
+    });
+
+    it("p4core-02: the crash still counts: silent on the last attempt, the job and the run fail; a run being cancelled ends cancelled instead", async () => {
+      for (const cancelled of [false, true]) {
+        const { runId, jobId } = await queueRun();
+        await claimNextJob(db, "dead-worker");
+        await beginSimRun(db, runId, { engineVersion: FAKE_ENGINE_VERSION, threads: 2 });
+        if (cancelled) await requestCancel(db, runId, q);
+        await db.update(job).set({ attempts: 2, startedAt: sql`now() - interval '3 minutes'` }).where(eq(job.id, jobId));
+        await db.update(simRun).set({ progressAt: sql`now() - interval '3 minutes'` }).where(eq(simRun.id, runId));
+        expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 1, orphanedRuns: cancelled ? 0 : 1 });
+        expect(await jobRow(jobId)).toMatchObject({ status: "failed" });
+        expect(await runRow(runId)).toMatchObject(cancelled ? { status: "cancelled", errorCode: null } : { status: "failed", errorCode: "worker_crashed" });
+      }
+    });
+
+    describe("p4core-02: a worker told to stop", () => {
+      /** An engine that runs until it is aborted, as the pool does. */
+      const untilAborted = (started: () => void) =>
+        fakeSim({
+          during: async (_input, opts) => {
+            started();
+            await until(async () => opts.signal?.aborted === true, "the abort");
+            throw new SimulationCancelledError("cancelled");
+          },
+        });
+
+      it("puts the simulation in progress back at once without using up its attempt, and claims nothing more", async () => {
+        const { runId, jobId } = await queueRun();
+        let started!: () => void;
+        const running = new Promise<void>((resolve) => (started = resolve));
+        const stop = startRunner(ctxOf(untilAborted(started)), undefined);
+        await running;
+        const [next] = await db.insert(job).values({ type: "retirement.simulate", payload: {}, maxAttempts: 2 }).returning({ id: job.id });
+        const at = Date.now();
+        await stop();
+        expect(Date.now() - at).toBeLessThan(STOP_WAIT_MS);
+        expect(await jobRow(jobId)).toMatchObject({ status: "queued", attempts: 0, lockedBy: null, startedAt: null });
+        expect(await runRow(runId)).toMatchObject({ status: "queued", pathsDone: 0 });
+        expect(await jobRow(next!.id)).toMatchObject({ status: "queued", attempts: 0 });
+        await db.delete(job).where(eq(job.id, next!.id));
+        // The next worker takes it at once, as a first attempt.
+        expect(await drain(ctxOf(fakeSim()))).toMatchObject([{ runId, outcome: "done" }]);
+        expect(await jobRow(jobId)).toMatchObject({ status: "done", attempts: 1 });
+      });
+
+      it("a run whose cancellation was asked is cancelled, not put back", async () => {
+        const { runId, jobId } = await queueRun();
+        let started!: () => void;
+        const running = new Promise<void>((resolve) => (started = resolve));
+        const stop = startRunner(ctxOf(untilAborted(started)), undefined);
+        await running;
+        await requestCancel(db, runId, q);
+        await stop();
+        expect(await runRow(runId)).toMatchObject({ status: "cancelled" });
+        expect(await jobRow(jobId)).toMatchObject({ status: "done" });
+      });
+
+      it("a job that does not stop holds the shutdown only as long as the limit", async () => {
+        const { runId } = await queueRun();
+        let started!: () => void;
+        let finish!: () => void;
+        const running = new Promise<void>((resolve) => (started = resolve));
+        const held = new Promise<void>((resolve) => (finish = resolve));
+        const stop = startRunner(ctxOf(fakeSim({ during: () => (started(), held) })), undefined);
+        await running;
+        const at = Date.now();
+        await stop(100);
+        expect(Date.now() - at).toBeLessThan(2000);
+        finish();
+        await until(async () => (await runRow(runId)).status === "done", "the late finish");
+        await settle();
+      });
     });
 
     it("a payload without a run id fails the job permanently and touches no run", async () => {

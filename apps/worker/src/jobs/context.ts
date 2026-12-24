@@ -25,8 +25,18 @@ export interface JobContext {
   /** Pauses between provider requests and retries (prices design §3.11); defaults to a real timer, a no-op in the suites. */
   sleep?: (ms: number) => Promise<void>;
   log: Pick<Console, "info" | "warn" | "error">;
+  /** Aborted when the worker is stopping (`startRunner`): no job is claimed any more, and a long job gives itself back (`WorkerStoppingError`). */
+  stop?: AbortSignal;
   /** The retirement engine (Phase 4); the real package when absent. */
   sim?: SimEngine;
+}
+
+/** Thrown by a job that stopped because the worker is stopping; the runner puts the job back without counting the attempt. */
+export class WorkerStoppingError extends Error {
+  constructor(what: string) {
+    super(`${what} was interrupted because the worker is stopping`);
+    this.name = "WorkerStoppingError";
+  }
 }
 
 /** The context's pause, or a real timer when none was injected. */

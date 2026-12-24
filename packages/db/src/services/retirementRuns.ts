@@ -26,7 +26,7 @@ import {
 import type { DbOrTx } from "../index.js";
 import { job, simRun, simRunPath, simRunSeries } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { enqueueJob } from "./jobs.js";
+import { enqueueJob, STALE_JOB_MESSAGE, type StaleJobsOutcome } from "./jobs.js";
 import { decodeCursor, encodeCursor } from "./queryText.js";
 import { errorIssues, storeFreshBaseline } from "./retirementProfile.js";
 import {
@@ -41,6 +41,7 @@ import {
   loadScenario,
   MAX_PINNED_RUNS,
   requireProfile,
+  RUN_STALL_SECONDS,
   RUN_VIEW_COLUMNS,
   toSimRunView,
   type PlannerQuery,
@@ -55,7 +56,8 @@ import {
  * - `requestRun`: one transaction. Refresh the baseline by default (decision 4) and return what
  *   changed; resolve (an error issue, the engine's `validateInput` issues and the 35-day staleness
  *   refusal included, is `409 plan_incomplete` and rolls the refresh back, C13); hash; return the
- *   active run when its hash is the same (`409 run_in_progress` otherwise), or the newest finished
+ *   active run when its hash is the same (`409 run_in_progress` otherwise; an active run whose
+ *   cancellation was asked is finished as cancelled instead), or the newest finished
  *   run with the same hash under this engine version unless `force`; else insert a `queued` run and
  *   enqueue its job with a per-run key.
  * - The job's side: `beginSimRun` (claim; a run whose cancellation was asked is cancelled
@@ -83,12 +85,12 @@ export async function freezeScenarioInput(db: DbOrTx, scenarioId: string, q: Pla
   return { input: frozen.input ?? null, inputHash: frozen.inputHash ?? null, issues: frozen.issues, effective, reusableRunId: reusable?.id ?? null };
 }
 
-/** The scenario's active run when it has the same hash, else (when asked) its newest finished run with that hash under this engine version. */
+/** The scenario's active run when it has the same hash (one being cancelled does not count), else (when asked) its newest finished run with that hash under this engine version. */
 async function reusableRun(db: DbOrTx, scenarioId: string, inputHash: string, env: PlannerEnv, o: { includeDone: boolean }): Promise<RunViewRow | undefined> {
   const [active] = await db
     .select(RUN_VIEW_COLUMNS)
     .from(simRun)
-    .where(and(eq(simRun.scenarioId, scenarioId), inArray(simRun.status, ACTIVE)))
+    .where(and(eq(simRun.scenarioId, scenarioId), inArray(simRun.status, ACTIVE), eq(simRun.cancelRequested, false)))
     .limit(1);
   if (active !== undefined) return active.inputHash === inputHash ? (active as RunViewRow) : undefined;
   if (!o.includeDone) return undefined;
@@ -129,7 +131,14 @@ export async function requestRun(db: DbOrTx, q: RequestRunQuery, audit: AuditCon
         throw new PlanError(409, "plan_incomplete", first?.message ?? "The plan cannot run yet");
       }
       const { input, inputHash } = frozen;
-      // 5. One active run per scenario.
+      // 5. One active run per scenario. A run whose cancellation was asked is on its way out and
+      // never answers a new request (reviews p4core-01 and -03): it is cancelled here, and a worker
+      // still on it stops at its next progress write, since every write needs the run active.
+      const cancelling = await tx
+        .select({ id: simRun.id })
+        .from(simRun)
+        .where(and(eq(simRun.scenarioId, sc.id), inArray(simRun.status, ACTIVE), eq(simRun.cancelRequested, true)));
+      for (const { id } of cancelling) await finishRun(tx, id, { status: "cancelled" }, undefined);
       const [active] = await tx
         .select(RUN_VIEW_COLUMNS)
         .from(simRun)
@@ -395,6 +404,62 @@ export async function cancelSimRun(db: DbOrTx, runId: string, options: { keep?: 
   return finishRun(db, runId, { status: "cancelled" }, options.keep);
 }
 
+/**
+ * Give a run back to the queue because its worker is stopping cleanly (review p4core-02): it
+ * waits again from path 0, and its job (`releaseJob`) is due at once. A run whose cancellation was
+ * asked is cancelled instead; "inactive" when it was already finished.
+ */
+export async function releaseSimRun(db: DbOrTx, runId: string, options: { keep?: number } = {}): Promise<"queued" | "cancelled" | "inactive"> {
+  const [row] = await db
+    .update(simRun)
+    .set({ status: "queued", startedAt: null, pathsDone: 0, progressAt: null })
+    .where(and(eq(simRun.id, runId), eq(simRun.status, "running"), eq(simRun.cancelRequested, false)))
+    .returning({ id: simRun.id });
+  if (row !== undefined) return "queued";
+  return (await finishRun(db, runId, { status: "cancelled", onlyIfCancelRequested: true }, options.keep)) ? "cancelled" : "inactive";
+}
+
+/**
+ * Simulation jobs whose worker died (review p4core-02). A live job writes its run's progress every
+ * second, so 120 seconds of silence (`RUN_STALL_SECONDS`, on the database clock) says so long before
+ * `requeueStaleJobs`' 30 minutes. The crash counts as an attempt: a job with one left is due at
+ * once (two attempts in all, so it cannot loop), any other fails, and `failOrphanedSimRuns` then
+ * finishes its run.
+ */
+export async function requeueStalledSimJobs(db: DbOrTx): Promise<StaleJobsOutcome> {
+  const silent = sql.raw(`interval '${RUN_STALL_SECONDS} seconds'`);
+  const stalled = await db
+    .select({ id: job.id, attempts: job.attempts, maxAttempts: job.maxAttempts, lockedBy: job.lockedBy })
+    .from(job)
+    .innerJoin(simRun, eq(simRun.jobId, job.id))
+    .where(
+      and(
+        eq(job.type, "retirement.simulate"),
+        eq(job.status, "running"),
+        sql`${job.startedAt} < now() - ${silent}`,
+        inArray(simRun.status, ACTIVE),
+        sql`(${simRun.progressAt} is null or ${simRun.progressAt} < now() - ${silent})`,
+      ),
+    );
+  const outcome: StaleJobsOutcome = { requeued: 0, failed: 0 };
+  for (const row of stalled) {
+    const spent = row.attempts >= row.maxAttempts;
+    const [updated] = await db
+      .update(job)
+      .set(
+        spent
+          ? { status: "failed", lockedBy: null, lastError: STALE_JOB_MESSAGE, finishedAt: sql`now()` }
+          : { status: "queued", lockedBy: null, lastError: `${STALE_JOB_MESSAGE}; tried again`, runAt: sql`now()` },
+      )
+      .where(and(eq(job.id, row.id), eq(job.status, "running"), eq(job.attempts, row.attempts), row.lockedBy === null ? undefined : eq(job.lockedBy, row.lockedBy)))
+      .returning({ id: job.id });
+    if (updated === undefined) continue;
+    if (spent) outcome.failed++;
+    else outcome.requeued++;
+  }
+  return outcome;
+}
+
 /** The message of a run whose job failed while it was still active (`failOrphanedSimRuns`). */
 export const ORPHANED_RUN_MESSAGE = "The worker stopped during the last attempt at this run (it was restarted, or ran out of memory).";
 
@@ -403,7 +468,8 @@ export const ORPHANED_RUN_MESSAGE = "The worker stopped during the last attempt 
  * runner's stale sweep fails a job whose worker died on its last attempt without running it
  * again (audit a4-sync-parse-07), so the job's own crash guard (§6.3 step 1) never sees that
  * attempt; this fails such a run `worker_crashed` instead of leaving it running, which would also
- * hand it to every later request with the same input. Returns the ids failed.
+ * hand it to every later request with the same input. A run whose cancellation was asked is
+ * cancelled instead. Returns the ids failed.
  */
 export async function failOrphanedSimRuns(db: DbOrTx, options: { keep?: number } = {}): Promise<string[]> {
   const rows = await db
@@ -412,7 +478,10 @@ export async function failOrphanedSimRuns(db: DbOrTx, options: { keep?: number }
     .innerJoin(job, eq(job.id, simRun.jobId))
     .where(and(inArray(simRun.status, ACTIVE), eq(job.status, "failed")));
   const failed: string[] = [];
-  for (const { id } of rows) if (await failSimRun(db, id, "worker_crashed", ORPHANED_RUN_MESSAGE, options)) failed.push(id);
+  for (const { id } of rows) {
+    if (await finishRun(db, id, { status: "cancelled", onlyIfCancelRequested: true }, options.keep)) continue;
+    if (await failSimRun(db, id, "worker_crashed", ORPHANED_RUN_MESSAGE, options)) failed.push(id);
+  }
   return failed;
 }
 

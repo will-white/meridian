@@ -1,4 +1,4 @@
-import { beginSimRun, cancelSimRun, completeSimRun, errorMessageOf, failSimRun, reportSimProgress, SimRunResultError, storedPercentilePaths, type JobRow } from "@meridian/db";
+import { beginSimRun, cancelSimRun, completeSimRun, errorMessageOf, failSimRun, releaseSimRun, reportSimProgress, SimRunResultError, storedPercentilePaths, type JobRow } from "@meridian/db";
 import { DATA_VERSION, ENGINE_VERSION, simulatePath } from "@meridian/retirement";
 import {
   EngineInputError,
@@ -12,7 +12,7 @@ import {
 } from "@meridian/retirement/node";
 import { SimInput, type YearTable } from "@meridian/shared";
 import { retirementConfigOf } from "../env.js";
-import type { JobContext, SimEngine } from "./context.js";
+import { WorkerStoppingError, type JobContext, type SimEngine } from "./context.js";
 
 /**
  * The `retirement.simulate` job (docs/design/phase-4/inputs-and-data.md §6.3; seams C7, C8, C10).
@@ -40,6 +40,9 @@ import type { JobContext, SimEngine } from "./context.js";
  * input. `SimulationWorkerError` (a thread died) and an error from anywhere else (a database
  * write) are retried by the queue with the run left `running`; on the job's last attempt the run
  * is failed `worker_error` first.
+ *
+ * A worker that is stopping (`ctx.stop`, SIGTERM) aborts the engine too: the run goes back to
+ * `queued` and the job to the queue without using up its attempt (review p4core-02).
  */
 
 /** The real engine, unless the context injects another. */
@@ -128,6 +131,11 @@ async function engineFailure(ctx: JobContext, runId: string, err: unknown, keep:
   if (err instanceof EngineInputError) return failed(ctx, runId, err.code, err.message, keep);
   if (err instanceof SimulationCancelledError) {
     if (err.code === "timeout") return failed(ctx, runId, "timeout", `The simulation ran longer than ${Math.round(runMaxMs / 1000)} seconds (RETIREMENT_RUN_MAX_MS) and was stopped.`, keep);
+    if (ctx.stop?.aborted) {
+      const released = await releaseSimRun(ctx.db, runId, keep);
+      if (released === "queued") throw new WorkerStoppingError(`Run ${runId}`);
+      return { runId, outcome: released === "cancelled" ? "cancelled" : "skipped" };
+    }
     return (await cancelSimRun(ctx.db, runId, keep)) ? { runId, outcome: "cancelled" } : { runId, outcome: "skipped" };
   }
   if (err instanceof SimulationWorkerError) throw err;
@@ -182,6 +190,9 @@ async function simulateRun(ctx: JobContext, job: JobRow, runId: string): Promise
 
   const controller = new AbortController();
   const progress = progressWriter(ctx, runId, controller);
+  const onStop = () => controller.abort();
+  ctx.stop?.addEventListener("abort", onStop, { once: true });
+  if (ctx.stop?.aborted) onStop();
   let output: SimOutput;
   try {
     output = await sim.runSimulation(input, {
@@ -194,6 +205,8 @@ async function simulateRun(ctx: JobContext, job: JobRow, runId: string): Promise
   } catch (err) {
     await progress.settle();
     return engineFailure(ctx, runId, err, keep, settings.runMaxMs);
+  } finally {
+    ctx.stop?.removeEventListener("abort", onStop);
   }
   await progress.settle();
 
@@ -234,7 +247,7 @@ export async function runRetirementSimulateJob(ctx: JobContext, job: JobRow): Pr
     // A permanent error has failed the run already (engine_error). Anything else is retried by
     // the queue while the run stays running; after the last attempt nothing would end the run, so
     // it is failed here first.
-    if (!isPermanent(err) && job.attempts >= job.maxAttempts) {
+    if (!(err instanceof WorkerStoppingError) && !isPermanent(err) && job.attempts >= job.maxAttempts) {
       try {
         await failSimRun(ctx.db, runId, "worker_error", errorMessageOf(err), keep);
       } catch (failErr) {

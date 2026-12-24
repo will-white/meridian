@@ -99,6 +99,20 @@ export async function failJob(tx: DbOrTx, row: Pick<JobRow, "id" | "attempts" | 
     .where(eq(job.id, row.id));
 }
 
+/**
+ * Put a claimed job back because its worker is stopping cleanly (review p4core-02): due at once,
+ * and the attempt is not counted, since the job did nothing wrong. Only the claim this worker
+ * still holds is released; returns whether it was.
+ */
+export async function releaseJob(tx: DbOrTx, row: Pick<JobRow, "id" | "lockedBy">): Promise<boolean> {
+  const released = await tx
+    .update(job)
+    .set({ status: "queued", lockedBy: null, startedAt: null, runAt: sql`now()`, attempts: sql`greatest(${job.attempts} - 1, 0)` })
+    .where(and(eq(job.id, row.id), eq(job.status, "running"), row.lockedBy === null ? undefined : eq(job.lockedBy, row.lockedBy)))
+    .returning({ id: job.id });
+  return released.length > 0;
+}
+
 export interface StaleJobsOutcome {
   /** Put back in the queue, to run after the backoff of a failed attempt. */
   requeued: number;
