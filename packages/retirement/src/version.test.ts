@@ -8,8 +8,8 @@ const MANIFEST_PATH = new URL("../data/manifest.json", import.meta.url);
 const nodeSha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 describe("versions (engine-and-returns decision 31; seams §8 D1)", () => {
-  it("ENGINE_VERSION is 2.0.0 (1.0.0 at step 21; 1.0.1 the Stage A review fixes; 2.0.0 the charges in the loop)", () => {
-    expect(ENGINE_VERSION).toBe("2.0.0");
+  it("ENGINE_VERSION is 2.0.1 (1.0.0 at step 21; 1.0.1 the Stage A review fixes; 2.0.0 the charges in the loop; 2.0.1 the Phase 5 review fixes)", () => {
+    expect(ENGINE_VERSION).toBe("2.0.1");
   });
 
   it("D1 DATA_VERSION equals dataVersion of data/manifest.json, which started at 2026.11.0 and is 2026.12.0 since the Phase 5 charge files", () => {

@@ -84,6 +84,12 @@ export const NOT_MODELLED = Object.freeze(
       effect: "An early withdrawal treats pre-plan conversions as earnings unless they are entered as basis; an existing account is assumed past its five years.",
     },
     { id: "hsa_shoebox", label: "Reimbursing earlier years' medical costs from the HSA", effect: "The HSA is slightly less useful." },
+    {
+      id: "hsa_premiums",
+      label:
+        "Which part of an entered healthcare cost is premiums: an HSA pays the whole cost before Medicare untaxed; the cost on Medicare, premiums and care alike, only once the account's owner is 65",
+      effect: "The HSA is slightly too useful for someone whose cost holds premiums it may not pay (most before 65, and Medigap), and slightly less useful for an owner under 65 whose spouse is on Medicare.",
+    },
     { id: "rmd_first_year_deferral", label: "Taking the first RMD by 1 April of the next year", effect: "One year of timing." },
     { id: "rmd_still_working", label: "Delaying 401(k) RMDs while still employed", effect: "Only for work past 73 or 75." },
     { id: "qcd", label: "Qualified charitable distributions", effect: "Tax is overstated for a donor." },

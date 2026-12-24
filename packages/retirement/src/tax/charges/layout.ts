@@ -98,12 +98,19 @@ export const CH = {
   STATE_SUB_SS: 14,
   STATE_SUB_RETIREMENT: 15,
   STATE_TAXABLE: 16,
-  /** 17 to 23 reserved. */
-  RESERVED0: 17,
+  /**
+   * Annual AGI left below the state's two income steps, negative above; `CLIFF_NONE` when crossing
+   * one costs nothing. Colorado: the full Social Security subtraction from 55 to 64, and the
+   * addback of the standard deduction.
+   */
+  STATE_SS_ROOM: 17,
+  STATE_ADDBACK_ROOM: 18,
+  /** 19 to 23 reserved. */
+  RESERVED0: 19,
 } as const;
 export const CH_REC = 24;
 
-/** `CH.CLIFF_ROOM` when no credit is at stake: finite, because an infinity gives NaN in false position. */
+/** A room slot of `CH` when no credit is at stake: finite, because an infinity gives NaN in false position. */
 export const CLIFF_NONE = 1e15;
 
 /**

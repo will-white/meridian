@@ -17,7 +17,8 @@
  *    RMDs and conversions never enter a penalty base); the person's Roth withdrawals through
  *    `rothWithdraw` on a scratch copy of the person's `RB` record (`ROTH_TAXABLE`, the Roth part of
  *    `PEN10_BASE`); the person's HSA withdrawals through `hsaWithdraw` with the year's qualified
- *    medical spending shared in proportion to the withdrawals (`HSA_TAXABLE`, `PEN20_BASE`).
+ *    medical spending shared in proportion to the withdrawals (`HSA_TAXABLE`, `PEN20_BASE`), the
+ *    Medicare costs only an owner of 65 may count first to that person (withdrawals/tiers.ts, C35).
  * 3. The other slots (§2.6): `WAGES` = gross wages less the year's employee contributions to
  *    pre-tax and HSA accounts after the caps (per person, at least 0); `PENSION` = pensions and
  *    annuities × `taxableBp` (per person, the household column for a household stream);
@@ -242,7 +243,10 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
 
   // HSA: the year's qualified medical spending, shared in proportion to each person's withdrawal.
   const hw = ps.hw;
-  const hsaTotal = hsaW[0]! + hsaW[1]!;
+  const older = ps.medicareOwner;
+  const olderW = older === 0 ? hsaW[0]! : older === 1 ? hsaW[1]! : 0;
+  const medicare = ps.medicareMedical < olderW ? ps.medicareMedical : olderW;
+  const hsaLeft = hsaW[0]! + hsaW[1]! - medicare;
   for (let i = 0; i < 2; i++) {
     const ho = i * HW_REC;
     const amount = hsaW[i]!;
@@ -251,7 +255,8 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
       hw[ho + HW.PENALTY_BASE] = 0;
       continue;
     }
-    ps.hsaQualified[i] = (ps.qualifiedMedical * amount) / hsaTotal;
+    const first = i === older ? medicare : 0;
+    ps.hsaQualified[i] = hsaLeft > 0 ? first + (ps.qualifiedMedical * (amount - first)) / hsaLeft : first;
     tax.hsaWithdraw(hsaW, ps.hsaQualified, ps.early65, i, ps.hwScratch);
     hw[ho + HW.TAXABLE] = ps.hwScratch[HW.TAXABLE]!;
     hw[ho + HW.PENALTY_BASE] = ps.hwScratch[HW.PENALTY_BASE]!;

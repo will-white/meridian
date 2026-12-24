@@ -347,12 +347,13 @@ function deterministic(id: DeterministicId): Deterministic {
  * By scenario: money columns × years, the most `assess` calls in a year, and the largest distance in
  * cents of a stored table cell from the CSV (measured; the design expected less than 3, §7.7 (3)).
  * R5's columns are 74 a year and 14 for the charges; the credit's income limit exists in the four
- * years with marketplace cover only.
+ * years with marketplace cover only. Its 13 calls (11 before engine 2.0.1) fall in a year whose
+ * amount lies past the credit's limit: the solver's, then those that try the amounts below it.
  */
 const SHAPE: Readonly<Record<DeterministicId, { moneyCells: number; assessCalls: number; tableCents: bigint }>> = {
   r1: { moneyCells: 76 * 21, assessCalls: 5, tableCents: 2n },
   r2: { moneyCells: 80 * 30, assessCalls: 6, tableCents: 2n },
-  r5: { moneyCells: 88 * 16 + 4, assessCalls: 11, tableCents: 1n },
+  r5: { moneyCells: 88 * 16 + 4, assessCalls: 13, tableCents: 1n },
   "r5-off": { moneyCells: 74 * 16, assessCalls: 7, tableCents: 1n },
 };
 

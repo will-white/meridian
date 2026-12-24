@@ -27,7 +27,11 @@
  * taxed), beyond it tier 9, where `assess` adds the 20% for the share of the period before 65.
  * C35: the healthcare cap is the view's `qualifiedMedical`, the same dollars `assess` shares over the
  * HSA withdrawals: the entered healthcare (`SpendDecision.healthcare × f`) whether or not it is
- * included in base spending, and with it the year's IRMAA surcharge (charges.md §2.1).
+ * included in base spending, and with it the year's IRMAA surcharge (charges.md §2.1). Medicare
+ * costs (that surcharge and the entered cost on Medicare) are qualified only for an HSA whose owner
+ * is 65 (Publication 969, "Insurance premiums"): in a year when one of two living people is,
+ * `qualifiedMedical` leaves them out and `medicareMedical` holds them for `medicareOwner`, whose
+ * HSAs pay them first.
  *
  * **The two other orders** (Phase 5 optimizers.md §3.2) put the same parts in other positions; the
  * arrays hold positions, of which `TIER` names the default order's content:
@@ -93,6 +97,9 @@ export interface TierView {
   readonly cpi: number;
   /** The period's qualified medical spending (dollars). */
   readonly qualifiedMedical: number;
+  /** The period's Medicare costs that only the HSAs of person `medicareOwner` pay untaxed (dollars); 0 and −1 unless one living person is 65 and the other is not. */
+  readonly medicareMedical: number;
+  readonly medicareOwner: number;
   /** The cash reserve in today's dollars and the order (`StrategyTables`). */
   readonly strategies: { readonly cashReserve: number; readonly orderPolicy: OrderIndex };
 }
@@ -184,6 +191,7 @@ export function buildTiers(view: TierView, tiers: WithdrawalTiers): void {
   // The sums the shared tiers are split by.
   let cash = 0;
   let hsa = 0;
+  let hsaOlder = 0;
   let roth0 = 0;
   let roth1 = 0;
   for (let a = 0; a < A; a++) {
@@ -192,7 +200,10 @@ export function buildTiers(view: TierView, tiers: WithdrawalTiers): void {
     const tr = treatment[a]!;
     if (tr === CASH) cash += x;
     else if (tr === HSA) {
-      if (alive[owner[a]!] === 1) hsa += x;
+      if (alive[owner[a]!] === 1) {
+        hsa += x;
+        hsaOlder += owner[a] === view.medicareOwner ? x : 0;
+      }
     } else if (tr === ROTH) {
       if (owner[a] === 0) roth0 += x;
       else if (owner[a] === 1) roth1 += x;
@@ -201,7 +212,10 @@ export function buildTiers(view: TierView, tiers: WithdrawalTiers): void {
   const reserve = view.strategies.cashReserve * view.cpi;
   const cashFree = cash > reserve ? cash - reserve : 0;
   const medical = view.qualifiedMedical;
-  const hsaMedical = medical > 0 ? (hsa < medical ? hsa : medical) : 0;
+  // The older owner's HSAs pay the Medicare costs first; what is left of them shares the rest.
+  const medicare = view.medicareMedical < hsaOlder ? view.medicareMedical : hsaOlder;
+  const hsaLeft = hsa - medicare;
+  const hsaMedical = medical > 0 ? (hsaLeft < medical ? hsaLeft : medical) : 0;
   const rothFree = view.rothFree;
   const f0 = roth0 > 0 ? rothFree[0]! : 0;
   const free0 = f0 > 0 ? (f0 < roth0 ? f0 : roth0) : 0;
@@ -220,7 +234,8 @@ export function buildTiers(view: TierView, tiers: WithdrawalTiers): void {
     } else if (tr === HSA) {
       let c = 0;
       if (alive[owner[a]!] === 1) {
-        c = (hsaMedical * x) / hsa;
+        const first = medicare > 0 && owner[a] === view.medicareOwner ? (medicare * x) / hsaOlder : 0;
+        c = hsaLeft > 0 ? first + (hsaMedical * (x - first)) / hsaLeft : first;
         if (c > x) c = x;
       }
       ac[TIER.HSA_MEDICAL * A + a] = c;

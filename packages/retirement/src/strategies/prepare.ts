@@ -88,6 +88,8 @@ export interface StrategyTables {
    */
   readonly healthcare: Float64Array;
   readonly healthcareSpend: Float64Array;
+  /** The Medicare amounts alone of every entry (part of `healthcare`): an HSA pays them untaxed only once its owner is 65. */
+  readonly healthcareMedicare: Float64Array;
   /** Long-term care reserve per person in today's dollars (0 = none) and its `lastYears`. */
   readonly ltcReserve: Float64Array;
   readonly ltcYears: Int16Array;
@@ -178,6 +180,7 @@ export function prepareStrategies(input: SimInput, clock: PlanClock = planClock(
 
   const healthcare = new Float64Array(P * Y);
   const healthcareSpend = new Float64Array(P * Y);
+  const healthcareMedicare = new Float64Array(P * Y);
   for (const h of sp.healthcare) {
     const i = personIndex(h.personId, "a healthcare entry");
     if (!Number.isInteger(h.realGrowthBp) || h.realGrowthBp < HEALTHCARE_GROWTH_BP[0] || h.realGrowthBp > HEALTHCARE_GROWTH_BP[1]) {
@@ -189,7 +192,9 @@ export function prepareStrategies(input: SimInput, clock: PlanClock = planClock(
     const preFrom = monthIndex(h.preMedicareFrom);
     const medicareFrom = monthIndex(h.medicareFrom);
     for (let t = 0; t < Y; t++) {
-      const amount = (pre * yearShare(clock, t, preFrom, medicareFrom) + medicare * yearShare(clock, t, medicareFrom, Infinity)) * powInt(growth, t);
+      const onMedicare = medicare * yearShare(clock, t, medicareFrom, Infinity);
+      const amount = (pre * yearShare(clock, t, preFrom, medicareFrom) + onMedicare) * powInt(growth, t);
+      healthcareMedicare[i * Y + t] = healthcareMedicare[i * Y + t]! + onMedicare * powInt(growth, t);
       healthcare[i * Y + t] = healthcare[i * Y + t]! + amount;
       if (!h.inBase) healthcareSpend[i * Y + t] = healthcareSpend[i * Y + t]! + amount;
     }
@@ -247,6 +252,7 @@ export function prepareStrategies(input: SimInput, clock: PlanClock = planClock(
     goalNominal,
     healthcare,
     healthcareSpend,
+    healthcareMedicare,
     ltcReserve,
     ltcYears,
     fixedRate: fixedCfg.rateBp / BP,

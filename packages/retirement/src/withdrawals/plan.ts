@@ -41,20 +41,26 @@
  * The slope is above 1 where more income makes more of the benefits taxable. Sales that follow can
  * add a little ordinary income, so the bracket is a target of the order, not a promise.
  *
- * The marketplace credit ends at a limit of annual income (Phase 5 charges.md §7): one dollar above
- * it `net` falls by the whole remaining credit, so `net(total) ≤ TOL` no longer says that no smaller
- * amount pays the year. `assess` reports the income left below the limit (`cliffRoom`), and when the
- * limit lies between `lo` (0, or `wd`) and `total`, the last amount below it is tried first:
+ * **Income steps** (Phase 5 charges.md §7). The marketplace credit ends at a limit of annual income:
+ * one dollar above it `net` falls by the whole remaining credit. Colorado's tax steps up at 300,000
+ * of AGI and, for some people of 55 to 64, at 75,000 or 95,000. So `net(total) ≤ TOL` does not say
+ * that no smaller amount pays the year, and an amount found past a step may not be the smallest.
+ * `assess` reports the income left below each step (its room). With `x` the amount found so far
+ * (`solve(lo, total)`, or `total` when even that is short), while a step lies between `lo` and `x`:
  *
  * ```
- * (a, b) = (lo, total), room(a) ≥ 0 > room(b)
+ * room = the smallest room of the steps still ahead of lo    (its zero is the first of them)
+ * (a, b) = (lo, x), room(a) ≥ 0 > room(b)
  * at most CLIFF_CALLS times, until room(a) ≤ 0.01 or b − a ≤ TOL / 2:
- *     x = false position on room, aimed at 0.005 (Illinois halving; the midpoint outside (a, b))
- *     room(x) ≥ 0: a = x, else b = x
+ *     y = false position on room, aimed at 0.005 (Illinois halving; the midpoint outside (a, b))
+ *     room(y) ≥ 0: a = y, else b = y
  * |net(a)| ≤ TOL:  w = fill(a)
- * net(a) > TOL:    w = fill(solve(lo, a))      the year is paid below the limit
- * otherwise        lo = a, and on with total as above
+ * net(a) > TOL:    w = fill(solve(lo, a))      the year is paid below the step
+ * otherwise        lo = a, the step is behind, and on with the next one
  * ```
+ *
+ * No step pays the year below it: `w = fill(x)`. A year whose amount lies below every step costs no
+ * extra call.
  *
  * When no amount pays the year, everything is taken, as without a limit. The hook returns whether the
  * year ended as this contract says; false only when the solver ran out of calls.
@@ -75,6 +81,7 @@ import { doubleFields } from "../doubleFields.js";
 import { type AssessFn, type Assessment, type EngineHooks, ASSESS_MAX_CALLS, createAssessment } from "../hooks.js";
 import { decideSpending } from "../strategies/decide.js";
 import type { SpendDecision } from "../strategies/types.js";
+import { CH } from "../tax/charges/index.js";
 import { TO } from "../tax/layout.js";
 import { SOLVE_DOUBLES, type SolveState, solve } from "./solve.js";
 import { TIER, type TierView, type WithdrawalTiers, buildTiers, createWithdrawalTiers, fillTiers, fillsBracket } from "./tiers.js";
@@ -99,14 +106,22 @@ export interface WithdrawalPlanner extends SolveState {
   released: number;
   /** `bracket_fill`: `h` at the last amount evaluated. */
   bracketGap: number;
-  /** `Assessment.cliffRoom` at the last amount evaluated, at `lo` and at `hi`. */
+  /** The rooms below the income steps (`STEPS` slots each) at the last amount evaluated, at the last one that paid the year, at `lo` and at `hi`. */
+  readonly rooms: Float64Array;
+  readonly roomsPaid: Float64Array;
+  readonly roomsLo: Float64Array;
+  readonly roomsHi: Float64Array;
+  /** 1 for a step that lies above `lo`. */
+  readonly ahead: Uint8Array;
+  /** The smallest room of the steps ahead, as `smallestRoom` leaves it. */
   room: number;
-  roomLo: number;
-  roomHi: number;
-  /** The largest amount found below the limit of the credit, and its net. */
+  /** The largest amount found below the next step, and its net. */
   xc: number;
   hxc: number;
 }
+
+/** The income steps: the marketplace credit's limit and the state's two (`CH.STATE_SS_ROOM`, `CH.STATE_ADDBACK_ROOM`). */
+const STEPS = 3;
 
 const NO_ASSESS: AssessFn = () => undefined;
 
@@ -128,13 +143,16 @@ export function createWithdrawalPlanner(accountCount = 0, limit: number = ASSESS
     w: new Float64Array(0),
     released: Number.NaN,
     bracketGap: 0,
+    rooms: new Float64Array(STEPS),
+    roomsPaid: new Float64Array(STEPS),
+    roomsLo: new Float64Array(STEPS),
+    roomsHi: new Float64Array(STEPS),
+    ahead: new Uint8Array(STEPS),
     room: 0,
-    roomLo: 0,
-    roomHi: 0,
     xc: 0,
     hxc: 0,
   };
-  return doubleFields(p, [...SOLVE_DOUBLES, "released", "bracketGap", "room", "roomLo", "roomHi", "xc", "hxc"]);
+  return doubleFields(p, [...SOLVE_DOUBLES, "released", "bracketGap", "room", "xc", "hxc"]);
 }
 
 /** `net(p.x)`: fill, assess, `p.hx = net`; counts the call. */
@@ -145,35 +163,70 @@ function netAt(p: WithdrawalPlanner): void {
   p.calls += 1;
   p.assess(p.w, p.probe);
   p.hx = p.probe.net;
-  p.room = p.probe.cliffRoom;
+  notePoint(p);
 }
 
-/** The most evaluations spent on finding the limit of the credit, the room aimed at and the room that is near enough, in dollars. */
+/** The rooms of the last evaluation, kept too when its amount pays the year: the solver returns the last such amount. */
+function notePoint(p: WithdrawalPlanner): void {
+  const rooms = p.rooms;
+  const paid = p.roomsPaid;
+  const charges = p.probe.charges;
+  rooms[0] = p.probe.cliffRoom;
+  rooms[1] = charges[CH.STATE_SS_ROOM]!;
+  rooms[2] = charges[CH.STATE_ADDBACK_ROOM]!;
+  const pays = p.hx >= -CASH_TOL;
+  for (let k = 0; k < STEPS; k++) paid[k] = pays ? rooms[k]! : paid[k]!;
+}
+
+/** The last evaluation's rooms are those of `p.lo`. */
+function roomsToLo(p: WithdrawalPlanner): void {
+  for (let k = 0; k < STEPS; k++) p.roomsLo[k] = p.rooms[k]!;
+}
+
+/** The smallest of `rooms` over the steps ahead, into `p.room`; with none ahead a room no search reads. */
+function smallestRoom(p: WithdrawalPlanner, rooms: Float64Array): void {
+  let room = 1e15;
+  for (let k = 0; k < STEPS; k++) {
+    const r = rooms[k]!;
+    const smaller = p.ahead[k] === 1 && r < room;
+    room = smaller ? r : room;
+  }
+  p.room = room;
+}
+
+/** The most evaluations spent on finding a step, the room aimed at and the room that is near enough, in dollars. */
 const CLIFF_CALLS = 8;
 const CLIFF_AIM = 0.005;
 const CLIFF_NEAR = 0.01;
 
 /**
- * The largest amount below the limit of the marketplace credit in `[p.lo, p.hi]`, where
- * `p.roomLo ≥ 0 > p.roomHi`, into `p.xc` with its net in `p.hxc` (module comment). Income is
- * continuous, piecewise linear and not decreasing in the amount, so false position closes in quickly.
+ * The largest amount below the next income step in `[p.lo, p.hi]` into `p.xc` with its net in
+ * `p.hxc`, and `p.lo`'s rooms moved there; the steps it reaches are no longer ahead (module
+ * comment). Income is continuous, piecewise linear and not decreasing in the amount, and so is the
+ * smallest room the other way round, so false position closes in quickly. False when `p.lo` has no
+ * step ahead below `p.hi`.
  */
-function findLimit(p: WithdrawalPlanner): void {
+function findStep(p: WithdrawalPlanner): boolean {
   let a = p.lo;
   let ha = p.hlo;
   let b = p.hi;
-  let room = p.roomLo;
-  let ra = p.roomLo - CLIFF_AIM;
-  let rb = p.roomHi - CLIFF_AIM;
+  smallestRoom(p, p.roomsHi);
+  const above = p.room;
+  smallestRoom(p, p.roomsLo);
+  let room = p.room;
+  if (above >= 0) return false;
+  let ra = room - CLIFF_AIM;
+  let rb = above - CLIFF_AIM;
   let side = 0;
   for (let k = 0; k < CLIFF_CALLS; k++) {
-    if (room <= CLIFF_NEAR || b - a <= CASH_TOL / 2) break;
+    if (room <= CLIFF_NEAR || b - a <= CASH_TOL / 2 || p.calls >= p.limit) break;
     const trial = a + ((b - a) * ra) / (ra - rb);
     const midpoint = (a + b) / 2;
     const inside = trial > a && trial < b;
     const x = inside ? trial : midpoint;
     p.x = x;
     netAt(p);
+    smallestRoom(p, p.rooms);
     const r = p.room - CLIFF_AIM;
     const halfRa = ra / 2;
     const halfRb = rb / 2;
@@ -184,6 +237,7 @@ function findLimit(p: WithdrawalPlanner): void {
       ra = r;
       rb = side === 1 ? halfRb : rb;
       side = 1;
+      roomsToLo(p);
     } else {
       b = x;
       rb = r;
@@ -191,24 +245,33 @@ function findLimit(p: WithdrawalPlanner): void {
       side = -1;
     }
   }
+  // The step is the one with the smallest room; one at the same income goes with it.
+  const reached = room > CLIFF_NEAR ? room : CLIFF_NEAR;
+  for (let j = 0; j < STEPS; j++) p.ahead[j] = p.ahead[j] === 1 && p.roomsLo[j]! > reached ? 1 : 0;
   p.xc = a;
   p.hxc = ha;
+  return true;
 }
 
 /**
- * The year's amount into `p.x` once `p.lo` is known to leave it short (`p.hlo < −TOL`, its room in
- * `p.roomLo`) and more than `p.lo` exists: the module comment from `hT` on.
+ * The year's amount into `p.x` once `p.lo` is known to leave it short (`p.hlo < −TOL`, its rooms in
+ * `p.roomsLo`) and more than `p.lo` exists: the module comment from `hT` on.
  */
 function fundAbove(p: WithdrawalPlanner): void {
   const total = p.tiers.total;
+  for (let k = 0; k < STEPS; k++) p.ahead[k] = p.roomsLo[k]! >= 0 ? 1 : 0;
   p.x = total;
   netAt(p);
-  const hT = p.hx;
   p.hi = total;
-  p.hhi = hT;
-  p.roomHi = p.room;
-  if (p.roomLo >= 0 && p.roomHi < 0) {
-    findLimit(p);
+  p.hhi = p.hx;
+  for (let k = 0; k < STEPS; k++) p.roomsHi[k] = p.rooms[k]!;
+  if (p.hx > CASH_TOL) {
+    solve(p, netAt);
+    for (let k = 0; k < STEPS; k++) p.roomsHi[k] = p.roomsPaid[k]!;
+  }
+  const found = p.x;
+  p.hi = found;
+  while (findStep(p)) {
     if (p.hxc >= -CASH_TOL) {
       p.x = p.xc;
       if (p.hxc <= CASH_TOL) return;
@@ -220,9 +283,7 @@ function fundAbove(p: WithdrawalPlanner): void {
     p.lo = p.xc;
     p.hlo = p.hxc;
   }
-  p.x = total;
-  if (hT <= CASH_TOL) return;
-  solve(p, netAt);
+  p.x = found;
 }
 
 const BRACKET_CALLS = 3;
@@ -238,14 +299,14 @@ function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView): void {
   p.calls += 1;
   p.assess(p.w, p.probe);
   p.hx = p.probe.net;
-  p.room = p.probe.cliffRoom;
+  notePoint(p);
   const r = p.probe.taxResult;
   p.bracketGap = view.bracketTop - r[TO.ORD_TAXABLE]! + r[TO.UNUSED_DEDUCTION]!;
 }
 
 /**
  * `bracket_fill`'s room `X` into `tiers.bracketRoom` (module comment). Its first call is `net(0)`,
- * left in `p.hx` and `p.hlo` for the caller with its room in `p.roomLo`; a target year that needs nothing stops there.
+ * left in `p.hx` and `p.hlo` for the caller with its rooms in `p.roomsLo`; a target year that needs nothing stops there.
  */
 function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear: boolean): void {
   const tiers = p.tiers;
@@ -255,7 +316,7 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   p.x = 0;
   bracketGapAt(p, view);
   p.hlo = p.hx;
-  p.roomLo = p.room;
+  roomsToLo(p);
   let gap = p.bracketGap;
   if ((targetYear && p.hx >= -CASH_TOL) || !(gap > 0) || !(preTax > 0)) return;
   let last = 0;
@@ -297,7 +358,7 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
       p.x = 0;
       netAt(p);
       p.hlo = p.hx;
-      p.roomLo = p.room;
+      roomsToLo(p);
     }
     if (p.hlo >= -tol || !(total > 0)) p.x = 0;
     else {
@@ -317,7 +378,7 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
     if (!(h1 >= -tol || wd >= total)) {
       p.lo = wd;
       p.hlo = h1;
-      p.roomLo = p.room;
+      roomsToLo(p);
       fundAbove(p);
     }
   }

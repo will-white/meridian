@@ -88,15 +88,15 @@ describe("T45 contract guards", () => {
     expect(invariantCode(() => simulate(hook((_v, _d, _a, w) => void (w[0] = 39999.99))))).toBe("withdrawal_short");
   });
 
-  it("T45 a 49th assess call in one year raises assess_calls; 48 are allowed (24 before the charges)", () => {
+  it("T45 a 101st assess call in one year raises assess_calls; 100 are allowed (24 before the charges)", () => {
     const calls = (n: number) =>
       hook((v, _d, assess, w) => {
         const out = { net: 0, tax: 0, otherCharges: 0, cliffRoom: CLIFF_NONE, taxResult: new Float64Array(32), charges: new Float64Array(CH_REC) };
         for (let k = 0; k < n; k++) assess(w, out);
         w[0] = 40000 < v.available[0]! ? 40000 : v.available[0]!;
       });
-    expect(invariantCode(() => simulate(calls(49)))).toBe("assess_calls");
-    expect(invariantCode(() => simulate(calls(48)))).toBeUndefined();
+    expect(invariantCode(() => simulate(calls(101)))).toBe("assess_calls");
+    expect(invariantCode(() => simulate(calls(100)))).toBeUndefined();
   });
 
   it("T45 a hook that stops with a positive net: grossup_not_converged and the surplus saved", () => {

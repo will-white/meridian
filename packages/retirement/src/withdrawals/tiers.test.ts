@@ -23,6 +23,9 @@ interface ViewOptions {
   phase?: 0 | 1;
   /** The entered healthcare of a full year; the view's `qualifiedMedical` is this × f. */
   healthcare?: number;
+  /** The Medicare costs only `medicareOwner`'s HSAs may pay. */
+  medicare?: number;
+  medicareOwner?: number;
 }
 
 function view(o: ViewOptions): TierView {
@@ -37,6 +40,8 @@ function view(o: ViewOptions): TierView {
     cpi: o.cpi ?? 1,
     phase: o.phase ?? 1,
     qualifiedMedical: (o.healthcare ?? 0) * (o.f ?? 1),
+    medicareMedical: o.medicare ?? 0,
+    medicareOwner: o.medicareOwner ?? -1,
     strategies: { cashReserve: o.reserve ?? 0, orderPolicy: o.order ?? ORDER.default },
   };
 }
@@ -143,6 +148,21 @@ describe("C35 the HSA tiers", () => {
     const tiers = tiersOf(view({ treatment: [HSA, HSA], owner: [0, 1], available: [6000, 2000], f: 0.5, healthcare: 10000 }));
     closeAll([capOf(tiers, TIER.HSA_MEDICAL, 0), capOf(tiers, TIER.HSA_MEDICAL, 1)], [3750, 1250]);
     closeAll([capOf(tiers, TIER.HSA_REST, 0), capOf(tiers, TIER.HSA_REST, 1)], [2250, 750]);
+  });
+
+  it("C35 Medicare costs go to the HSAs of the owner of 65 first, the other costs over what is left of every HSA", () => {
+    // Person 0 (65) has 4,000 and 2,000, person 1 (61) 14,000. Medicare 3,000: 2,000 and 1,000 of
+    // person 0's; 17,000 is left (2,000, 1,000 and 14,000) for 3,400 of other costs, 0.2 of each.
+    const o = { treatment: [HSA, HSA, HSA], owner: [0, 0, 1], available: [4000, 2000, 14000], healthcare: 3400, medicare: 3000, medicareOwner: 0 };
+    const t = tiersOf(view(o));
+    closeAll([0, 1, 2].map((a) => capOf(t, TIER.HSA_MEDICAL, a)), [2400, 1200, 2800]);
+    closeAll([0, 1, 2].map((a) => capOf(t, TIER.HSA_REST, a)), [1600, 800, 11200]);
+    // More Medicare than person 0's 6,000: all of it, and the 3,400 from person 1.
+    const more = tiersOf(view({ ...o, medicare: 9000 }));
+    closeAll([0, 1, 2].map((a) => capOf(more, TIER.HSA_MEDICAL, a)), [4000, 2000, 3400]);
+    // Person 0 without an HSA: the Medicare costs reach nobody.
+    const none = tiersOf(view({ ...o, available: [0, 0, 14000] }));
+    closeAll([0, 1, 2].map((a) => capOf(none, TIER.HSA_MEDICAL, a)), [0, 0, 3400]);
   });
 
   it("C35 no healthcare: every HSA dollar is tier 9; an HSA whose owner is not alive is tier 9 only", () => {

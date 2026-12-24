@@ -21,7 +21,7 @@ Nothing here is built. Money inside the engine is float64 dollars; in stored doc
 | C11 | A state without a module, including a state with no income tax, gives a warning and `stateTax.modelled = false`. Its tax is never shown as 0 | The task's rule; "no income tax" is a fact somebody must enter and source |
 | C12 | New tables are separate (`ChargeLaw`, `CT`, `CH`). The reserved `TR`, `PR` and `TO` slots stay reserved | Charges have their own indexing and are not federal tax |
 | C13 | Every charge has a switch. Frozen v1 inputs upgrade with all off; saved scenarios and profiles upgrade with all on | A frozen run must reproduce; a living plan should follow the law |
-| C14 | The solver gets one explicit cliff, the 400% limit. The small Colorado steps rely on F4's contract only | They are worth up to about 1,400 dollars, not many thousands |
+| C14 | The solver treats every step of annual income as an explicit cliff: the 400% limit and Colorado's two, 300,000 (the addback) and 75,000 or 95,000 (Social Security from 55 to 64). *Changed after the Phase 5 review; first only the 400% limit was* | Left to F4's contract, the 300,000 step cost a household up to 2,126 dollars in one year, not the 1,400 first written here, and could fail a year that a smaller withdrawal pays (§7.4, K7) |
 | C15 | One shared schema version 2 of each document for all of Phase 5 | `optimizers.md` adds its fields to the same version (§10.6) |
 
 ## 2. Order in the loop and the cash identity
@@ -33,6 +33,10 @@ Nothing here is built. Money inside the engine is float64 dollars; in stored doc
 `yearCharges(ps, t)` is new. It writes `ps.chargeIn` (`CI`, §3.3) for the year: ages, months of IRMAA, months of marketplace cover, the premium amounts, the household size, and the IRMAA surcharge from the two-year look-back. Nothing in it depends on `w`. It also writes the part of those months before `spending.startMonth` into `ps.preChargeIn` in the first drawdown year.
 
 `yearSpending` sets `ps.qualifiedMedical = decision.healthcare * f`. It becomes that plus the year's IRMAA surcharge: Medicare premiums from age 65 are HSA-qualified (Publication 969, primary; that it names no IRMAA surcharge separately is noted). Marketplace premiums are not added; Publication 969 allows only COBRA-type cover, cover while unemployed, and long-term care insurance before 65.
+
+*After the Phase 5 review:* Publication 969 allows Medicare premiums only from the HSA of an account beneficiary who is 65: "if you, the account beneficiary, aren't 65 or older, Medicare premiums for coverage of your spouse or a dependent (who is 65 or older) aren't generally qualified medical expenses" (read again on 2026-12-24). So the surcharge, and the entered cost on Medicare with it, counts only for such an owner. That entered cost is not split into premiums and care: all of it follows the rule, which is slightly strict for a couple's younger owner and is listed as `hsa_premiums` in `NOT_MODELLED`. In a year when one of two living people is 65 and the other is not, `YearView.medicareMedical` holds these costs for person `medicareOwner`, whose HSAs pay them first; `qualifiedMedical` holds the rest, shared over what is left of every HSA, in the order's tier 2 and in `assess` alike. An owner who turns 65 within the period counts as 65.
+
+Case H2. Couple of 67 (on Medicare) and 61, MAGI 500,000 two years back, joint: surcharge 12 × 548.90 = 6,586.80. The younger one's HSA alone: x − 0.2x = 6,586.80, **8,233.50** with 1,646.70 of additional tax; with 4,800 entered for Medicare **14,233.50**. An owner of 66 pays 6,586.80 and no tax.
 
 The order must see the same amount. `buildTiers` caps tier 2 (HSA for medical) at `decision.healthcare × yearFraction` today, so the surcharge would be qualified in `assess` and still be drawn last, from tier 9. `YearView` and `TierView` gain `qualifiedMedical` (the period's dollars, written by `yearSpending`) and `buildTiers` reads it instead. With charges off it is the same double, so no v1 digest moves.
 
@@ -354,12 +358,27 @@ otherwise          solve(lo, hlo, total, net(total))
 ```
 
 - To land on the good side, aim false position at `room = 0.005`, not 0.
-- MAGI is continuous, piecewise linear and non-decreasing in `x`, so two to four calls usually suffice. Worst case 2 + 8 leaves 14 of the 24 calls to `solve`, and 11 when the `bracket_fill` order has used up to three secant calls first (its call at 0 is the solver's `net(0)` in a target year). v1 needed at most 10 in all. If a gate household or R5 reports `grossup_not_converged` with charges on, raise `ASSESS_MAX_CALLS` to 32 (one constant in `hooks.ts`; no v1 path reaches 24, so no digest moves) and record it. (Built: 48, and the solver halves its bracket after 10 trials; `docs/phase-5-plan.md` §7, A4.)
+- MAGI is continuous, piecewise linear and non-decreasing in `x`, so two to four calls usually suffice. Worst case 2 + 8 leaves 14 of the 24 calls to `solve`, and 11 when the `bracket_fill` order has used up to three secant calls first (its call at 0 is the solver's `net(0)` in a target year). v1 needed at most 10 in all. If a gate household or R5 reports `grossup_not_converged` with charges on, raise `ASSESS_MAX_CALLS` to 32 (one constant in `hooks.ts`; no v1 path reaches 24, so no digest moves) and record it. (Built: 48, and the solver halves its bracket after 10 trials; `docs/phase-5-plan.md` §7, A4. Since the fix round 100, below.)
 - If the search stops early, a root in the gap `(a, b)` can be missed. The result is still funded and still an amount with `net ≥ 0`, so F4 holds.
 - When no amount funds the year the hook still takes everything, as in v1 (`withdrawal_short` requires it), even if stopping at the limit would leave a smaller shortfall. The year has failed either way.
 - The gross branch with `room(wd) < 0` has no limit ahead and is unchanged.
 
 `solve` itself does not change. F4 stays the only promise: the smallest amount **found** with `net ≥ 0`, or `|net| ≤ TOL`.
+
+**After the Phase 5 review** (engine 2.0.1). Colorado's steps joined the limit of the credit, and the search moved behind the first solution, so that a year that lies below every step costs no extra call:
+
+```
+x = net(total) > TOL ? solve(lo, total) : total
+ahead = the steps with room(lo) ≥ 0
+while room(x) < 0 for one of them:
+    room = the smallest room of the steps ahead            its zero is the first step
+    a = the largest amount with room(a) ≥ 0, by the false position above on [lo, x]
+    net(a) ≥ −TOL:  the answer is a when |net(a)| ≤ TOL, else solve on [lo, a]
+    otherwise:      lo = a; the step is behind
+the answer is x
+```
+
+`CH.STATE_ADDBACK_ROOM` and `CH.STATE_SS_ROOM` hold the two rooms, `CLIFF_NONE` when a step costs nothing: no state module, or nobody from 55 to 64 with benefits above the 20,000 cap. `ASSESS_MAX_CALLS` is 100: 5 calls, 8 for each of three steps, and two solves of 35. In 4,000 random household-years placed around the steps, no year was paid by any of 400 smaller amounts along the order (`withdrawals.sweep.test.ts`).
 
 ### 7.3 Convergence flag
 
@@ -390,6 +409,11 @@ K5. Need 50,000, account 64,500.
 K6. Need 60,000, account 200,000.
 - At the limit `net` = −9,116.33; just past it −15,791.87, a drop of 6,675.55.
 - Above 68,625 the slope is 1 − 0.22 − 0.042 = 0.738 and x = **84,589.84**: federal 9,499.26, Colorado 1,890.57, premium 13,200.00.
+
+K7 to K9. The 300,000 step: couple of 67 and 66 in 2027, everything in one IRA, no other income, IRMAA and ACA off.
+- Federal, in the 24% bracket: 37,098 + 0.24 (x − 254,850). Colorado: 4,075 + 0.044 (x − 160,600). Above 300,000 the addback of 34,600 costs 1,522.40 more (K8).
+- K7. Need 241,300: 0.716 x = 214,242.60, x = **299,221.51**, for an IRA of 299,999, of 300,025 to 301,325 (each a failed year before) and of 2,000,000 (301,347.77 before).
+- K9. Need 242,500: 300,000 is not enough, so the year goes past the step, above 302,000.
 
 ### 7.5 Tests that assume a smooth `net`
 

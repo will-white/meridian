@@ -65,6 +65,9 @@ export function compileColorado(
  */
 export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: Float64Array, to: Float64Array, ti: Float64Array, out: Float64Array): void {
   const p = law.params;
+  const none = p[LP.CLIFF_NONE]!;
+  out[CH.STATE_SS_ROOM] = none;
+  out[CH.STATE_ADDBACK_ROOM] = none;
   if (p[LP.STATE_ON]! === 0) {
     out[CH.STATE_TAX] = 0;
     for (let k = CH.STATE_BASE; k <= CH.STATE_TAXABLE; k++) out[k] = 0;
@@ -80,6 +83,8 @@ export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: 
   const keepJoint = p[LP.CO_KEEP_JOINT]!;
   const excess = Math.max(0, to[TO.STD_DEDUCTION]! / f - (joint ? keepJoint : keepSingle));
   const addback = agi > p[LP.CO_ADDBACK_AGI]! ? excess : 0;
+  const addbackRoom = p[LP.CO_ADDBACK_AGI]! - agi;
+  out[CH.STATE_ADDBACK_ROOM] = excess > 0 ? addbackRoom : none;
   const additions = (ti[TI.TAX_EXEMPT_INTEREST]! / f) * (1 - p[LP.CO_IN_STATE_MUNI]!) + addback;
 
   const fromAge = p[LP.CO_FROM_AGE]!;
@@ -89,12 +94,15 @@ export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: 
   let subRetirement = 0;
   // Before the first age that subtracts anything there is nothing to work out.
   if ((alive0 > 0 && ci[CI.AGE_0]! >= fromAge) || (alive1 > 0 && ci[CI.AGE_1]! >= fromAge)) {
-    const underLimit = agi <= (joint ? p[LP.CO_SS_AGI_JOINT]! : p[LP.CO_SS_AGI_SINGLE]!);
+    const ssLimit = joint ? p[LP.CO_SS_AGI_JOINT]! : p[LP.CO_SS_AGI_SINGLE]!;
+    const underLimit = agi <= ssLimit;
+    const ssRoom = ssLimit - agi;
     const grossSs = pp[CPP.SS_GROSS]! + pp[CPP.REC + CPP.SS_GROSS]!;
     const perGross = grossSs > 0 ? to[TO.TAXABLE_SS]! / f / grossSs : 0;
     const household = pp[CPP.HOUSEHOLD_COLUMN * CPP.REC + CPP.PENSION]! / Math.max(1, alive0 + alive1);
     const fullAge = p[LP.CO_FULL_AGE]!;
     const conversions = p[LP.CO_CONVERSIONS]!;
+    let capped = 0;
     for (let i = 0; i < 2; i++) {
       const age = ci[CI.AGE_0 + i]!;
       if (ci[CI.ALIVE_0 + i]! === 0 || age < fromAge) continue;
@@ -102,11 +110,14 @@ export function coloradoInto(law: ChargeLaw, off: number, ci: Float64Array, pp: 
       const full = age >= fullAge;
       const cap = full ? p[LP.CO_FULL_CAP]! : p[LP.CO_CAP]!;
       const ss = perGross * pp[o + CPP.SS_GROSS]!;
+      // Benefits above the cap can lose part of their subtraction at the limit.
+      capped |= !full && pp[o + CPP.SS_GROSS]! / f > cap ? 1 : 0;
       const s = full || underLimit ? ss : Math.min(ss, cap);
       const income = (pp[o + CPP.PENSION]! + household + pp[o + CPP.TRAD_DIST]! - pp[o + CPP.TRAD_PENALTY]! + conversions * pp[o + CPP.ROTH_CONV]!) / f;
       subSs += s;
       subRetirement += Math.min(Math.max(0, income), Math.max(0, cap - s));
     }
+    out[CH.STATE_SS_ROOM] = capped === 1 ? ssRoom : none;
   }
 
   const taxable = Math.max(0, base + additions - subSs - subRetirement);

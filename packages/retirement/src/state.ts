@@ -260,6 +260,8 @@ export interface PathState {
   rmdTotal: number;
   convTotal: number;
   qualifiedMedical: number;
+  medicareMedical: number;
+  medicareOwner: number;
   nAged: number;
   /**
    * Accumulation years: the tax and other charges with no RMD and no withdrawal (wages pay them).
@@ -481,6 +483,8 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.rmdTotal = 0;
   this.convTotal = 0;
   this.qualifiedMedical = 0;
+  this.medicareMedical = 0;
+  this.medicareOwner = -1;
   this.nAged = 0;
   this.taxBaseline = 0;
   this.otherBaseline = 0;
@@ -537,7 +541,7 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
 /** The state's money and fraction scalars, which get their double form when the state is made (doubleFields.ts). */
 const STATE_DOUBLES = [
   "f", "billRef", "need", "cashIncome", "employeeTotal", "employerTotal", "contributionExcess", "payrollTotal", "rmdTotal", "convTotal",
-  "qualifiedMedical", "taxBaseline", "otherBaseline", "preStartCash", "preStartTax", "preStartCharges", "irmaaTotal", "irmaaMagi", "portfolio", "stockShare", "ssTotal", "availableTotal",
+  "qualifiedMedical", "medicareMedical", "taxBaseline", "otherBaseline", "preStartCash", "preStartTax", "preStartCharges", "irmaaTotal", "irmaaMagi", "portfolio", "stockShare", "ssTotal", "availableTotal",
   "withdrawn", "afterTotal", "endTotal", "endDeferred", "interestIn", "interestOut", "endNominal", "endReal", "shortfallReal", "taxesReal", "payrollReal", "spendReal", "socialSecurityReal", "convertedReal",
   "irmaaReal", "acaNetReal", "stateTaxReal",
 ] as const satisfies readonly NumberKey<PathStateFields>[];
@@ -545,7 +549,7 @@ const STATE_DOUBLES = [
 /** The view's money and fraction scalars (doubleFields.ts). */
 const VIEW_DOUBLES = [
   "yearFraction", "cpi", "portfolioStart", "wages", "guaranteedIncome", "otherIncome", "stockShare", "prevPortfolioReturn", "prevInflation", "prevFundedSpend",
-  "qualifiedMedical", "bracketTop",
+  "qualifiedMedical", "medicareMedical", "bracketTop",
 ] as const satisfies readonly NumberKey<MutableYearView>[];
 
 /** Allocates the state of one thread for `run`. `tax` defaults to the real functions; tests pass stubs. */
@@ -587,6 +591,8 @@ export function createPathState(run: PreparedRun, hooks: EngineHooks, tax: TaxFu
     prevFundedSpend: Number.NaN,
     stockShare: 0,
     qualifiedMedical: 0,
+    medicareMedical: 0,
+    medicareOwner: -1,
     bracketTop: 0,
     drawdownStart: run.drawdownStart,
     strategies: run.strategies,

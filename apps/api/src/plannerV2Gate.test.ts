@@ -197,20 +197,20 @@ const figures: Record<string, unknown> = {};
  * say in docs/phase-5-gate.md what moved and why, and write them here. Under the same versions a
  * changed digest is a defect.
  */
-const PINNED_UNDER = { engine: "2.0.0", data: "2026.12.0" };
+const PINNED_UNDER = { engine: "2.0.1", data: "2026.12.0" };
 const PINNED: Record<string, [digest: string, choice: string]> = {
-  "G1 roth": ["82a8a6ce", "fill:b3:t0:s7500"],
-  "G1 roth, seed 12345": ["0e8eda8a", "fill:b3:t0:s7500"],
-  "G1 order": ["4e8dc226", "order:proportional"],
-  "G1m roth": ["d6a22b9a", "fill:b1:aca:to77"],
-  "G2 order": ["5e5a993e", "order:bracket_fill:1"],
-  "G3 claiming": ["2e5fff37", "claim:p1-69-0:p2-62-0"],
-  "G3 claiming, seed 12345": ["4a742fab", "claim:p1-70-0:p2-62-0"],
-  "G3 claiming, asked again": ["2e68cad6", "claim:p1-69-0:p2-62-0"],
-  "G3 roth": ["d8fcec80", "level:3400000"],
-  "G3 safe spending": ["c684981b", "7710000"],
-  "G3 safe spending, seed 12345": ["ffbc6e0d", "7710000"],
-  "G3w earliest retirement": ["6e8c49bc", "p1-63:p2-61"],
+  "G1 roth": ["5a86f77f", "fill:b3:t0:s7500"],
+  "G1 roth, seed 12345": ["81de440c", "fill:b3:t0:s7500"],
+  "G1 order": ["5bd0ea54", "order:proportional"],
+  "G1m roth": ["c35b80e9", "fill:t0"],
+  "G2 order": ["f056fa90", "order:bracket_fill:1"],
+  "G3 claiming": ["d2dff9a5", "claim:p1-69-0:p2-62-0"],
+  "G3 claiming, seed 12345": ["8bf9d464", "claim:p1-70-0:p2-62-0"],
+  "G3 claiming, asked again": ["beffe2d9", "claim:p1-69-0:p2-62-0"],
+  "G3 roth": ["bcef841e", "level:3400000"],
+  "G3 safe spending": ["972dab35", "7710000"],
+  "G3 safe spending, seed 12345": ["eb02a215", "7710000"],
+  "G3w earliest retirement": ["d0637f67", "p1-63:p2-61"],
   "G4 roth": ["c0234d92", "fill:b0:s5000"],
 };
 function expectPinned(name: string, r: StudyResult): void {

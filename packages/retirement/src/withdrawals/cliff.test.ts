@@ -46,6 +46,8 @@ const view = (total: number): WithdrawalView => ({
   yearFraction: 1,
   phase: 1,
   qualifiedMedical: 0,
+  medicareMedical: 0,
+  medicareOwner: -1,
   bracketTop: 0,
   strategies: { cashReserve: 0, orderPolicy: ORDER.default },
 });
@@ -202,5 +204,84 @@ describe("§7.4 end to end: single, 62, Colorado, 2027, a pre-tax account, bench
     expect(ch(CH.STATE_TAX)).toBeCloseTo(1890.57, 2);
     expect([ch(CH.PREMIUM), ch(CH.CREDIT)]).toEqual([13200, 0]);
     expect(yr(d, 0, YR.FLAGS)).toBe(0);
+  });
+});
+
+describe("Colorado's step at 300,000 of AGI (charges.md §7.4, K7 to K9): couple of 67 and 66, all in one IRA, 2027", () => {
+  // No other income, so AGI = the withdrawal x. Standard deduction 33,200 + 2 × 1,700 = 36,600; the
+  // senior deduction is gone at 250,000. Federal, in the 24% bracket (from 218,250 of taxable income,
+  // where the tax is 2,560 + 78,450 × 12% + 114,200 × 22% = 37,098): 37,098 + 0.24 (x − 254,850).
+  // Colorado: the IRA's owner subtracts 24,000, so x − 60,600 is taxed: 4,075 + 0.044 (x − 160,600).
+  // K7: x − 241,300 − both = 0 gives 0.716 x = 214,242.60, x = 299,221.51 (federal 47,747.16,
+  // Colorado 10,174.35). Above 300,000 the standard deduction less 2,000, 34,600, is added back:
+  // 34,600 × 4.4% = 1,522.40 more tax.
+  const year = (need: number, total: number) => {
+    const input = buildSimInput({
+      people: [
+        { birthYear: 1960, birthMonth: 1, longevity: { mode: "fixed", age: 67 } },
+        { birthYear: 1961, birthMonth: 1, longevity: { mode: "fixed", age: 66 } },
+      ],
+      accounts: [account("ira", "pre_tax", String(total * 100))],
+      spending: { baseAnnualCents: String(need * 100) },
+      tax: ZERO_YIELDS,
+      charges: { irmaa: false, aca: "off", stateTax: true },
+    });
+    const { detail } = runRealPath(input, { hooks: createEngineHooks() });
+    return { d: detail, x: ac(detail, 0, 0, AC.WITHDRAWAL), state: detail.charges[CH.STATE_TAX]!, addback: detail.charges[CH.STATE_ADDITIONS]! };
+  };
+
+  it("K7 a need of 241,300 takes 299,221.51 whatever the account holds above it, and no year is short", () => {
+    const xs = [299999, 300025, 300500, 301000, 301325, 301500, 2000000].map((total) => {
+      const { d, x, addback } = year(241300, total);
+      expect(sp(d, 0, SP.SHORTFALL), `IRA ${total}`).toBe(0);
+      expect(yr(d, 0, YR.FLAGS), `IRA ${total}`).toBe(0);
+      expect(addback, `IRA ${total}`).toBe(0);
+      return x;
+    });
+    for (const x of xs) expect(x).toBeCloseTo(299221.51, 1);
+  });
+
+  it("K8 the step itself: past it the state tax is 1,522.40 higher for the same income", () => {
+    const at = year(1000000, 300000);
+    const past = year(1000000, 300001);
+    expect([at.addback, past.addback]).toEqual([0, 34600]);
+    expect(past.state - at.state).toBeCloseTo(1522.4 + 0.044, 6);
+  });
+
+  it("K9 a need that 300,000 cannot pay goes past the step, and a year nothing pays takes everything", () => {
+    const { d, x, addback } = year(242500, 2000000);
+    expect(x).toBeGreaterThan(302000);
+    expect(addback).toBe(34600);
+    expect(sp(d, 0, SP.SHORTFALL)).toBe(0);
+    const short = year(260000, 301000);
+    expect(short.x).toBe(301000);
+    expect(sp(short.d, 0, SP.SHORTFALL)).toBeGreaterThan(0);
+  });
+});
+
+describe("two income steps between nothing and the amount: each segment is tried from below", () => {
+  // net(x) = 0.9x − need − 5,000 past 30,000 − 15,000 past 50,000.
+  const assessOf = (need: number): AssessFn => (w, out) => {
+    const x = w[0]!;
+    out.net = 0.9 * x - need - (x > 30000 ? 5000 : 0) - (x > LIMIT ? JUMP : 0);
+    out.cliffRoom = LIMIT - x;
+    out.charges[CH.STATE_ADDBACK_ROOM] = 30000 - x;
+  };
+  const amount = (need: number, total: number) => {
+    const w = new Float64Array(1);
+    expect(planWithdrawalsWith(createWithdrawalPlanner(1), view(total), createSpendDecision(), assessOf(need), w)).toBe(true);
+    return w[0]!;
+  };
+  it.each([
+    // below both: 26,000 ÷ 0.9; between: 32,000 + 5,000 = 37,000 ÷ 0.9 (27,000 is all that 30,000 leaves);
+    // past both: (42,000 + 20,000) ÷ 0.9 (40,000 is all that 50,000 leaves).
+    [26000, 200000, 28888.89],
+    [26000, 32000, 28888.89],
+    [32000, 200000, 41111.11],
+    [32000, 52000, 41111.11],
+    [42000, 200000, 68888.89],
+    [42000, 60000, 60000],
+  ])("need %d of %d takes %d", (need, total, x) => {
+    expect(amount(need, total)).toBeCloseTo(x, 1);
   });
 });

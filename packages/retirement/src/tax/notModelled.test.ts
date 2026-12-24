@@ -186,6 +186,12 @@ const PINS: Record<NotModelledId, () => void> = {
     hsaWithdraw(10000, 6000, 1, out);
     expect([out[HW.TAXABLE], out[HW.PENALTY_BASE]]).toEqual([4000, 4000]);
   },
+  hsa_premiums: () => {
+    // The loop hands over one amount a year: 3,000 of cost before Medicare, whatever premiums it holds, is untaxed at 60.
+    const out = new Float64Array(HW_REC);
+    hsaWithdraw(3000, 3000, 1, out);
+    expect([out[HW.TAXABLE], out[HW.PENALTY_BASE]]).toEqual([0, 0]);
+  },
   rmd_first_year_deferral: () => {
     // G3: born 1953, the first RMD is taken in 2026, the year of 73, not by 1 April 2027.
     expect(firstRmdYear(1953)).toBe(2026);

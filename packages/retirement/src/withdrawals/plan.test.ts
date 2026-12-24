@@ -31,6 +31,8 @@ function view(treatment: number[], available: number[], o: { rmd?: number[]; f?:
     yearFraction: o.f ?? 1,
     phase: 1,
     qualifiedMedical: 0,
+    medicareMedical: 0,
+    medicareOwner: -1,
     bracketTop: 0,
     strategies: { cashReserve: 0, orderPolicy: ORDER.default },
   };

@@ -546,6 +546,44 @@ function preStartYear(ps: PathState, t: number): void {
   ps.preStartCharges = 0;
 }
 
+/**
+ * What an HSA pays untaxed this year: the entered healthcare and the Medicare surcharge, which
+ * counts as part of the premiums; marketplace premiums are not qualified. Medicare costs count only
+ * for an owner of 65 (Publication 969, "Insurance premiums": "if you, the account beneficiary,
+ * aren't 65 or older, Medicare premiums for coverage of your spouse … aren't generally qualified").
+ * The entered cost on Medicare is not split into premiums and care, so all of it follows that rule.
+ * An owner who turns 65 within the period counts as 65.
+ */
+function qualifiedMedicalYear(ps: PathState, t: number): void {
+  const run = ps.run;
+  const tb = run.strategies;
+  const P = run.personCount;
+  let entered = 0;
+  let from65 = 0;
+  let under65 = 0;
+  let owner = -1;
+  for (let i = 0; i < P; i++) {
+    if (ps.alive[i] !== 1) continue;
+    entered += tb.healthcareMedicare[i * run.years + t]!;
+    if (ps.early65[i]! < 1) {
+      from65 += 1;
+      owner = i;
+    } else under65 += 1;
+  }
+  const medicare = (ps.drawdown ? 1 : 0) * entered * ps.cpi[t]! * ps.f + ps.irmaaTotal;
+  const all = ps.decision.healthcare * ps.f + ps.irmaaTotal;
+  const others = all - medicare;
+  const floor = others > 0 ? others : 0;
+  const mixed = from65 > 0 && under65 > 0;
+  ps.qualifiedMedical = under65 > 0 ? floor : all;
+  ps.medicareMedical = mixed ? medicare : 0;
+  ps.medicareOwner = mixed ? owner : -1;
+  const view = ps.view;
+  view.qualifiedMedical = ps.qualifiedMedical;
+  view.medicareMedical = ps.medicareMedical;
+  view.medicareOwner = ps.medicareOwner;
+}
+
 /** Step 3: the view, then the spending decision and the period's need. */
 function yearSpending(ps: PathState, t: number): void {
   const view = ps.view;
@@ -566,10 +604,7 @@ function yearSpending(ps: PathState, t: number): void {
   ps.hooks.decideSpending(view, ps.strategy, decision);
   fillNeedsFor(decision, ps.settle, ps.outcome);
   ps.need = ps.outcome.need;
-  // Medicare premiums from 65 are qualified medical costs, and the surcharge is part of them
-  // (Publication 969); marketplace premiums are not.
-  ps.qualifiedMedical = decision.healthcare * f + ps.irmaaTotal;
-  view.qualifiedMedical = ps.qualifiedMedical;
+  qualifiedMedicalYear(ps, t);
   view.bracketTop = ps.taxTable[taxOffset(t, ps.status) + TR.THR0 + ps.run.strategies.orderBracket + 1]! * f;
 }
 

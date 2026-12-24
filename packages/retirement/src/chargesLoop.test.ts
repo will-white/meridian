@@ -74,6 +74,54 @@ describe("IRMAA in the loop", () => {
     expect(ps.pathScalars[PATH_SCALAR.STATE_TAX_REAL]).toBe(0);
   });
 
+  it("H2 Medicare costs are qualified only for an HSA whose owner is 65: couple, p1 on Medicare, MAGI 500,000 two years back", () => {
+    // Joint tier 4 of 2027: 12 × (446.70 + 102.20) = 6,586.80 for p1. Publication 969, "Insurance
+    // premiums": an account beneficiary under 65 cannot count a spouse's Medicare premiums. The
+    // income stays under the standard deduction, so only the 20% is due: x − 0.2x = the cost.
+    const run = (o: { born2: number; hsa1?: number; medicare?: number; before?: number; roth?: number }) => {
+      const input = buildSimInput({
+        people: [
+          { birthYear: 1960, birthMonth: 1, longevity: { mode: "fixed", age: 67 } },
+          { birthYear: o.born2, birthMonth: 1, longevity: { mode: "fixed", age: 2027 - o.born2 } },
+        ],
+        accounts: [
+          account("hsa2", "hsa", "5000000", { type: "hsa", owner: "p2" }),
+          account("hsa1", "hsa", String((o.hsa1 ?? 0) * 100), { type: "hsa", owner: "p1" }),
+          account("roth", "roth", String((o.roth ?? 0) * 100), { type: "roth" }),
+        ],
+        spending: {
+          healthcare: [
+            healthcare({ medicareAnnualCents: String((o.medicare ?? 0) * 100) }),
+            healthcare({ personId: "p2", medicareFrom: "2031-01", preMedicareAnnualCents: String((o.before ?? 0) * 100) }),
+          ],
+        },
+        tax: ZERO_YIELDS,
+        charges: only({ irmaa: true }),
+        priorMagi: [prior(2025, 500000, "married_joint")],
+      });
+      const { detail } = real(input);
+      expect(ch(detail, 0, CH.IRMAA_B_0) + ch(detail, 0, CH.IRMAA_D_0)).toBeCloseTo(6586.8, 6);
+      expect(sp(detail, 0, SP.SHORTFALL)).toBe(0);
+      return { out: [0, 1, 2].map((a) => ac(detail, 0, a, AC.WITHDRAWAL)), penalty: to(detail, 0, TO.PEN20), taxed: ti(detail, 0, TI.HSA_TAXABLE) };
+    };
+    const close = (r: ReturnType<typeof run>, out: number[], taxed: number) => {
+      out.forEach((x, a) => expect(r.out[a]!, `account ${a}`).toBeCloseTo(x, 1));
+      expect(r.taxed).toBeCloseTo(taxed, 1);
+      expect(r.penalty).toBeCloseTo(0.2 * taxed, 1);
+    };
+    // The owner is 66: untaxed. 61: 6,586.80 ÷ 0.8 = 8,233.50, and with 4,800 entered 11,386.80 ÷ 0.8 = 14,233.50.
+    const old = run({ born2: 1961 });
+    expect(old.out[0]).toBeCloseTo(6586.8, 2);
+    expect(old.penalty).toBeCloseTo(0, 6);
+    close(run({ born2: 1966 }), [8233.5, 0, 0], 8233.5);
+    close(run({ born2: 1966, medicare: 4800 }), [14233.5, 0, 0], 14233.5);
+    // Free Roth money pays before a penalized HSA dollar.
+    close(run({ born2: 1966, roth: 100000 }), [0, 0, 6586.8], 0);
+    // p1's own 5,000 pays Medicare first, p2's HSA p2's 3,000 before Medicare; the last 1,586.80
+    // comes from p2's HSA at 0.8 on the dollar: 1,983.50.
+    close(run({ born2: 1966, hsa1: 5000, before: 3000 }), [4983.5, 5000, 0], 1983.5);
+  });
+
   it("I8 the look-back keeps the joint return for two years after a death: MAGI 150,000 each year, death in 2030", () => {
     // Both on Medicare; a pension of 150,000 that continues in full. 2031 and 2032 look back at the
     // joint returns of 2029 and 2030 (150,000 ≤ 224,000: tier 0), 2033 at the survivor's 2031

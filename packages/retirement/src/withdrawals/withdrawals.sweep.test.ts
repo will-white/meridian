@@ -394,6 +394,85 @@ function convertingHousehold(h: number): Household {
   return { input: SimInput.parse(converting), ss };
 }
 
+/**
+ * Household `h` of the charged sweep in Colorado, spending enough that its income lands around the
+ * state's steps (75,000, 95,000 and 300,000 of AGI) as well as around the credit's limit.
+ */
+function steppedHousehold(h: number): Household {
+  const { input, ss } = chargedHousehold(h);
+  const rnd = generator(0x57e90000 + h);
+  const base = rnd() < 0.5 ? 40000 + 60000 * rnd() : 180000 + 100000 * rnd();
+  const stepped = {
+    ...input,
+    household: { ...input.household, state: "CO" },
+    spending: { ...input.spending, baseAnnualCents: String(Math.round(base * 100)), essentialAnnualCents: String(Math.round(base * 50)) },
+  };
+  return { input: SimInput.parse(stepped), ss };
+}
+
+interface StepSweep {
+  years: number;
+  /** Years whose withdrawal goes beyond the rule's own (or beyond 0), and those of them that took it past an income step. */
+  solved: number;
+  crossed: number;
+  short: number;
+  /** Years in which one of 400 smaller amounts along the order pays the year. */
+  failures: string[];
+  calls: number[];
+}
+
+let sweptSteps: StepSweep | null = null;
+/** 4,000 household-years: every solved or short year held against 400 smaller amounts along the order. */
+function theStepSweep(): StepSweep {
+  if (sweptSteps !== null) return sweptSteps;
+  const sweep: StepSweep = { years: 0, solved: 0, crossed: 0, short: 0, failures: [], calls: [] };
+  for (let h = 0; sweep.years < 4000; h++) {
+    const { input, ss } = steppedHousehold(h);
+    expect(validateInput(input), `household ${h}`).toEqual([]);
+    const run = prepare(input);
+    const planner = createPlanWithdrawals();
+    const tiers = createWithdrawalTiers(run.accountCount);
+    const probe = new Float64Array(run.accountCount);
+    const out = createAssessment();
+    let ps: PathState | null = null;
+    const hooks: EngineHooks = {
+      decideSpending,
+      planWithdrawals(view, decision, assess, w) {
+        const before = ps!.calls;
+        const converged = planner(view, decision, assess, w);
+        sweep.years++;
+        sweep.calls.push(ps!.calls - before);
+        const taken = w.reduce((a, b) => a + b, 0);
+        let rule = 0;
+        if (!Number.isNaN(decision.gross)) rule = decision.gross * view.yearFraction + decision.lump - view.rmd.reduce((a, b) => a + b, 0);
+        const from = Math.max(0, rule);
+        assessInto(ps!, w, true, out);
+        const short = out.net < -CASH_TOL;
+        const agi = out.taxResult[TO.AGI]! / view.yearFraction;
+        if (!converged) sweep.failures.push(`household ${h} year ${view.t}: not converged`);
+        if (taken <= from + 1) return converged;
+        sweep.solved++;
+        if (short) sweep.short++;
+        buildTiers(view, tiers);
+        for (let k = 0; k < 400; k++) {
+          const x = from + ((taken - 1 - from) * k) / 399;
+          fill(tiers, x, probe);
+          assessInto(ps!, probe, true, out);
+          if (k === 0 && [75000, 95000, 300000].some((s) => out.taxResult[TO.AGI]! / view.yearFraction <= s && agi > s)) sweep.crossed++;
+          if (out.net >= 0) {
+            sweep.failures.push(`household ${h} year ${view.t}: took ${taken}${short ? " and is short" : ""}, but ${x} leaves ${out.net}`);
+            break;
+          }
+        }
+        return converged;
+      },
+    };
+    ps = createPathState(run, hooks, { ...TAX_FUNCTIONS, socialSecurityYear: fixedSocialSecurity(ss) });
+    simulatePath(ps, 0, createPathDetail(run));
+  }
+  return (sweptSteps = sweep);
+}
+
 interface FillSweep {
   years: number;
   /** Years in which the rule looked for an amount, converted one, and stopped its search early. */
@@ -551,6 +630,15 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
     expect(sweep.shortProbed).toBeGreaterThan(50);
     expect(sweep.unfunded).toEqual([]);
     expect(sweep.notConverged).toBe(0);
+    expect(Math.max(...sweep.calls)).toBeLessThanOrEqual(ASSESS_MAX_CALLS);
+  });
+
+  it("K a year takes the smallest amount that pays it: none of 400 smaller ones along the order does, past the credit's limit or Colorado's income steps too: 4,000 household-years", () => {
+    const sweep = theStepSweep();
+    expect(sweep.solved).toBeGreaterThan(1000);
+    expect(sweep.crossed).toBeGreaterThan(200);
+    expect(sweep.short).toBeGreaterThan(100);
+    expect(sweep.failures).toEqual([]);
     expect(Math.max(...sweep.calls)).toBeLessThanOrEqual(ASSESS_MAX_CALLS);
   });
 

@@ -31,7 +31,7 @@ import type { SimInput } from "@meridian/shared";
 import { doubleFields } from "./doubleFields.js";
 import type { StrategyTables } from "./strategies/prepare.js";
 import type { SpendDecision, SpendingView } from "./strategies/types.js";
-import { CH_REC, CLIFF_NONE } from "./tax/charges/index.js";
+import { CH, CH_REC, CLIFF_NONE } from "./tax/charges/index.js";
 import { TAX_OUT } from "./tax/layout.js";
 
 export { TAX_FUNCTIONS } from "./tax/functions.js";
@@ -40,10 +40,11 @@ export type { TaxFunctions } from "./tax/functions.js";
 /**
  * The most `assess` calls a withdrawal hook may make in one year (engine-and-returns §3.9). 24 in
  * version 1, whose years needed at most 12. With charges `net` jumps, and a root on a jump needs the
- * bracket halved down to it: 2 calls, 3 for the order `bracket_fill`, 8 for the limit of the credit
- * and 10 trials of the solver leave 25 halvings, enough for a bracket of 80,000 dollars.
+ * bracket halved down to it; when the amount found lies past an income step, the amounts below the
+ * step are searched too (withdrawals/plan.ts): 2 calls, 3 for the order `bracket_fill`, 8 for each of
+ * at most 3 steps, and twice 10 trials with 25 halvings, enough for a bracket of 80,000 dollars, make 99.
  */
-export const ASSESS_MAX_CALLS = 48;
+export const ASSESS_MAX_CALLS = 100;
 
 /** The view of one path-year the hooks read (engine-and-returns §4.3, seams §2.5 and C40). */
 export interface YearView extends SpendingView {
@@ -95,6 +96,9 @@ export interface YearView extends SpendingView {
    * (charges.md §2.1): the order's HSA tier reads it, so both use the same dollars.
    */
   readonly qualifiedMedical: number;
+  /** The Medicare costs beside it that only person `medicareOwner`'s HSAs pay untaxed (withdrawals/tiers.ts, C35); 0 and −1 in most years. */
+  readonly medicareMedical: number;
+  readonly medicareOwner: number;
   /** The top of the bracket the `bracket_fill` order fills (`StrategyTables.orderBracket`), in the period's ordinary taxable income. */
   readonly bracketTop: number;
   /** Last year's nominal portfolio return, inflation and funded spending; NaN in year 0. */
@@ -127,6 +131,8 @@ export interface Assessment {
 
 export function createAssessment(): Assessment {
   const a: Assessment = { net: 0, tax: 0, otherCharges: 0, cliffRoom: CLIFF_NONE, taxResult: new Float64Array(TAX_OUT), charges: new Float64Array(CH_REC) };
+  a.charges[CH.STATE_SS_ROOM] = CLIFF_NONE;
+  a.charges[CH.STATE_ADDBACK_ROOM] = CLIFF_NONE;
   return doubleFields(a, ["net", "tax", "otherCharges", "cliffRoom"]);
 }
 
@@ -143,7 +149,7 @@ export interface EngineHooks {
    * year, `w = 0`; otherwise the `w` along the order with `|net| ≤ CASH_TOL`, or all of `available`
    * when even that leaves `net < 0`; if not converged by the last call, the smallest amount found
    * with `net ≥ 0`. All of it is taken only when no amount the hook found pays the year: `net` can
-   * fall as `w` grows (`Assessment.cliffRoom`, charges.md §7). Returns whether the year ended as this
+   * fall as `w` grows (`Assessment.cliffRoom` and the state's steps in `charges`, charges.md §7). Returns whether the year ended as this
    * says; false (out of calls) with a surplus left makes the loop save it and count
    * `grossup_not_converged`, while a surplus above a jump of `net` is only saved.
    */

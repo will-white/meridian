@@ -213,6 +213,8 @@ type ChargesInto = TaxFunctions["chargesInto"];
 export const noChargesInto: ChargesInto = (_law, _table, _off, _ci, _pp, _to, _ti, out): void => {
   for (let k = 0; k < CH_REC; k++) out[k] = 0;
   out[CH.CLIFF_ROOM] = CLIFF_NONE;
+  out[CH.STATE_SS_ROOM] = CLIFF_NONE;
+  out[CH.STATE_ADDBACK_ROOM] = CLIFF_NONE;
 };
 
 /** No IRMAA: tier 0 and no surcharge. */
@@ -238,6 +240,8 @@ export function flatChargesInto(rate: number, limit: number, jump: number): Char
     out[CH.CREDIT] = credit;
     out[CH.STATE_TAX] = state;
     out[CH.CLIFF_ROOM] = limit - magi;
+    out[CH.STATE_SS_ROOM] = CLIFF_NONE;
+    out[CH.STATE_ADDBACK_ROOM] = CLIFF_NONE;
     out[CH.TOTAL] = premium - credit + state;
   };
 }
