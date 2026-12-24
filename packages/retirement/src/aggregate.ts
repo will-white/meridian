@@ -23,7 +23,7 @@
  * - **Digest.** FNV-1a, 32 bits, over the little-endian bytes of `endNominal` (float64) then of
  *   `failIdx` (int16).
  * - **Warnings (C41).** The engine's warnings (`prepare`'s, then `few_alive_paths`,
- *   `grossup_not_converged` and `conversion_after_death`), followed by the tax area's
+ *   `grossup_not_converged`, `conversion_after_death` and `aca_below_poverty`), followed by the tax area's
  *   `warningMessages` of the compile warnings and the merged path-warning totals (a maximum and a
  *   sum per slot, independent of chunk order).
  *
@@ -123,7 +123,8 @@ export function fanYearsShown(aliveCount: ArrayLike<number>, paths: number): num
  * C40's below-plan bit, C41's warning totals and F9's lifetime sums). Per path: `endReal` (today's
  * dollars), `endNominal`, `flags` (`PATH_FLAG`), `failIdx` (first failing plan year, −1 if none),
  * `endIdx` (last plan year), `deathIdx` (`i × P + person`), the lifetime sums in today's dollars, the
- * years whose gross-up did not converge and the conversions skipped after a death. Per path and
+ * years whose gross-up did not converge, those below the poverty line with a marketplace plan, and
+ * the conversions skipped after a death. Per path and
  * plan year (`i × Y + t`): the end-of-year portfolio in today's dollars and nominal, and funded
  * spending in today's dollars (NaN after the path's last year, and for spending in accumulation
  * years). Typed arrays only, so a worker can transfer the buffers.
@@ -144,7 +145,12 @@ export interface ChunkSummary {
   readonly spendReal: Float64Array;
   /** The pre-tax and HSA part of `endReal`. */
   readonly deferredReal: Float64Array;
+  /** Lifetime charges beside federal tax: IRMAA, the marketplace premium less its credit, state tax. */
+  readonly irmaaReal: Float64Array;
+  readonly acaNetReal: Float64Array;
+  readonly stateTaxReal: Float64Array;
   readonly notConvergedYears: Uint16Array;
+  readonly belowPovertyYears: Uint16Array;
   readonly conversionsSkipped: Uint16Array;
   readonly totalReal: Float64Array;
   readonly totalNominal: Float64Array;
@@ -179,7 +185,11 @@ export function createChunkSummary(run: PreparedRun, pathStart: number, pathCoun
     taxesReal: new Float64Array(n),
     spendReal: new Float64Array(n),
     deferredReal: new Float64Array(n),
+    irmaaReal: new Float64Array(n),
+    acaNetReal: new Float64Array(n),
+    stateTaxReal: new Float64Array(n),
     notConvergedYears: new Uint16Array(n),
+    belowPovertyYears: new Uint16Array(n),
     conversionsSkipped: new Uint16Array(n),
     totalReal: new Float64Array(n * Y),
     totalNominal: new Float64Array(n * Y),
@@ -210,7 +220,11 @@ export function recordPath(chunk: ChunkSummary, i: number, ps: PathState): void 
   chunk.taxesReal.set(one[PATH_SCALAR.TAXES_REAL]!, i);
   chunk.spendReal.set(one[PATH_SCALAR.SPEND_REAL]!, i);
   chunk.deferredReal.set(one[PATH_SCALAR.END_DEFERRED_REAL]!, i);
+  chunk.irmaaReal.set(one[PATH_SCALAR.IRMAA_REAL]!, i);
+  chunk.acaNetReal.set(one[PATH_SCALAR.ACA_NET_REAL]!, i);
+  chunk.stateTaxReal.set(one[PATH_SCALAR.STATE_TAX_REAL]!, i);
   chunk.notConvergedYears[i] = ps.notConvergedYears;
+  chunk.belowPovertyYears[i] = ps.belowPovertyYears;
   chunk.conversionsSkipped[i] = ps.conversionsSkipped;
   chunk.totalReal.set(ps.totalReal, i * Y);
   chunk.totalNominal.set(ps.totalNominal, i * Y);
@@ -235,7 +249,11 @@ export function addChunk(summary: RunSummary, chunk: ChunkSummary): void {
   summary.taxesReal.set(chunk.taxesReal, o);
   summary.spendReal.set(chunk.spendReal, o);
   summary.deferredReal.set(chunk.deferredReal, o);
+  summary.irmaaReal.set(chunk.irmaaReal, o);
+  summary.acaNetReal.set(chunk.acaNetReal, o);
+  summary.stateTaxReal.set(chunk.stateTaxReal, o);
   summary.notConvergedYears.set(chunk.notConvergedYears, o);
+  summary.belowPovertyYears.set(chunk.belowPovertyYears, o);
   summary.conversionsSkipped.set(chunk.conversionsSkipped, o);
   summary.totalReal.set(chunk.totalReal, o * Y);
   summary.totalNominal.set(chunk.totalNominal, o * Y);
@@ -283,6 +301,8 @@ export interface EngineResult {
   readonly lifetimeSpendingRealCents: BigInt64Array;
   /** The pre-tax and HSA part of each path's ending wealth, today's cents. */
   readonly endingDeferredRealCents: BigInt64Array;
+  /** Each path's lifetime charges beside federal tax (Phase 5 charges.md §10.3), today's cents. */
+  readonly lifetimeChargesRealCents: BigInt64Array;
   /** Path indices from worst to best (the shared `rankPaths`, C9). */
   readonly order: Uint32Array;
   /** 101 entries: `[p]` is the path at percentile p (`[0]` the worst, `[100]` the best). */
@@ -306,6 +326,8 @@ export interface EngineResult {
   readonly failureYearCounts: readonly number[];
   readonly lifetimeTaxesRealMedian: Cents;
   readonly lifetimeSpendingRealMedian: Cents;
+  /** Medians of the lifetime charges, each series on its own: the parts need not add up to the total. */
+  readonly lifetimeChargesRealMedian: { readonly irmaa: Cents; readonly marketplaceNet: Cents; readonly stateTax: Cents; readonly total: Cents };
   /** The median lifetime shortfall of the failed paths; null when none failed. */
   readonly shortfallRealMedianOfFailures: Cents | null;
   readonly digest: string;
@@ -438,6 +460,8 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
   const lifetimeTaxRealCents = new BigInt64Array(N);
   const lifetimeSpendingRealCents = new BigInt64Array(N);
   const endingDeferredRealCents = new BigInt64Array(N);
+  const lifetimeChargesRealCents = new BigInt64Array(N);
+  const charges = new Float64Array(N);
   const heirTaxBp = run.input.settings.wealth.heirTaxBp;
   const heirTax = heirTaxBp / 10_000;
   const afterTax = new Float64Array(N);
@@ -449,6 +473,8 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
   let notConvergedPaths = 0;
   let skipped = 0;
   let skippedPaths = 0;
+  let belowPovertyYears = 0;
+  let belowPovertyPaths = 0;
   let meanSum = 0;
   const failureYearCounts = new Array<number>(Y).fill(0);
   for (let i = 0; i < N; i++) {
@@ -456,6 +482,8 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     lifetimeTaxRealCents[i] = seriesCents(summary.taxesReal[i]!, "lifetime tax", i);
     lifetimeSpendingRealCents[i] = seriesCents(summary.spendReal[i]!, "lifetime spending", i);
     endingDeferredRealCents[i] = seriesCents(summary.deferredReal[i]!, "pre-tax ending wealth", i);
+    charges[i] = summary.irmaaReal[i]! + summary.acaNetReal[i]! + summary.stateTaxReal[i]!;
+    lifetimeChargesRealCents[i] = seriesCents(charges[i]!, "lifetime charges", i);
     afterTax[i] = afterTaxWealth(summary.endReal[i]!, summary.deferredReal[i]!, heirTax);
     afterTaxSum += afterTax[i]!;
     const f = summary.failIdx[i]!;
@@ -473,6 +501,10 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     if (summary.conversionsSkipped[i]! > 0) {
       skipped += summary.conversionsSkipped[i]!;
       skippedPaths++;
+    }
+    if (summary.belowPovertyYears[i]! > 0) {
+      belowPovertyYears += summary.belowPovertyYears[i]!;
+      belowPovertyPaths++;
     }
   }
 
@@ -502,6 +534,7 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
   };
   const lifetimeTaxesRealMedian = median(summary.taxesReal);
   const lifetimeSpendingRealMedian = median(summary.spendReal);
+  const lifetimeChargesRealMedian = { irmaa: median(summary.irmaaReal), marketplaceNet: median(summary.acaNetReal), stateTax: median(summary.stateTaxReal), total: median(charges) };
   let shortfallRealMedianOfFailures: Cents | null = null;
   if (failures > 0) {
     let m = 0;
@@ -545,6 +578,12 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
       message: `${plural(skipped, "scheduled Roth conversion was", "scheduled Roth conversions were")} skipped on ${grouped(skippedPaths)} of ${plural(N, "path", "paths")} because the person had died.`,
     });
   }
+  if (belowPovertyYears > 0) {
+    warnings.push({
+      code: "aca_below_poverty",
+      message: `In ${plural(belowPovertyYears, "simulated year", "simulated years")} on ${grouped(belowPovertyPaths)} of ${plural(N, "path", "paths")} a marketplace plan was paid for with an income below the poverty line, where no premium tax credit is allowed; the full premium was charged. Such a household may qualify for Medicaid, which is not modelled.`,
+    });
+  }
   const totals: WarningTotals = { warnMax: summary.warnMax, warnPaths: summary.warnPaths };
   if (summary.warnMax.length !== WN_REC) throw new RangeError("aggregate: the summary's warning totals have the wrong length");
   warnings.push(...warningMessages(run.compileWarnings, totals, N));
@@ -567,6 +606,7 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     lifetimeTaxRealCents,
     lifetimeSpendingRealCents,
     endingDeferredRealCents,
+    lifetimeChargesRealCents,
     order,
     percentilePathIndex,
     endingWealthRealQuantiles,
@@ -583,6 +623,7 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
     failureYearCounts,
     lifetimeTaxesRealMedian,
     lifetimeSpendingRealMedian,
+    lifetimeChargesRealMedian,
     shortfallRealMedianOfFailures,
     digest: digest(summary.endNominal, summary.failIdx),
     warnings,
