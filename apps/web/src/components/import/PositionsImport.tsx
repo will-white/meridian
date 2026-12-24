@@ -332,7 +332,7 @@ function PositionsImportEditor({ accounts, connections }: { accounts: readonly A
             </details>
           )}
           <div className="row wrap imp-commit">
-            <label className="inline" title={balanceDefault ? "This account has no SimpleFIN feed: the balance comes from the positions (or the statement total)" : "The SimpleFIN balance stays unless you ask"}>
+            <label className="inline" title={balanceDefault ? "This account has no SimpleFIN feed: the balance comes from the positions (or the statement total)" : p.errors.length > 0 ? "Some rows could not be read, so the positions may not add up to the account's value" : "The SimpleFIN balance stays unless you ask"}>
               <input type="checkbox" checked={willSetBalance} onChange={(e) => setSetBalance(e.target.checked)} /> also set the account balance
             </label>
             <label className="inline">
@@ -341,6 +341,11 @@ function PositionsImportEditor({ accounts, connections }: { accounts: readonly A
             </label>
             {!totalValid && <span className="error small">not a dollar amount</span>}
           </div>
+          {willSetBalance && p.errors.length > 0 && statementTotalCents === null && (
+            <p className="imp-bar imp-bar-warn">
+              {p.errors.length} row{p.errors.length === 1 ? "" : "s"} could not be read: {money(p.totalValueCents)} may be less than the account holds. Enter the statement total, or leave the balance out.
+            </p>
+          )}
           <div className="row wrap imp-commit">
             <label className="inline">
               <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} /> save this mapping for

@@ -143,6 +143,22 @@ describe.skipIf(!TEST_DATABASE_URL)("positions and trades CSV import routes", ()
     expect(checking.json().code).toBe("not_investment_account");
   });
 
+  it("reads a Schwab-style file: title line, cash row without a quantity, totals row (gate finding F4)", async () => {
+    const head = ['"Positions for account Individual ...123 as of 04:00 PM ET, 2026/10/13"', "", '"Symbol","Description","Qty (Quantity)","Price","Mkt Val (Market Value)","Cost Basis"', '"VTI","VANGUARD TOTAL STOCK MARKET ETF","100","330.00","$33,000.00","$25,000.00"'];
+    const cash = '"Cash & Cash Investments","--","--","--","$1,000.00","--"';
+    const total = '"Positions Total","--","--","--","$34,000.00","$25,000.00"';
+    const p = await previewPositions({ csvText: [...head, cash, total].join("\n"), accountId: X, asOfDate: "2026-10-13" });
+    // 33,000.00 of VTI + 1,000.00 of cash = the file's own total.
+    expect(p).toMatchObject({ totalValueCents: "3400000", errors: [], setBalanceDefault: true });
+    expect(p.headers[0]).toBe("Symbol");
+    expect(p.positions.map((x) => x.security.isCash)).toEqual([false, true]);
+
+    // A row that has a value and cannot be read: the balance is not recorded unless the owner asks.
+    const broken = await previewPositions({ csvText: [...head, '"ABC","ABC CORP","ten","1.00","$1,000.00","--"', total].join("\n"), accountId: X, asOfDate: "2026-10-13" });
+    expect(broken).toMatchObject({ totalValueCents: "3300000", setBalanceDefault: false });
+    expect(broken.errors).toHaveLength(1);
+  });
+
   it("asks for the statement date instead of refusing a file that has none", async () => {
     const securities = await securityCount();
     // The Fidelity-style file has no date column: the preview answers with what it read and the mapping it guessed.

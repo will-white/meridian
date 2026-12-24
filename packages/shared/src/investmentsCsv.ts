@@ -47,7 +47,8 @@ export class CsvImportError extends Error {
   }
 }
 
-const TOTALS_RE = /^(TOTAL|ACCOUNT TOTAL|GRAND TOTAL)\b/;
+/** A totals line, but not a fund whose name starts with the word ("TOTAL STOCK MARKET INDEX", "TOTAL RETURN BOND"). */
+const TOTALS_RE = /^(?:(?:ACCOUNT|GRAND|POSITIONS|PORTFOLIO) TOTALS?\b|TOTALS?\b(?! (?:U\.?S\.? )?(?:STOCK|BOND|INTL|INTERNATIONAL|WORLD|RETURN|MARKET(?! VALUE))\b))/;
 const PENDING_RE = /^PENDING ACTIVITY/;
 
 function resolveColumn(ref: ColumnRef, headers: readonly string[] | undefined): number {
@@ -59,8 +60,18 @@ function resolveColumn(ref: ColumnRef, headers: readonly string[] | undefined): 
   return idx;
 }
 
+/** How brokerage exports write "nothing here" (Schwab's "--" and "N/A"): read as an empty cell. */
+const EMPTY_CELL_RE = /^(?:[-\u2013\u2014]{1,3}|N\/A)$/i;
+
 function cell(row: readonly string[], col: number | undefined): string {
-  return col === undefined ? "" : (row[col] ?? "").trim();
+  if (col === undefined) return "";
+  const text = rawCell(row, col);
+  return EMPTY_CELL_RE.test(text) ? "" : text;
+}
+
+/** The cell as written: a date cell keeps its text, so the error names what the file says. */
+function rawCell(row: readonly string[], col: number): string {
+  return (row[col] ?? "").trim();
 }
 
 function isBlankRow(row: readonly string[]): boolean {
@@ -107,6 +118,29 @@ function splitRows(rows: readonly string[][], mapping: { hasHeader: boolean; ski
   const headers = mapping.hasHeader ? body[0] : undefined;
   const data = mapping.hasHeader ? body.slice(1) : body;
   return { headers, data, offset: mapping.skipRows + (mapping.hasHeader ? 1 : 0) };
+}
+
+/** How far below the top of a file its header row is looked for. */
+const MAX_TITLE_LINES = 10;
+
+/**
+ * The guessed mapping of a file whose header may stand below title lines ("Positions for account
+ * ... as of ...", as Schwab writes them): the first row is tried as before; a later one only when
+ * every row above it is a title line (at most two filled cells) and it holds no number itself, so
+ * a data row is never taken for a header. The lines above become the mapping's `skipRows`.
+ */
+export function guessBelowTitleLines<M extends { skipRows?: number | undefined }>(
+  rows: readonly string[][],
+  guess: (headers: readonly string[], samples: readonly string[][]) => M | undefined,
+): M | undefined {
+  for (let i = 0; i <= MAX_TITLE_LINES && i < rows.length; i++) {
+    const row = rows[i]!;
+    const looksLikeHeader = i === 0 || row.every((c) => parseLooseDecimal(c.trim()) === undefined);
+    const mapping = looksLikeHeader ? guess(row, rows.slice(i + 1, i + 6)) : undefined;
+    if (mapping) return i === 0 ? mapping : { ...mapping, skipRows: i };
+    if (row.filter((c) => c.trim() !== "").length > 2) return undefined;
+  }
+  return undefined;
 }
 
 /** A loosely formatted decimal cell: undefined when blank, `null` when non-blank but unreadable. */
@@ -281,7 +315,7 @@ export function readPositionsCsvRows(rows: readonly string[][], mappingInput: Po
     }
 
     if (dateCol !== undefined && dateFormat !== undefined) {
-      const dateText = cell(row, dateCol);
+      const dateText = rawCell(row, dateCol);
       const date = parseCsvDate(dateText, dateFormat);
       if (!date) {
         errors.push({ rowIndex, code: "unreadable_date", message: `Unreadable date "${sanitizeText(dateText, 50)}"` });
@@ -684,7 +718,7 @@ export async function mapTradesCsvRows(rows: readonly string[][], mappingInput: 
     const rowIndex = i + offset;
     if (isBlankRow(row)) continue;
 
-    const dateText = cell(row, dateCol);
+    const dateText = rawCell(row, dateCol);
     const date = parseCsvDate(dateText, mapping.date.format);
     if (date) {
       if (firstDate === undefined) firstDate = date;

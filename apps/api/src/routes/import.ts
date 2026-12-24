@@ -57,6 +57,7 @@ import {
   formatCents,
   guessCsvMapping,
   previewCells,
+  guessBelowTitleLines,
   guessPositionsMapping,
   guessTradesMapping,
   ImportResult,
@@ -989,8 +990,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     const acct = await loadInvestmentAccount(app.db, b.accountId);
     let mapping: PositionsCsvMappingInput | undefined = b.mapping;
     if (!mapping && b.profileId) mapping = await loadMappingProfile(b.profileId, "positions", PositionsCsvMapping);
-    const headers = previewCells([rows[0]!])[0]!;
-    if (!mapping) mapping = guessPositionsMapping(headers, rows.slice(1, 6));
+    if (!mapping) mapping = guessBelowTitleLines(previewCells(rows.slice(0, 20)), guessPositionsMapping);
+    // The header the mapping reads by: below the title lines it skips.
+    const headers = previewCells([rows[mapping?.skipRows ?? 0] ?? rows[0]!])[0]!;
     const sampleRows = previewCells(rows.slice(0, 6));
     /** What can be said before there is anything to list: no mapping could be guessed, or the file gives no date. */
     const nothingListed = {
@@ -1051,7 +1053,8 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       knownBalanceCents: knownBalanceCents === null ? null : knownBalanceCents.toString(),
       differenceCents: differenceCents === null ? null : differenceCents.toString(),
       matchesToDollar: differenceCents === null ? null : matchesToDollar(differenceCents),
-      setBalanceDefault: !acct.simplefinFed,
+      // Positions that leave out a row they could not read do not add up to the account's value (gate finding F4).
+      setBalanceDefault: !acct.simplefinFed && mapped.errors.length === 0,
       filterValues: mapped.filterValues,
       pendingActivityCents: mapped.pendingActivityCents.toString(),
       snapshotExists: snapshot !== undefined,
@@ -1096,7 +1099,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
           positions: mapped.positions,
           choices: b.choices,
           importLogId: logId,
-          setBalance: b.setBalance,
+          setBalance: b.setBalance ?? (mapped.errors.length > 0 && b.statementTotalCents === undefined ? false : undefined),
           statementTotalCents: b.statementTotalCents === undefined ? undefined : BigInt(b.statementTotalCents),
           today,
           ctx: auditContext(request),
@@ -1124,8 +1127,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     const acct = await loadInvestmentAccount(app.db, b.accountId);
     let mapping: TradesCsvMappingInput | undefined = b.mapping;
     if (!mapping && b.profileId) mapping = await loadMappingProfile(b.profileId, "trades", TradesCsvMapping);
-    const headers = previewCells([rows[0]!])[0]!;
-    if (!mapping) mapping = guessTradesMapping(headers, rows.slice(1, 6));
+    if (!mapping) mapping = guessBelowTitleLines(previewCells(rows.slice(0, 20)), guessTradesMapping);
+    // The header the mapping reads by: below the title lines it skips.
+    const headers = previewCells([rows[mapping?.skipRows ?? 0] ?? rows[0]!])[0]!;
     const sampleRows = previewCells(rows.slice(0, 6));
     if (!mapping) {
       return { headers, sampleRows, mapping: null, rowOrder: null, trades: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, changedCount: 0, userEditedCount: 0, actionsFound: [], unknownActions: 0, filterValues: [], errors: [], skipped: [] };

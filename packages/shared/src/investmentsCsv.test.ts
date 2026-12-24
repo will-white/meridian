@@ -6,6 +6,7 @@ import {
   actionKey,
   classifyTradeAction,
   CsvImportError,
+  guessBelowTitleLines,
   guessPositionsMapping,
   guessTradesMapping,
   mapPositionsCsvRows,
@@ -92,7 +93,8 @@ describe("mapPositionsCsvRows", () => {
       valueCents: 15_025n,
       costBasisCents: null,
       isCash: false,
-      warnings: ["cost_unreadable"],
+      // "--" is how the export writes "no cost basis": nothing to warn about (gate finding F4).
+      warnings: [],
     });
     expect(result.skipped).toEqual([
       { rowIndex: 4, reason: "pending_activity" },
@@ -739,5 +741,70 @@ describe("guessTradesMapping and the Fidelity-shaped file", () => {
     expect(result.unknownActions).toBe(0);
     expect(result.skipped[0]).toEqual({ rowIndex: 1, reason: "skip", text: "JOURNALED SPP PURCHASE CREDIT (Cash)" });
     expect(result.actionsFound.find((a) => a.key.startsWith("journaled"))).toMatchObject({ kind: "skip", fromProfile: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Schwab's layout (gate finding F4): a title line, a blank line, "--" for nothing, a cash row
+// without a quantity and "Positions Total". Written after the published layout, not a real export.
+// ---------------------------------------------------------------------------
+
+const SCHWAB_POSITIONS = `"Positions for account Individual ...123 as of 04:00 PM ET, 2026/12/23"
+
+"Symbol","Description","Qty (Quantity)","Price","Mkt Val (Market Value)","Cost Basis","Reinvest?","Security Type"
+"VTI","VANGUARD TOTAL STOCK MARKET ETF","100","330.00","$33,000.00","$25,000.00","Yes","ETFs & Closed End Funds"
+"Cash & Cash Investments","--","--","--","$1,000.00","--","--","Cash and Money Market"
+"Positions Total","--","--","--","$34,000.00","$25,000.00","--","--"
+`;
+
+describe("a Schwab positions file (F4)", () => {
+  const rows = parseCsv(SCHWAB_POSITIONS);
+
+  it("finds the header below the title line", () => {
+    const mapping = guessBelowTitleLines(rows, guessPositionsMapping)!;
+    expect(rows[mapping.skipRows!]![0]).toBe("Symbol");
+    expect(mapping).toMatchObject({ symbol: { column: "Symbol" }, name: { column: "Description" }, quantity: { column: "Qty (Quantity)" }, price: { column: "Price" }, value: { column: "Mkt Val (Market Value)" }, costBasis: { column: "Cost Basis" } });
+  });
+
+  it("reads the cash row and skips the totals row: 33,000.00 + 1,000.00 = the file's 34,000.00", () => {
+    const read = mapPositionsCsvRows(rows, guessBelowTitleLines(rows, guessPositionsMapping)!, { asOfDate: "2026-12-23" });
+    expect(read.errors).toEqual([]);
+    expect(read.positions.map((p) => [p.ticker, p.isCash, p.valueCents, p.costBasisCents])).toEqual([
+      ["VTI", false, 3_300_000n, 2_500_000n],
+      [null, true, 100_000n, null],
+    ]);
+    expect(read.skipped.map((s) => s.reason)).toEqual(["totals_row"]);
+  });
+
+  it("does not take a data row, or a row under a wide unreadable one, for a header", () => {
+    expect(guessBelowTitleLines([["Holdings"], ["Security Value Fund", "Value 12", "12.00"]], guessPositionsMapping)).toBeUndefined();
+    expect(guessBelowTitleLines([["a", "b", "c"], ["Symbol", "Market Value", "Quantity"]], guessPositionsMapping)).toBeUndefined();
+  });
+
+  it("does not skip a fund whose name starts with Total", () => {
+    const file = [
+      ["Fund name", "Value"],
+      ["Total Stock Market Index", "$500.00"],
+      ["Total International Stock", "$300.00"],
+      ["Total Market Value", "$800.00"],
+      ["Total", "$800.00"],
+    ];
+    const read = mapPositionsCsvRows(file, guessPositionsMapping(file[0]!, file.slice(1))!, { asOfDate: "2026-12-23" });
+    expect(read.positions.map((p) => p.valueCents)).toEqual([50_000n, 30_000n]);
+    expect(read.skipped).toHaveLength(2);
+  });
+
+  it("reads -- and N/A as empty in a trade file", async () => {
+    const file = [
+      ["Date", "Action", "Symbol", "Description", "Quantity", "Price", "Fees & Comm", "Amount"],
+      ["12/01/2026", "Qualified Dividend", "VTI", "VANGUARD TOTAL STOCK MARKET ETF", "--", "N/A", "--", "$12.34"],
+      ["12/02/2026", "Buy", "VTI", "VANGUARD TOTAL STOCK MARKET ETF", "2", "$330.00", "--", "-$660.00"],
+    ];
+    const read = await mapTradesCsvRows(file, guessTradesMapping(file[0]!, file.slice(1))!);
+    expect(read.errors).toEqual([]);
+    expect(read.trades.map((t) => [t.type, t.quantity, t.amountCents, t.feeCents])).toEqual([
+      ["dividend", null, 1_234n, 0n],
+      ["buy", 200_000_000n, -66_000n, 0n],
+    ]);
   });
 });
