@@ -1,4 +1,4 @@
-import type { AccountView, CsvImportHistoryItem, LinkFeedAccountResult, TransactionView, TransferCandidateView, UndoImportResult } from "@meridian/shared";
+import type { AccountView, CsvImportHistoryItem, ImportHistoryItem, ImportLogKind, LinkFeedAccountResult, TransactionView, TransferCandidateView, UndoImportResponse, UndoImportResult } from "@meridian/shared";
 import { money, shortDate } from "./format.js";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -23,8 +23,9 @@ export function candidateLabel(c: TransferCandidateView): string {
 }
 
 /** The register's line after an import is undone. */
-export function undoResultText(r: UndoImportResult): string {
-  return `Import undone: ${plural(r.removed, "row", "rows")} removed${r.forgotten > 0 ? `, ${plural(r.forgotten, "duplicate", "duplicates")} forgotten` : ""}. The file can be imported again.`;
+export function undoResultText(r: UndoImportResult & Partial<Pick<UndoImportResponse, "positionsRestored" | "balanceRestored">>): string {
+  const back = r.positionsRestored ? ", the day's positions put back as they were" : r.balanceRestored ? ", the day's balance put back as it was" : "";
+  return `Import undone: ${plural(r.removed, "row", "rows")} removed${r.forgotten > 0 ? `, ${plural(r.forgotten, "duplicate", "duplicates")} forgotten` : ""}${back}. The file can be imported again.`;
 }
 
 /**
@@ -55,16 +56,24 @@ export function linkResultText(r: LinkFeedAccountResult): string {
   return `Linked: ${parts.join(", ")}.`;
 }
 
+/** How an import other than a bank CSV is named in the history. */
+const IMPORT_KIND_LABELS: Partial<Record<ImportLogKind, string>> = { ofx: "OFX / QFX", "csv.trades": "trade history", "csv.positions": "positions" };
+
 /**
- * One past bank import on the Import page (audit a5-ingest-transfers, second round): when, into
- * which account, what it did, the saved mapping it used, and whether it failed or was undone.
+ * One past import on the Import page (audit a5-ingest-transfers, second round; Phase 6: every kind
+ * of file): when, into which account, what it did, the saved mapping it used, and whether it
+ * failed or was undone.
  */
-export function importHistoryLine(h: CsvImportHistoryItem): string {
+export function importHistoryLine(h: CsvImportHistoryItem & Partial<Pick<ImportHistoryItem, "kind" | "positionsDate">>): string {
   const at = new Date(h.startedAt);
   const pad = (n: number) => String(n).padStart(2, "0");
   // The time tells two imports of one day apart.
   const when = Number.isNaN(at.getTime()) ? shortDate(h.startedAt) : `${shortDate(h.startedAt)} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  const parts = [when, h.accountName ?? "an account no longer here", `${plural(h.rowsRead, "row", "rows")}: ${h.created} added, ${h.duplicates} already there`];
+  const parts = [when, h.accountName ?? "an account no longer here"];
+  const label = h.kind && IMPORT_KIND_LABELS[h.kind];
+  if (label) parts.push(label);
+  parts.push(h.kind === "csv.positions" ? plural(h.rowsRead, "row", "rows") : `${plural(h.rowsRead, "row", "rows")}: ${h.created} added, ${h.duplicates} already there`);
+  if (h.positionsDate) parts.push(`positions of ${shortDate(h.positionsDate)}`);
   if (h.profileName) parts.push(`mapping ${h.profileName}`);
   if (h.status === "error") parts.push("failed");
   if (h.undoneAt) parts.push(`undone ${shortDate(h.undoneAt)}`);

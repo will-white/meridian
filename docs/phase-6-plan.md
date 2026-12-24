@@ -136,6 +136,28 @@ One section per lane; each lane writes only in its own.
 
 ### Lane O
 
+**O1, parser.** As designed in §2.1 to §2.7, in `packages/shared/src/ofx.ts`. Two more error codes: `not_ofx` (no `<OFX>` element) and `unsupported_security`. Position rows are numbered after the transactions, so that a choice names one row of the statement.
+
+**O2, bank and card rows.** As designed in §2.5 and §2.6. Also:
+
+- A probable duplicate is also looked for among feed and manual rows, within 5 days and only when the texts are strongly similar.
+- Corrections are listed and never applied.
+- `stats.ofxKey` is the hash of the statement's account; no account number is in `stats`. The raw file in `import_log` holds it.
+
+**O3, investments and undo.** As designed in §2.7 and §2.8. Also:
+
+- `undoImport` is in the new `importUndo.ts`. It also puts back the bank rows an import had marked as transfers and a bank balance it recorded. "Edited by hand" includes memo, basis and lot picks.
+- Not reverted by an undo: rows the import updated rather than created, and securities it created.
+- A positions CSV imported before this release has no `before`, so it cannot be undone (409 `not_undoable`).
+- An empty position list is not written: it would empty the account.
+
+**O4, routes and page.** As designed in §2.8. Also:
+
+- The preview takes an optional statement, account, `flipSigns`, `cashChoice` and choices, to compare one statement with the account chosen. The commit has two more switches: `flipBalance` (a card whose file states what is owed as positive) and `importPositions` (transactions only).
+- A security chosen for one row counts for every row that names the same security. `acceptIncomplete` is about unreadable positions only.
+- New routes for every kind of file: `POST /api/import/:id/undo` and `GET /api/import/history`. The older `/import/csv/...` ones stay. The history is below all four tabs of the page.
+- The API suite holds a viewer to 403 on preview, commit and undo. In Chromium, at 1280 px and 390 px: bank, card and investment files, the cash question, both refusals, the question before another account, undo from the result and from the history with an edited row; no sideways scroll and no console error but the refused requests' own.
+
 ### Lane I
 
 **I1, restore check.** As designed in §4.1. Also:

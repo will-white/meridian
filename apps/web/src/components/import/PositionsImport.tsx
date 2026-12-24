@@ -22,6 +22,7 @@ import { localToday } from "../../lib/plan.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { PositionsMappingEditor } from "./PositionsMappingEditor.js";
+import { IMPORT_HISTORY_KEY } from "./ImportHistory.js";
 import { nextFileKey, PREVIEW_KEY } from "./previewQuery.js";
 import { SecurityChoiceCell } from "./SecurityChoiceCell.js";
 import { useCsvPreview } from "./useCsvPreview.js";
@@ -85,6 +86,7 @@ function PositionsImportEditor({ accounts, connections }: { accounts: readonly A
       void qc.invalidateQueries({ queryKey: ["connections"] });
       void qc.invalidateQueries({ queryKey: ["snapshots"] });
       void qc.invalidateQueries({ queryKey: ["prices"] });
+      void qc.invalidateQueries({ queryKey: IMPORT_HISTORY_KEY });
       // The snapshot just stored is what the preview compares with from now on.
       void qc.invalidateQueries({ queryKey: PREVIEW_KEY });
     },

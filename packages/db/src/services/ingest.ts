@@ -469,6 +469,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     const payees = new PayeeCache(tx);
     const existing = new Map<string, TxnRow>();
     const aliased = new Set<string>();
+    const aliasedRows: string[] = [];
     for (const ids of chunk(incomingIds, 500)) {
       const rows = await tx
         .select()
@@ -476,10 +477,13 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
         .where(and(eq(transaction.accountId, options.accountId), inArray(transaction.externalId, ids)));
       for (const r of rows) existing.set(r.externalId!, r);
       const aliases = await tx
-        .select({ externalId: transactionAlias.externalId })
+        .select({ externalId: transactionAlias.externalId, transactionId: transactionAlias.transactionId })
         .from(transactionAlias)
         .where(and(eq(transactionAlias.accountId, options.accountId), inArray(transactionAlias.externalId, ids)));
-      for (const a of aliases) aliased.add(a.externalId);
+      for (const a of aliases) {
+        aliased.add(a.externalId);
+        if (a.transactionId) aliasedRows.push(a.transactionId);
+      }
     }
 
     const fresh: IncomingTransaction[] = [];
@@ -578,10 +582,12 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     // Second round (a5-ingest-transfers-01): a row a file brought or the household entered that is the same purchase as a posted
     // item replacing its pending row is folded into that row, so the purchase is one row.
     const replacing = fresh.filter((f) => replacements.has(f.externalId));
+    // An OFX file can hold ids of two schemes (its own and content ids): a row one of its ids names is that id's purchase, not another's.
+    const named = feed ? [] : [...[...existing.values()].map((r) => r.id), ...aliasedRows];
     const folds = await findSameTransactions(tx, options.accountId, options.source, replacing, { exclude: replacedIds });
     const remaining = fresh.filter((f) => !replacements.has(f.externalId));
     const sameAs = await findSameTransactions(tx, options.accountId, options.source, remaining, {
-      exclude: new Set([...replacedIds, ...[...folds.values()].map((r) => r.id)]),
+      exclude: new Set([...replacedIds, ...[...folds.values()].map((r) => r.id), ...named]),
       rekeyed,
       unlisted: unlistedPosted,
     });

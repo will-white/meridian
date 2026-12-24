@@ -15,7 +15,15 @@ import {
   HOLDING_SOURCE_RANK,
   importCsvRows,
   importLog,
-  listCsvImports,
+  findSameTrades,
+  finishTradesImport,
+  importHoldingSnapshot,
+  importOfxBankRows,
+  importTradesInTx,
+  listImports,
+  matchOfxBankRows,
+  rememberOfxAccount,
+  suggestedOfxAccounts,
   importTrades,
   investmentTxn,
   learnAliases,
@@ -23,15 +31,17 @@ import {
   PlanError,
   qtyFromDb,
   rebuildImpliedPrices,
-  replaceHoldingSnapshot,
   requestPriceRefresh,
   requestValuation,
   resolveSecurity,
   security,
   transaction,
-  undoCsvImport,
+  undoImport,
   type AuditContext,
   type DbOrTx,
+  type ImportHistoryRow,
+  type ImportTradesResult,
+  type ReplaceHoldingSnapshotResult,
   type SnapshotPosition,
 } from "@meridian/db";
 import {
@@ -50,7 +60,20 @@ import {
   guessTradesMapping,
   ImportResult,
   isCashKey,
+  ImportHistoryItem,
+  isInvestmentAccountType,
   mapCsvRows,
+  mapOfxBankRows,
+  mapOfxPositions,
+  mapOfxTrades,
+  maskedOfxAccount,
+  ofxAccountKey,
+  OfxCommitBody,
+  OfxError,
+  OfxImportResult,
+  OfxPreviewBody,
+  OfxPreviewResponse,
+  parseOfx,
   mapPositionsCsvRows,
   mapTradesCsvRows,
   matchesToDollar,
@@ -67,9 +90,17 @@ import {
   TradesImportResult,
   TradesPreviewBody,
   TradesPreviewResponse,
+  tradeSecurityKey,
+  UndoImportBody,
+  UndoImportResponse,
   UndoImportResult,
   UuidParams,
+  type AccountType,
   type CsvMappingInput,
+  type ImportRowError,
+  type OfxFile,
+  type OfxStatement,
+  type OfxStatementView,
   type Fixed8,
   type IsoDate,
   type LedgerMatchView,
@@ -129,6 +160,8 @@ const positionKey = (p: MappedPosition): SecurityKey => ({ ticker: p.ticker, cus
 const tradeKey = (t: MappedTrade): SecurityKey => ({ ticker: t.ticker, cusip: t.cusip, name: t.name });
 /** A cash transfer row names no security. */
 const isCashTrade = (t: MappedTrade): boolean => t.type === "transfer" && t.ticker === null && t.name === null && t.cusip === null;
+/** Interest on cash and account fees name no security, and the commit stores none (`upsertInvestmentTxns`). */
+const namesSecurity = (k: SecurityKey): boolean => Boolean(k.ticker || k.name || k.cusip);
 /** Rows the commit links to a ledger row (`linkToLedger`): income, fees and cash transfers. */
 const linkable = (t: MappedTrade): boolean => t.type === "dividend" || t.type === "interest" || t.type === "fee" || isCashTrade(t);
 
@@ -240,6 +273,74 @@ function toSnapshotPosition(a: PositionAggregate): SnapshotPosition {
   };
 }
 
+interface PositionsWritten {
+  result: ReplaceHoldingSnapshotResult;
+  securitiesCreated: number;
+  impliedPrices: number;
+  positions: number;
+}
+
+/** The positions of a file as the account's set of one day (§3.7): securities resolved or created, sub-lots added up, implied prices rebuilt, the valuation queued. */
+async function commitPositions(
+  tx: DbOrTx,
+  o: { accountId: string; asOf: IsoDate; positions: readonly MappedPosition[]; choices: readonly RowChoice[]; importLogId: string; setBalance?: boolean | undefined; statementTotalCents?: bigint | undefined; today: IsoDate; ctx: AuditContext },
+): Promise<PositionsWritten> {
+  const choices = choiceMap(o.choices);
+  const created = new Set<string>();
+  const aggregates = new Map<string, PositionAggregate>();
+  for (const p of o.positions) {
+    const resolved = await commitSecurity(tx, p, choices.get(p.rowIndex)?.security, o.ctx);
+    if (resolved.created) created.add(resolved.id);
+    aggregatePosition(aggregates, resolved.id, p);
+  }
+  const result = await importHoldingSnapshot(tx, {
+    accountId: o.accountId,
+    date: o.asOf,
+    source: "csv",
+    importLogId: o.importLogId,
+    positions: [...aggregates.values()].map(toSnapshotPosition),
+    ...(o.setBalance !== undefined ? { setBalance: o.setBalance } : {}),
+    ...(o.statementTotalCents !== undefined ? { statementTotalCents: o.statementTotalCents } : {}),
+    today: o.today,
+  });
+  const implied = await rebuildImpliedPrices(tx, { securityIds: result.securityIds, dates: [o.asOf] });
+  await requestValuation(tx, { reason: "positions", accountId: o.accountId });
+  return { result, securitiesCreated: created.size, impliedPrices: implied.written, positions: aggregates.size };
+}
+
+const positionsStats = (w: PositionsWritten): Record<string, number> => ({
+  positions: w.positions,
+  inserted: w.result.inserted,
+  updated: w.result.updated,
+  unchanged: w.result.unchanged,
+  deleted: w.result.deleted,
+  securitiesCreated: w.securitiesCreated,
+  impliedPrices: w.impliedPrices,
+  balanceWritten: w.result.balanceWritten ? 1 : 0,
+});
+
+function positionsMessage(asOf: IsoDate, { positions, result }: PositionsWritten): string {
+  const bridge = result.knownBalanceCents === null || result.differenceCents === null ? "" : ` (Bridge balance $${formatCents(result.knownBalanceCents)}, difference $${formatCents(result.differenceCents)})`;
+  return `Snapshot ${asOf}: ${positions} positions, $${formatCents(result.totalValueCents)}${bridge}`;
+}
+
+const tradesStats = (r: ImportTradesResult): Record<string, number> => ({
+  created: r.created,
+  updated: r.updated,
+  unchanged: r.unchanged,
+  alreadyThere: r.alreadyThere,
+  skippedEdited: r.skippedEdited,
+  linked: r.linked,
+  ledgerCreated: r.ledgerCreated,
+  ledgerSkipped: r.ledgerSkipped,
+  transfersPaired: r.transfersPaired,
+  securitiesCreated: r.securitiesCreated,
+  lotsRebuilt: r.lotsRebuilt,
+});
+
+const tradesMessage = (r: ImportTradesResult): string =>
+  `Trades: ${r.created} new, ${r.updated} updated, ${r.unchanged} unchanged, ${r.skippedEdited} edited by hand${r.alreadyThere > 0 ? `, ${r.alreadyThere} there already` : ""}`;
+
 type PositionsMapOptions = { asOfDate?: IsoDate | undefined; accountFilterValue?: string | undefined };
 
 function positionsMapOptions(opts: PositionsMapOptions): { asOfDate?: IsoDate; accountFilterValue?: string } {
@@ -311,6 +412,44 @@ function tradeChanged(t: MappedTrade, row: TradeRow, securityId: string | null):
   return row.rawDescription !== (sanitizeText(t.rawDescription, 500) || null);
 }
 
+/** How a file's trades compare with the account: what a commit would write, link and leave. Read only. */
+async function previewTrades(db: DbOrTx, accountId: string, trades: readonly MappedTrade[], rowChoices: readonly RowChoice[], cache: Map<string, PreviewSecurityRef>) {
+  const existing = await existingTradeRows(db, accountId, trades.map((t) => t.externalId));
+  const linkedDates = await ledgerDates(db, [...existing.values()].map((row) => row.ledgerTransactionId).filter((id): id is string => id !== null));
+  const choices = choiceMap(rowChoices);
+  // Indexed by position in `trades`: a combined reinvest row yields two trades with one rowIndex.
+  const contexts: Array<{ security: PreviewSecurityRef | null; stored: TradeRow | undefined; changed: boolean; userEdited: boolean; duplicate: boolean }> = [];
+  for (const t of trades) {
+    const sec = isCashTrade(t) || !namesSecurity(t) ? null : await previewRef(db, tradeKey(t), choices.get(t.rowIndex)?.security, cache);
+    const stored = existing.get(t.externalId);
+    const userEdited = stored?.userEdited ?? false;
+    contexts.push({ security: sec, stored, changed: stored !== undefined && !userEdited && tradeChanged(t, stored, sec?.id ?? null), userEdited, duplicate: stored !== undefined });
+  }
+  // Rows the account has from another kind of file, or by hand (Phase 6). A security that is not in the database has no rows.
+  const open = trades.flatMap((t, i) => (contexts[i]!.stored === undefined && (contexts[i]!.security === null || contexts[i]!.security!.id !== null) ? [{ ...t, securityId: contexts[i]!.security?.id ?? null }] : []));
+  const same = await findSameTrades(db, accountId, open, new Set([...existing.values()].map((r) => r.id)));
+  const candidates: LinkItem[] = [];
+  trades.forEach((t, index) => {
+    const c = contexts[index]!;
+    if (same.has(t.externalId)) c.duplicate = true;
+    if (!c.duplicate && linkable(t)) candidates.push({ index, date: t.date, amountCents: t.amountCents });
+  });
+  const matches = await previewLedgerMatches(db, accountId, candidates);
+  const views = trades.map((t, index) => {
+    const c = contexts[index]!;
+    const storedLink = c.stored?.ledgerTransactionId ?? null;
+    const storedDate = storedLink === null ? undefined : linkedDates.get(storedLink);
+    const ledgerMatch = c.stored ? (storedLink !== null && storedDate !== undefined ? { ledgerTransactionId: storedLink, date: storedDate } : null) : (matches.get(index) ?? null);
+    return toMappedTradeView(t, { security: c.security, duplicate: c.duplicate, changed: c.changed, userEdited: c.userEdited, ledgerMatch });
+  });
+  return {
+    views,
+    duplicateCount: contexts.filter((c) => c.duplicate).length,
+    changedCount: contexts.filter((c) => c.changed).length,
+    userEditedCount: contexts.filter((c) => c.stored !== undefined && c.userEdited).length,
+  };
+}
+
 async function ledgerDates(db: DbOrTx, ids: readonly string[]): Promise<Map<string, IsoDate>> {
   if (ids.length === 0) return new Map();
   const rows = await db.select({ id: transaction.id, date: transaction.date }).from(transaction).where(inArray(transaction.id, [...ids]));
@@ -367,6 +506,163 @@ async function previewLedgerMatches(db: DbOrTx, accountId: string, items: readon
     out.set(item.index, { ledgerTransactionId: best.id, date: best.date });
   }
   return out;
+}
+
+const toHistoryItem = (h: ImportHistoryRow) => ({
+  id: h.id,
+  startedAt: h.startedAt.toISOString(),
+  status: h.status,
+  accountId: h.accountId,
+  accountName: h.accountName,
+  profileName: h.profileName,
+  rowsRead: h.rowsRead,
+  created: h.created,
+  duplicates: h.duplicates,
+  rowsHeld: h.rowsHeld,
+  undoneAt: h.undoneAt ? h.undoneAt.toISOString() : null,
+  canUndo: h.status === "ok" && h.undoneAt === null && h.undoable,
+});
+
+// ---- Phase 6: OFX and QFX files (docs/design/phase-6/polish.md §2) ----
+
+/** Rows of each list a preview shows. */
+const OFX_PREVIEW_ROWS = 200;
+
+function readOfx(fileBase64: string): OfxFile {
+  try {
+    return parseOfx(new Uint8Array(Buffer.from(fileBase64, "base64")));
+  } catch (err) {
+    if (err instanceof OfxError) throw badRequest(err.message, err.code);
+    throw err;
+  }
+}
+
+interface OfxAccount {
+  id: string;
+  type: AccountType;
+  /** Its balance is the feed's. */
+  fed: boolean;
+}
+
+async function ofxAccount(db: DbOrTx, id: string): Promise<OfxAccount> {
+  const [row] = await db.select({ id: account.id, name: account.name, type: account.type, connectionId: account.connectionId }).from(account).where(eq(account.id, id));
+  if (!row) throw notFound("Account not found");
+  return { id: row.id, type: row.type, fed: row.connectionId !== null };
+}
+
+/** Investment statements go to accounts that hold securities, bank and card statements to the others. */
+const fitsAccount = (s: OfxStatement, acct: OfxAccount): boolean => (s.kind === "investment") === isInvestmentAccountType(acct.type);
+
+function requireFit(s: OfxStatement, acct: OfxAccount): void {
+  if (!fitsAccount(s, acct)) throw badRequest(s.kind === "investment" ? "An investment statement goes into an investment account" : "A bank or card statement does not go into an investment account", "wrong_account_type");
+}
+
+/** A security chosen for one row counts for every row of the statement that names the same security. */
+function spreadChoices(choices: readonly RowChoice[], rows: ReadonlyArray<SecurityKey & { rowIndex: number }>): RowChoice[] {
+  const keyOf = new Map(rows.map((r) => [r.rowIndex, namesSecurity(r) ? tradeSecurityKey(r) : null]));
+  const chosen = new Map<string, SecurityChoice>();
+  const splits = new Map(choices.flatMap((c) => (c.split ? [[c.rowIndex, c.split] as const] : [])));
+  for (const c of choices) {
+    const key = keyOf.get(c.rowIndex);
+    if (c.security && key) chosen.set(key, c.security);
+  }
+  const out: RowChoice[] = [];
+  for (const [rowIndex, key] of keyOf) {
+    const sec = key === null ? undefined : chosen.get(key);
+    const split = splits.get(rowIndex);
+    if (sec || split) out.push({ rowIndex, ...(sec ? { security: sec } : {}), ...(split ? { split } : {}) });
+  }
+  return out;
+}
+
+type OfxOptions = Pick<z.output<typeof OfxPreviewBody>, "flipSigns" | "cashChoice" | "choices">;
+
+const ledgerRef = (r: { id: string; date: IsoDate; amountCents: bigint; rawDescription: string }) => ({ id: r.id, date: r.date, amountCents: r.amountCents.toString(), description: r.rawDescription });
+
+async function previewOfxBank(db: DbOrTx, s: OfxStatement, acct: OfxAccount | null, today: IsoDate, flipSigns: boolean) {
+  const m = await mapOfxBankRows(s, { today, flipSigns });
+  const found = acct ? await matchOfxBankRows(db, acct.id, m, s) : null;
+  const suspects = m.rows.filter((row) => found?.suspects.has(row.externalId));
+  return {
+    warnings: m.warnings,
+    errors: m.errors,
+    bank: {
+      rows: m.rows.slice(0, OFX_PREVIEW_ROWS).map((row) => ({
+        rowIndex: row.rowIndex,
+        date: row.date,
+        amountCents: row.amountCents.toString(),
+        description: row.description,
+        ...(row.memo ? { memo: row.memo } : {}),
+        externalId: row.externalId,
+        duplicate: found?.duplicates.has(row.externalId) ?? false,
+        suspect: found?.suspects.has(row.externalId) ?? false,
+        note: row.note,
+      })),
+      totalRows: m.rows.length,
+      duplicateCount: found?.duplicates.size ?? 0,
+      suspects: suspects.slice(0, OFX_PREVIEW_ROWS).map((row) => ({ rowIndex: row.rowIndex, date: row.date, amountCents: row.amountCents.toString(), description: row.description, ledger: ledgerRef(found!.suspects.get(row.externalId)!) })),
+      suspectCount: suspects.length,
+      corrections: m.corrections.slice(0, OFX_PREVIEW_ROWS).map((c) => {
+        const row = found?.corrected.get(c.correctsId);
+        return { rowIndex: c.rowIndex, date: c.date, amountCents: c.amountCents.toString(), description: c.description, action: c.action, ledger: row ? ledgerRef(row) : null };
+      }),
+      balance: m.balance ? { date: m.balance.date, amountCents: m.balance.amountCents.toString(), canRecord: acct !== null && !acct.fed } : null,
+    },
+  };
+}
+
+async function readOfxInvestment(s: OfxStatement, today: IsoDate, o: OfxOptions) {
+  const t = await mapOfxTrades(s, { today, choices: o.choices });
+  const p = mapOfxPositions(s, { today, ...(o.cashChoice ? { cashChoice: o.cashChoice } : {}) });
+  return { t, p, choices: spreadChoices(o.choices, [...t.trades, ...p.positions]) };
+}
+
+async function previewOfxInvestment(db: DbOrTx, s: OfxStatement, acct: OfxAccount | null, today: IsoDate, o: OfxOptions) {
+  const { t, p, choices } = await readOfxInvestment(s, today, o);
+  const cache = new Map<string, PreviewSecurityRef>();
+  // Without an account nothing is compared: an id no account has.
+  const compared = await previewTrades(db, acct?.id ?? "00000000-0000-0000-0000-000000000000", t.trades, choices, cache);
+  const snapshot = acct && p.asOf ? await getSnapshot(db, acct.id, p.asOf) : undefined;
+  const existingRows = new Map(snapshot?.rows.map((row) => [row.securityId, row]) ?? []);
+  const chosen = choiceMap(choices);
+  const securities = new Map<string, { rowIndex: number; rows: number; security: PreviewSecurityRef }>();
+  const note = (row: SecurityKey & { rowIndex: number }, ref: PreviewSecurityRef | null) => {
+    if (!ref || (!ref.isNew && ref.matchedBy !== "choice") || (ref.isCash && ref.matchedBy !== "choice")) return;
+    const key = tradeSecurityKey(row);
+    const seen = securities.get(key);
+    if (seen) seen.rows++;
+    else securities.set(key, { rowIndex: row.rowIndex, rows: 1, security: ref });
+  };
+  t.trades.forEach((trade, i) => note(trade, compared.views[i]!.security));
+  const positions = [];
+  for (const pos of p.positions) {
+    const ref = await previewRef(db, positionKey(pos), chosen.get(pos.rowIndex)?.security, cache);
+    note(pos, ref);
+    const existing = ref.id === null ? undefined : existingRows.get(ref.id);
+    if (positions.length < OFX_PREVIEW_ROWS) positions.push(toMappedPositionView(pos, { security: ref, existing: existing ? { quantity: existing.quantity, valueCents: existing.valueCents } : null }));
+  }
+  return {
+    warnings: [...t.warnings, ...p.warnings],
+    errors: [...t.errors, ...p.errors],
+    investment: {
+      trades: compared.views.slice(0, OFX_PREVIEW_ROWS),
+      totalTrades: t.trades.length,
+      duplicateCount: compared.duplicateCount,
+      changedCount: compared.changedCount,
+      userEditedCount: compared.userEditedCount,
+      skipped: t.skipped.slice(0, 50),
+      asOf: p.asOf,
+      positions,
+      totalPositions: p.positions.length,
+      totalValueCents: p.totalValueCents.toString(),
+      cash: { availableCents: p.cash.availableCents?.toString() ?? null, positionsCents: p.cash.positionsCents.toString(), choiceNeeded: p.cash.choiceNeeded, used: p.cash.used },
+      existingSource: snapshot?.source ?? null,
+      willReplace: snapshot === undefined || HOLDING_SOURCE_RANK.csv >= HOLDING_SOURCE_RANK[snapshot.source],
+      setBalanceDefault: acct !== null && !acct.fed,
+      incomplete: p.errors.length > 0,
+      securities: [...securities.values()],
+    },
+  };
 }
 
 export async function importRoutes(app: FastifyInstance): Promise<void> {
@@ -475,7 +771,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
    * had are forgotten, so the file can be imported again. 409 `already_undone`.
    */
   r.post("/import/csv/:id/undo", { schema: { params: UuidParams, response: { 200: UndoImportResult } } }, async (request) => {
-    const result = await undoCsvImport(app.db, request.params.id, auditContext(request));
+    const result = await undoImport(app.db, request.params.id, auditContext(request));
     await enqueueJob(app.db, "recurring.detect", { reason: "ledger" }, { dedupe: true });
     return result;
   });
@@ -485,21 +781,152 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
    * Import page can undo one after the page that made it is gone.
    */
   r.get("/import/csv/history", { schema: { response: { 200: z.array(CsvImportHistoryItem) } } }, async () => {
-    const rows = await listCsvImports(app.db, 25);
-    return rows.map((h) => ({
-      id: h.id,
-      startedAt: h.startedAt.toISOString(),
-      status: h.status,
-      accountId: h.accountId,
-      accountName: h.accountName,
-      profileName: h.profileName,
-      rowsRead: h.rowsRead,
-      created: h.created,
-      duplicates: h.duplicates,
-      rowsHeld: h.rowsHeld,
-      undoneAt: h.undoneAt ? h.undoneAt.toISOString() : null,
-      canUndo: h.status === "ok" && h.undoneAt === null,
-    }));
+    return (await listImports(app.db, 25, ["csv"])).map(toHistoryItem);
+  });
+
+  /** Phase 6: undo an import of a file, whatever its kind. 409 `edited_rows` (send `force`), `superseded`, `already_undone`. */
+  r.post("/import/:id/undo", { schema: { params: UuidParams, body: UndoImportBody, response: { 200: UndoImportResponse } } }, async (request) => {
+    const result = await undoImport(app.db, request.params.id, auditContext(request), { force: request.body.force });
+    await enqueueJob(app.db, "recurring.detect", { reason: "ledger" }, { dedupe: true });
+    return result;
+  });
+
+  /** Phase 6: the latest imports of files, whatever their kind, newest first. */
+  r.get("/import/history", { schema: { response: { 200: z.array(ImportHistoryItem) } } }, async () => {
+    return (await listImports(app.db, 25)).map((h) => ({ ...toHistoryItem(h), kind: h.kind, positionsDate: h.positionsDate }));
+  });
+
+  // ---- Phase 6: OFX and QFX files ----
+
+  /** §2.8: what a file holds, compared with an account when one is known. Nothing is written, not even the file. */
+  r.post("/import/ofx/preview", { bodyLimit: BODY_LIMIT.csvImport, schema: { body: OfxPreviewBody, response: { 200: OfxPreviewResponse } } }, async (request) => {
+    const b = request.body;
+    const today = await resolveToday(app, b.today);
+    const file = readOfx(b.fileBase64);
+    const chosen = b.statementIndex === undefined ? file.statements : file.statements.filter((s) => s.index === b.statementIndex);
+    if (chosen.length === 0) throw badRequest("The file has no such statement", "bad_statement");
+    const keys = await Promise.all(chosen.map(ofxAccountKey));
+    const suggested = await suggestedOfxAccounts(app.db, keys.filter((k): k is string => k !== null));
+    const given = b.accountId === undefined ? null : await ofxAccount(app.db, b.accountId);
+    const statements = [];
+    for (const [i, s] of chosen.entries()) {
+      const key = keys[i];
+      const hint = key ? suggested.get(key) : undefined;
+      const hinted = hint ? await ofxAccount(app.db, hint) : null;
+      const usable = hinted && fitsAccount(s, hinted) ? hinted : null;
+      const acct = given && b.statementIndex !== undefined ? given : usable;
+      if (acct) requireFit(s, acct);
+      const none = { warnings: [], errors: [] };
+      const read: { warnings: string[]; errors: ImportRowError[]; bank?: OfxStatementView["bank"]; investment?: OfxStatementView["investment"] } =
+        s.refusal !== null ? none : s.kind === "investment" ? await previewOfxInvestment(app.db, s, acct, today, b) : await previewOfxBank(app.db, s, acct, today, b.flipSigns);
+      statements.push({
+        index: s.index,
+        kind: s.kind,
+        maskedAccount: maskedOfxAccount(s.accountNumber),
+        accountType: s.accountType,
+        start: s.start,
+        end: s.end,
+        currency: s.currency,
+        refusal: s.refusal,
+        rowCount: s.rowCount,
+        warnings: [...s.warnings, ...read.warnings],
+        errors: read.errors.slice(0, 50),
+        errorCount: read.errors.length,
+        suggestedAccountId: usable?.id ?? null,
+        accountId: acct?.id ?? null,
+        bank: read.bank ?? null,
+        investment: read.investment ?? null,
+      });
+    }
+    return { institution: file.institution, warnings: file.warnings, statements };
+  });
+
+  /**
+   * §2.8: import one statement. The `import_log` row (kind `ofx`, with the file) comes first,
+   * then one transaction: bank rows with their balance, or an investment statement's trades and
+   * positions together. A failure marks the log row `error`. Each statement is undone by its log.
+   */
+  r.post("/import/ofx/commit", { bodyLimit: BODY_LIMIT.csvImport, schema: { body: OfxCommitBody, response: { 200: OfxImportResult } } }, async (request) => {
+    const b = request.body;
+    const today = await resolveToday(app, b.today);
+    const s = readOfx(b.fileBase64).statements.find((x) => x.index === b.statementIndex);
+    if (!s) throw badRequest("The file has no such statement", "bad_statement");
+    if (s.refusal) throw badRequest(s.refusal.message, s.refusal.code);
+    const acct = await ofxAccount(app.db, b.accountId);
+    requireFit(s, acct);
+    const key = await ofxAccountKey(s);
+
+    /** The log row around `write`; the statement's account is remembered once the import worked. */
+    const logged = async <T>(write: (logId: string) => Promise<{ stats: Record<string, number>; message: string; response: T }>): Promise<T> => {
+      const { today: _today, ...payload } = b;
+      const [log] = await app.db.insert(importLog).values({ kind: "ofx", rawPayload: payload }).returning({ id: importLog.id });
+      const logId = log!.id;
+      try {
+        const done = await write(logId);
+        await finishLog(logId, done.stats, done.message);
+        if (key) await rememberOfxAccount(app.db, logId, key);
+        await enqueueJob(app.db, "recurring.detect", { reason: "ledger" }, { dedupe: true });
+        return done.response;
+      } catch (err) {
+        await failLog(logId, err);
+        throw err;
+      }
+    };
+
+    if (s.kind !== "investment") {
+      const kind = s.kind;
+      const m = await mapOfxBankRows(s, { today, flipSigns: b.flipSigns });
+      const balance = b.setBalance && m.balance ? { date: m.balance.date, amountCents: b.flipBalance ? -m.balance.amountCents : m.balance.amountCents } : null;
+      if (m.rows.length === 0 && balance === null) throw badRequest("The statement has no rows that can be imported", "no_rows");
+      return logged(async (logId) => {
+        const { balanceWritten, ...result } = await importOfxBankRows(app.db, { accountId: acct.id, mapping: m, range: s, importSuspects: b.importSuspects, balance, importLogId: logId, today });
+        return {
+          stats: { ...result, balanceWritten: balanceWritten ? 1 : 0, rowsRead: m.rows.length, rowsRejected: m.errors.length, corrections: m.corrections.length },
+          message: `Statement ${s.start ?? "?"} to ${s.end ?? "?"}: ${result.created} new, ${result.duplicates} there already, ${result.suspects} under a new bank id`,
+          response: { importLogId: logId, kind, bank: { ...result, corrections: m.corrections.length, balanceWritten, importLogId: logId, errors: m.errors }, trades: null, positions: null },
+        };
+      });
+    }
+
+    const { t, p, choices } = await readOfxInvestment(s, today, b);
+    const splitMissing = t.errors.find((e) => e.code === "split_ratio_required");
+    if (splitMissing) throw badRequest(`Row ${splitMissing.rowIndex + 1}: ${splitMissing.message}`, "split_ratio_required");
+    const asOf = b.importPositions && p.positions.length > 0 ? p.asOf : null;
+    if (b.importPositions && p.errors.length > 0 && !b.acceptIncomplete) {
+      throw badRequest(`${p.errors.length} ${p.errors.length === 1 ? "position" : "positions"} cannot be imported, so the total will not match the statement; confirm to import the rest`, "incomplete");
+    }
+    if (asOf && p.cash.choiceNeeded && p.cash.used === null) throw badRequest("The statement states its cash twice, with different amounts; choose which one to use", "cash_choice_required");
+    if (t.trades.length === 0 && asOf === null) throw badRequest("The statement has no rows that can be imported", "no_rows");
+    return logged(async (logId) => {
+      const ctx = auditContext(request);
+      const input = { accountId: acct.id, trades: t.trades, source: "ofx" as const, choices, importLogId: logId, today, ctx, queuePriceRefresh: priceProviderConfigured(app), now: app.now() };
+      const written = await app.db.transaction(async (tx) => {
+        const trades = await importTradesInTx(tx, input);
+        const positions = asOf ? await commitPositions(tx, { accountId: acct.id, asOf, positions: p.positions, choices, importLogId: logId, setBalance: b.setBalance, today, ctx }) : null;
+        return { trades, positions };
+      });
+      const trades = await finishTradesImport(app.db, input, written.trades);
+      if (trades.created + trades.updated > 0) await requestValuation(app.db, { reason: "trades", accountId: acct.id });
+      if (written.positions && priceProviderConfigured(app)) await requestPriceRefresh(app.db, { reason: "holdings", now: app.now() });
+      return {
+        stats: {
+          rowsRead: t.trades.length + p.positions.length,
+          rowsRejected: t.errors.length + p.errors.length,
+          rowsSkipped: t.skipped.length,
+          ...(written.positions ? positionsStats(written.positions) : {}),
+          ...tradesStats(trades),
+          duplicates: trades.alreadyThere,
+        },
+        message: [tradesMessage(trades), ...(asOf && written.positions ? [positionsMessage(asOf, written.positions)] : [])].join("; "),
+        response: {
+          importLogId: logId,
+          kind: "investment" as const,
+          bank: null,
+          trades: { ...toTradesImportResult(logId, trades, t.errors), alreadyThere: trades.alreadyThere },
+          positions: asOf && written.positions ? toPositionsImportResult({ importLogId: logId, asOf, ...written.positions, errors: p.errors }) : null,
+        },
+      };
+    });
   });
 
   // ---- Phase 3: positions and trade-history CSV ----
@@ -639,58 +1066,33 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       .values({
         connectionId: profileId,
         kind: "csv.positions",
-        rawPayload: { csvText: b.csvText, mapping: b.mapping, asOfDate: b.asOfDate ?? null, accountFilterValue: b.accountFilterValue ?? null, choices: b.choices },
+        rawPayload: { csvText: b.csvText, mapping: b.mapping, accountId: acct.id, asOfDate: b.asOfDate ?? null, accountFilterValue: b.accountFilterValue ?? null, choices: b.choices },
       })
       .returning({ id: importLog.id });
     const logId = log!.id;
-    const ctx = auditContext(request);
-    const choices = choiceMap(b.choices);
     try {
-      const outcome = await app.db.transaction(async (tx) => {
-        const created = new Set<string>();
-        const aggregates = new Map<string, PositionAggregate>();
-        for (const p of mapped.positions) {
-          const resolved = await commitSecurity(tx, p, choices.get(p.rowIndex)?.security, ctx);
-          if (resolved.created) created.add(resolved.id);
-          aggregatePosition(aggregates, resolved.id, p);
-        }
-        const result = await replaceHoldingSnapshot(tx, {
+      const written = await app.db.transaction((tx) =>
+        commitPositions(tx, {
           accountId: acct.id,
-          date: mapped.asOf,
-          source: "csv",
+          asOf: mapped.asOf,
+          positions: mapped.positions,
+          choices: b.choices,
           importLogId: logId,
-          positions: [...aggregates.values()].map(toSnapshotPosition),
-          ...(b.setBalance !== undefined ? { setBalance: b.setBalance } : {}),
-          ...(b.statementTotalCents !== undefined ? { statementTotalCents: BigInt(b.statementTotalCents) } : {}),
+          setBalance: b.setBalance,
+          statementTotalCents: b.statementTotalCents === undefined ? undefined : BigInt(b.statementTotalCents),
           today,
-        });
-        const implied = await rebuildImpliedPrices(tx, { securityIds: result.securityIds, dates: [mapped.asOf] });
-        await requestValuation(tx, { reason: "positions", accountId: acct.id });
-        return { result, securitiesCreated: created.size, impliedPrices: implied.written, positions: aggregates.size };
-      });
-      const { result } = outcome;
-      const bridge = result.knownBalanceCents === null || result.differenceCents === null ? "" : ` (Bridge balance $${formatCents(result.knownBalanceCents)}, difference $${formatCents(result.differenceCents)})`;
+          ctx: auditContext(request),
+        }),
+      );
       await finishLog(
         logId,
-        {
-          rowsRead: dataRowCount(rows, PositionsCsvMapping.parse(b.mapping)),
-          rowsRejected: mapped.errors.length,
-          rowsSkipped: mapped.skipped.length,
-          positions: outcome.positions,
-          inserted: result.inserted,
-          updated: result.updated,
-          unchanged: result.unchanged,
-          deleted: result.deleted,
-          securitiesCreated: outcome.securitiesCreated,
-          impliedPrices: outcome.impliedPrices,
-          balanceWritten: result.balanceWritten ? 1 : 0,
-        },
-        `Snapshot ${mapped.asOf}: ${outcome.positions} positions, $${formatCents(result.totalValueCents)}${bridge}`,
+        { rowsRead: dataRowCount(rows, PositionsCsvMapping.parse(b.mapping)), rowsRejected: mapped.errors.length, rowsSkipped: mapped.skipped.length, ...positionsStats(written) },
+        positionsMessage(mapped.asOf, written),
       );
       if (profileId) await app.db.update(connection).set({ lastSyncAt: new Date(), status: "ok" }).where(eq(connection.id, profileId));
       // Every positions commit asks for the held securities' prices (§3.7 step 5); nothing is queued without a provider.
       if (priceProviderConfigured(app)) await requestPriceRefresh(app.db, { reason: "holdings", now: app.now() });
-      return toPositionsImportResult({ importLogId: logId, asOf: mapped.asOf, positions: outcome.positions, result, securitiesCreated: outcome.securitiesCreated, impliedPrices: outcome.impliedPrices, errors: mapped.errors });
+      return toPositionsImportResult({ importLogId: logId, asOf: mapped.asOf, ...written, errors: mapped.errors });
     } catch (err) {
       await failLog(logId, err);
       throw err;
@@ -712,39 +1114,17 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     }
     const parsedMapping = TradesCsvMapping.parse(mapping);
     const mapped = await mapTrades(rows, parsedMapping, b);
-    const existing = await existingTradeRows(app.db, acct.id, mapped.trades.map((t) => t.externalId));
-    const linkedDates = await ledgerDates(app.db, [...existing.values()].map((row) => row.ledgerTransactionId).filter((id): id is string => id !== null));
-    const choices = choiceMap(b.choices);
-    const cache = new Map<string, PreviewSecurityRef>();
-    // Indexed by position in `mapped.trades`: a combined reinvest row yields two trades with one rowIndex.
-    const contexts: Array<{ security: PreviewSecurityRef | null; stored: TradeRow | undefined; changed: boolean; userEdited: boolean }> = [];
-    const candidates: LinkItem[] = [];
-    for (const [index, t] of mapped.trades.entries()) {
-      const sec = isCashTrade(t) ? null : await previewRef(app.db, tradeKey(t), choices.get(t.rowIndex)?.security, cache);
-      const stored = existing.get(t.externalId);
-      const userEdited = stored?.userEdited ?? false;
-      const changed = stored !== undefined && !userEdited && tradeChanged(t, stored, sec?.id ?? null);
-      if (stored === undefined && linkable(t)) candidates.push({ index, date: t.date, amountCents: t.amountCents });
-      contexts.push({ security: sec, stored, changed, userEdited });
-    }
-    const matches = await previewLedgerMatches(app.db, acct.id, candidates);
-    const trades = mapped.trades.map((t, index) => {
-      const c = contexts[index]!;
-      const storedLink = c.stored?.ledgerTransactionId ?? null;
-      const storedDate = storedLink === null ? undefined : linkedDates.get(storedLink);
-      const ledgerMatch = c.stored ? (storedLink !== null && storedDate !== undefined ? { ledgerTransactionId: storedLink, date: storedDate } : null) : (matches.get(index) ?? null);
-      return toMappedTradeView(t, { security: c.security, duplicate: c.stored !== undefined, changed: c.changed, userEdited: c.userEdited, ledgerMatch });
-    });
+    const compared = await previewTrades(app.db, acct.id, mapped.trades, b.choices, new Map());
     return {
       headers: headerNames(headers, parsedMapping.hasHeader),
       sampleRows,
       mapping: parsedMapping,
       rowOrder: mapped.rowOrder,
-      trades: trades.slice(0, 500),
+      trades: compared.views.slice(0, 500),
       totalRows: mapped.trades.length,
-      duplicateCount: contexts.filter((c) => c.stored !== undefined).length,
-      changedCount: contexts.filter((c) => c.changed).length,
-      userEditedCount: contexts.filter((c) => c.stored !== undefined && c.userEdited).length,
+      duplicateCount: compared.duplicateCount,
+      changedCount: compared.changedCount,
+      userEditedCount: compared.userEditedCount,
       actionsFound: mapped.actionsFound.map(toActionFoundView),
       unknownActions: mapped.unknownActions,
       filterValues: mapped.filterValues,
@@ -773,7 +1153,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     const profileId = b.saveProfile ? await saveMappingProfile(b.saveProfile, "trades", b.mapping) : null;
     const [log] = await app.db
       .insert(importLog)
-      .values({ connectionId: profileId, kind: "csv.trades", rawPayload: { csvText: b.csvText, mapping: b.mapping, accountFilterValue: b.accountFilterValue ?? null, choices: b.choices } })
+      .values({ connectionId: profileId, kind: "csv.trades", rawPayload: { csvText: b.csvText, mapping: b.mapping, accountId: acct.id, accountFilterValue: b.accountFilterValue ?? null, choices: b.choices } })
       .returning({ id: importLog.id });
     const logId = log!.id;
     try {
@@ -796,18 +1176,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
           rowsRead: dataRowCount(rows, TradesCsvMapping.parse(b.mapping)),
           rowsRejected: mapped.errors.length,
           rowsSkipped: mapped.skipped.length,
-          created: result.created,
-          updated: result.updated,
-          unchanged: result.unchanged,
-          skippedEdited: result.skippedEdited,
-          linked: result.linked,
-          ledgerCreated: result.ledgerCreated,
-          ledgerSkipped: result.ledgerSkipped,
-          transfersPaired: result.transfersPaired,
-          securitiesCreated: result.securitiesCreated,
-          lotsRebuilt: result.lotsRebuilt,
+          ...tradesStats(result),
         },
-        `Trades: ${result.created} new, ${result.updated} updated, ${result.unchanged} unchanged, ${result.skippedEdited} edited by hand`,
+        tradesMessage(result),
       );
       if (profileId) await app.db.update(connection).set({ lastSyncAt: new Date(), status: "ok" }).where(eq(connection.id, profileId));
       return toTradesImportResult(logId, result, mapped.errors);

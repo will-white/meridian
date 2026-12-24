@@ -18,7 +18,8 @@ import {
   type SecurityType,
 } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
-import { account, balanceSnapshot, connection, holdingSnapshot, price, security } from "../schema/index.js";
+import { account, balanceSnapshot, connection, holdingSnapshot, importLog, price, security } from "../schema/index.js";
+import { manualBalanceProblem } from "./accounts.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { qtyFromDb, qtyToDb } from "./decimalDb.js";
 import { enqueueJob } from "./jobs.js";
@@ -679,4 +680,163 @@ export async function deleteSnapshot(db: Db, accountId: string, date: IsoDate, c
     await requestValuation(tx, { reason: "snapshot_deleted", accountId });
     return { deleted: rows.length, balanceRemoved: removedBalance.length > 0, impliedPricesRemoved: implied.removed };
   });
+}
+
+// ---- What an import replaced (Phase 6: undo of an import) ----
+
+interface StoredHolding {
+  securityId: string;
+  quantity: string | null;
+  price: string | null;
+  valueCents: string;
+  reportedCostBasisCents: string | null;
+  source: HoldingSource;
+  importLogId: string | null;
+}
+interface StoredBalance {
+  balanceCents: string;
+  availableCents: string | null;
+  source: (typeof balanceSnapshot.$inferSelect)["source"];
+}
+interface AccountDayState {
+  positions: StoredHolding[];
+  balance: StoredBalance | null;
+  account: { balanceCents: string | null; balanceDate: IsoDate | null };
+}
+
+/** `import_log.raw_payload.before` of an import that wrote a day's positions or balance: the day as it was, and as the import left it. */
+export interface ImportDayRecord {
+  date: IsoDate;
+  /** False for a bank statement's balance: the day's positions were not touched. */
+  positions: boolean;
+  was: AccountDayState;
+  left: AccountDayState;
+}
+
+async function accountDayState(tx: DbOrTx, accountId: string, date: IsoDate): Promise<AccountDayState> {
+  const rows = await tx.select().from(holdingSnapshot).where(and(eq(holdingSnapshot.accountId, accountId), eq(holdingSnapshot.date, date))).orderBy(asc(holdingSnapshot.securityId));
+  const [balance] = await tx.select().from(balanceSnapshot).where(and(eq(balanceSnapshot.accountId, accountId), eq(balanceSnapshot.date, date)));
+  const [acct] = await tx.select({ balanceCents: account.balanceCents, balanceDate: account.balanceDate }).from(account).where(eq(account.id, accountId));
+  if (!acct) throw new PlanError(404, "not_found", "Account not found");
+  return {
+    positions: rows.map((r) => ({
+      securityId: r.securityId,
+      quantity: r.quantity,
+      price: r.price,
+      valueCents: r.valueCents.toString(),
+      reportedCostBasisCents: r.reportedCostBasisCents?.toString() ?? null,
+      source: r.source,
+      importLogId: r.importLogId,
+    })),
+    balance: balance ? { balanceCents: balance.balanceCents.toString(), availableCents: balance.availableCents?.toString() ?? null, source: balance.source } : null,
+    account: { balanceCents: acct.balanceCents?.toString() ?? null, balanceDate: acct.balanceDate },
+  };
+}
+
+/** Add to what `undoImport` needs to put back (`raw_payload.before` of the import's log). */
+export async function rememberBefore(tx: DbOrTx, importLogId: string, part: Record<string, unknown>): Promise<void> {
+  await tx
+    .update(importLog)
+    .set({ rawPayload: sql`jsonb_set(coalesce(${importLog.rawPayload}, '{}'::jsonb), '{before}', coalesce(${importLog.rawPayload} -> 'before', '{}'::jsonb) || ${JSON.stringify(part)}::jsonb)` })
+    .where(eq(importLog.id, importLogId));
+}
+
+/**
+ * `replaceHoldingSnapshot` for an import that can be undone: the day's positions and balance as
+ * they were, and as this import leaves them, are kept with the file.
+ */
+export async function importHoldingSnapshot(tx: DbOrTx, input: ReplaceHoldingSnapshotInput & { importLogId: string }): Promise<ReplaceHoldingSnapshotResult> {
+  const was = isIsoDate(input.date) ? await accountDayState(tx, input.accountId, input.date) : undefined;
+  const result = await replaceHoldingSnapshot(tx, input);
+  const record: ImportDayRecord = { date: input.date, positions: true, was: was!, left: await accountDayState(tx, input.accountId, input.date) };
+  await rememberBefore(tx, input.importLogId, { day: record });
+  return result;
+}
+
+/**
+ * The balance a bank or card statement states, as the account's balance of that day (source
+ * `csv`: a balance typed by hand stays). Refused for an account with a feed (409
+ * `feed_account`), whose balance is the bank's own. Returns whether it was written.
+ */
+export async function importStatementBalance(tx: DbOrTx, input: { accountId: string; date: IsoDate; balanceCents: bigint; importLogId: string; today: IsoDate }): Promise<boolean> {
+  if (input.date > input.today) throw new PlanError(400, "future_date", `${input.date} is after today`);
+  const [acct] = await tx.select({ type: account.type, connectionId: account.connectionId, balanceDate: account.balanceDate }).from(account).where(eq(account.id, input.accountId)).for("update");
+  if (!acct) throw new PlanError(404, "not_found", "Account not found");
+  if (acct.connectionId !== null) throw new PlanError(409, "feed_account", "This account's balance comes from its bank connection");
+  const problem = manualBalanceProblem(acct.type, input.balanceCents);
+  if (problem) throw new PlanError(400, "debt_balance_positive", problem);
+  const was = await accountDayState(tx, input.accountId, input.date);
+  if (!(await writeReportedBalance(tx, input.accountId, input.date, input.balanceCents, "csv"))) return false;
+  if (acct.balanceDate === null || input.date >= acct.balanceDate) {
+    await tx.update(account).set({ balanceCents: input.balanceCents, balanceDate: input.date, updatedAt: new Date() }).where(eq(account.id, input.accountId));
+  }
+  const record: ImportDayRecord = { date: input.date, positions: false, was, left: await accountDayState(tx, input.accountId, input.date) };
+  await rememberBefore(tx, input.importLogId, { day: record });
+  return true;
+}
+
+const samePositions = (a: readonly StoredHolding[], b: readonly StoredHolding[]): boolean =>
+  a.length === b.length &&
+  a.every((x, i) => {
+    const y = b[i]!;
+    return x.securityId === y.securityId && x.quantity === y.quantity && x.price === y.price && x.valueCents === y.valueCents && x.reportedCostBasisCents === y.reportedCostBasisCents && x.source === y.source;
+  });
+
+/**
+ * Put a day's positions and balance back as they were before an import. 409 `superseded` when
+ * the positions are no longer the ones it left (a later import or edit of that day). A balance
+ * changed since is the household's or a later import's, and stays.
+ */
+export async function restoreImportDay(tx: DbOrTx, accountId: string, record: ImportDayRecord): Promise<{ positionsRestored: boolean; balanceRestored: boolean }> {
+  const now = await accountDayState(tx, accountId, record.date);
+  if (record.positions && !samePositions(now.positions, record.left.positions)) {
+    throw new PlanError(409, "superseded", `The positions of ${record.date} were changed after this import; undo the later change first`);
+  }
+  if (record.positions) {
+    await tx.delete(holdingSnapshot).where(and(eq(holdingSnapshot.accountId, accountId), eq(holdingSnapshot.date, record.date)));
+    const logIds = [...new Set(record.was.positions.flatMap((p) => (p.importLogId ? [p.importLogId] : [])))];
+    const known = new Set(logIds.length === 0 ? [] : (await tx.select({ id: importLog.id }).from(importLog).where(inArray(importLog.id, logIds))).map((l) => l.id));
+    if (record.was.positions.length > 0) {
+      await tx.insert(holdingSnapshot).values(
+        record.was.positions.map((p) => ({
+          accountId,
+          securityId: p.securityId,
+          date: record.date,
+          quantity: p.quantity,
+          price: p.price,
+          valueCents: BigInt(p.valueCents),
+          reportedCostBasisCents: p.reportedCostBasisCents === null ? null : BigInt(p.reportedCostBasisCents),
+          source: p.source,
+          importLogId: p.importLogId && known.has(p.importLogId) ? p.importLogId : null,
+        })),
+      );
+    }
+    const securityIds = [...new Set([...record.was.positions, ...record.left.positions].map((p) => p.securityId))];
+    await rebuildImpliedPrices(tx, { securityIds, dates: [record.date] });
+  }
+  const wrote = JSON.stringify(record.was.balance) !== JSON.stringify(record.left.balance);
+  const untouched = now.balance !== null && record.left.balance !== null && now.balance.balanceCents === record.left.balance.balanceCents && now.balance.source === record.left.balance.source;
+  const balanceRestored = wrote && untouched;
+  if (balanceRestored) {
+    const day = and(eq(balanceSnapshot.accountId, accountId), eq(balanceSnapshot.date, record.date));
+    const old = record.was.balance;
+    if (old === null) await tx.delete(balanceSnapshot).where(day);
+    else await tx.update(balanceSnapshot).set({ balanceCents: BigInt(old.balanceCents), availableCents: old.availableCents === null ? null : BigInt(old.availableCents), source: old.source }).where(day);
+    if (now.account.balanceDate === record.date && now.account.balanceCents === record.left.balance!.balanceCents) {
+      // The account's own balance: the latest one left, or the one it had when that is later (an account may have a balance and no row for it).
+      const [latest] = await tx
+        .select({ date: balanceSnapshot.date, balanceCents: balanceSnapshot.balanceCents })
+        .from(balanceSnapshot)
+        .where(and(eq(balanceSnapshot.accountId, accountId), ne(balanceSnapshot.source, "computed")))
+        .orderBy(desc(balanceSnapshot.date))
+        .limit(1);
+      const had = record.was.account;
+      const useLatest = latest !== undefined && (had.balanceDate === null || latest.date > had.balanceDate);
+      await tx
+        .update(account)
+        .set({ balanceCents: useLatest ? latest.balanceCents : had.balanceCents === null ? null : BigInt(had.balanceCents), balanceDate: useLatest ? latest.date : had.balanceDate, updatedAt: new Date() })
+        .where(eq(account.id, accountId));
+    }
+  }
+  return { positionsRestored: record.positions, balanceRestored };
 }

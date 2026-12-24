@@ -21,6 +21,8 @@ export const IMPORT_LOG_KINDS = [
   "csv.trades",
   "simplefin.reprocess",
   "prices.fetch",
+  // Phase 6: one statement of an OFX or QFX file
+  "ofx",
 ] as const;
 export const JOB_TYPES = [
   "simplefin.claim",
@@ -104,6 +106,7 @@ export const importLog = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     /** Raw SimpleFIN response or the CSV text, as received (a response that is not JSON as `{ notJson }`; NUL characters and unpaired surrogates, which jsonb refuses, as U+FFFD; nesting deeper than 1000 levels as a marker, audit decision 123). */
     rawPayload: jsonb("raw_payload"),
+    /** Counts. An `ofx` row also holds `ofxKey`, a text (the statement's account, hashed), written and read in SQL only (`ofxImport.ts`). */
     stats: jsonb("stats").$type<Record<string, number>>(),
     errors: jsonb("errors").$type<ConnectionError[]>().notNull().default([]),
     message: text("message"),

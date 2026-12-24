@@ -35,6 +35,8 @@ describe("a10-conformance-ledger-02: a CSV row's content id hashes the descripti
     expect(csvIdScheme("csvid:REF-1")).toBe("csvid");
     expect(csvIdScheme("csv2:abc:1")).toBe("csv2");
     expect(csvIdScheme("csv:abc")).toBe("csv");
+    expect(csvIdScheme("ofx:F1")).toBe("ofx");
+    expect(csvIdScheme("ofx0:abc")).toBe("ofx0");
     expect(csvIdScheme("T-100")).toBeUndefined();
     expect(csvIdScheme(null)).toBeUndefined();
   });

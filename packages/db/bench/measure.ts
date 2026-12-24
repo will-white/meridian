@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { addMonths } from "@meridian/shared";
 import { createTestDb } from "../src/test/db.js";
 import { importLog } from "../src/schema/index.js";
-import { getDashboard, getPlan, importCsvRows, latestBalances, listTransactions, loadCategoryActuals, netWorth, projectForHousehold, undoCsvImport } from "../src/index.js";
+import { getDashboard, getPlan, importCsvRows, latestBalances, listTransactions, loadCategoryActuals, netWorth, projectForHousehold, undoImport } from "../src/index.js";
 import { seedTenYears, TEN_YEARS_FROM, TEN_YEARS_TODAY, type TenYears } from "./seedTenYears.js";
 
 /** What docs/design/phase-6/polish.md §5 measures at ten years, against the budgets of §5.3. */
@@ -63,7 +63,7 @@ export async function measureTenYears({ runs = 7, warmUps = 2 } = {}): Promise<{
     measurements.push({ name: `import of ${IMPORT_ROWS} rows`, budgetMs: 10_000, ms: performance.now() - start });
     if (imported.created !== IMPORT_ROWS) throw new Error(`the import made ${imported.created} rows, not ${IMPORT_ROWS}`);
     start = performance.now();
-    await undoCsvImport(db, log!.id, { userId: null, batchId: "3f2504e0-4f89-41d3-9a0c-0305e82c3301" });
+    await undoImport(db, log!.id, { userId: null, batchId: "3f2504e0-4f89-41d3-9a0c-0305e82c3301" });
     measurements.push({ name: "  undo of that import", budgetMs: null, ms: performance.now() - start });
     return { counts: S.counts, measurements };
   } finally {

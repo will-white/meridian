@@ -10,6 +10,8 @@ export * from "./accounts.js";
 export * from "./sync.js";
 export * from "./jobs.js";
 export * from "./csvImport.js";
+export * from "./ofxImport.js";
+export * from "./importUndo.js";
 export * from "./queryText.js";
 export * from "./transactions.js";
 export * from "./plan.js";

@@ -154,6 +154,8 @@ export const ImportLogKind = z.enum([
   "csv.trades",
   "simplefin.reprocess",
   "prices.fetch",
+  // Phase 6
+  "ofx",
 ]);
 export type ImportLogKind = z.infer<typeof ImportLogKind>;
 
@@ -190,7 +192,7 @@ export type HoldingSource = z.infer<typeof HoldingSource>;
 export const InvestmentTxnType = z.enum(["buy", "sell", "dividend", "interest", "reinvest", "fee", "split", "transfer"]);
 export type InvestmentTxnType = z.infer<typeof InvestmentTxnType>;
 
-/** Only `csv` and `manual` are written in Phase 3; `simplefin` and `ofx` are reserved. */
+/** `csv`, `manual` and (Phase 6) `ofx` are written; `simplefin` is reserved. */
 export const InvestmentTxnSource = z.enum(["csv", "manual", "simplefin", "ofx"]);
 export type InvestmentTxnSource = z.infer<typeof InvestmentTxnSource>;
 

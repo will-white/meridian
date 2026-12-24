@@ -22,8 +22,8 @@ import type { Db, DbOrTx } from "../index.js";
 import { account, investmentTxn, security, transaction, transactionAlias } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { qtyFromDb, qtyToDb } from "./decimalDb.js";
-import { loadInvestmentAccount, type InvestmentAccountRow } from "./holdings.js";
-import { ingestTransactions, type IncomingTransaction } from "./ingest.js";
+import { loadInvestmentAccount, rememberBefore, type InvestmentAccountRow } from "./holdings.js";
+import { DUPLICATE_MAX_DAYS, ingestTransactions, type IncomingTransaction } from "./ingest.js";
 import { unfeedReinvestedDividends } from "./investmentIncome.js";
 import { enqueueJob } from "./jobs.js";
 import { lockLedger } from "./ledgerLock.js";
@@ -1041,7 +1041,7 @@ export interface ImportWarning {
 export interface UpsertInvestmentTxnsInput {
   accountId: string;
   trades: readonly MappedTrade[];
-  source?: "csv";
+  source?: "csv" | "ofx";
   importLogId?: string | null;
   /** Per-row security choices from the preview (`existing` or `create`). */
   choices?: readonly RowChoice[];
@@ -1059,6 +1059,8 @@ export interface CashRowRef {
 }
 
 export interface UpsertInvestmentTxnsResult {
+  /** Rows the account already had from another kind of file or by hand (`findSameTrades`); nothing was written for them. */
+  alreadyThere: number;
   created: number;
   updated: number;
   unchanged: number;
@@ -1098,6 +1100,65 @@ async function chooseTradeSecurity(tx: DbOrTx, choice: SecurityChoice, ctx: Audi
   return { id: created.id, created: true };
 }
 
+/** Where an investment row's id comes from. Within one kind the ids tell rows apart; between kinds the content does. */
+function tradeIdScheme(externalId: string | null): string {
+  const colon = externalId?.indexOf(":") ?? -1;
+  return colon < 0 ? "manual" : externalId!.slice(0, colon);
+}
+
+export interface SameTradeItem {
+  externalId: string;
+  date: IsoDate;
+  type: InvestmentTxnType;
+  /** Null for cash. A security not in the database yet has no row to be the same as. */
+  securityId: string | null;
+  quantity: Fixed8 | null;
+  amountCents: bigint;
+  splitNum: number | null;
+  splitDen: number | null;
+  transferDirection: TransferDirection | null;
+}
+
+/**
+ * Phase 6 (OFX design §2.7): the rows of an account that are the same trades as `items` from
+ * another kind of file, or entered by hand: equal date, type, security, quantity and amount
+ * (without its sign: two files can sign a reversal differently, an equal sign is taken first),
+ * one to one. A split is compared by its ratio, and a transfer by its direction too. `exclude`
+ * holds the rows the file names by id. Returns item external id -> row id.
+ */
+export async function findSameTrades(tx: DbOrTx, accountId: string, items: readonly SameTradeItem[], exclude: ReadonlySet<string> = new Set()): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (items.length === 0) return out;
+  const dates = items.map((i) => i.date).sort();
+  const rows = await tx
+    .select()
+    .from(investmentTxn)
+    .where(and(eq(investmentTxn.accountId, accountId), gte(investmentTxn.date, dates[0]!), lte(investmentTxn.date, dates[dates.length - 1]!)))
+    .orderBy(investmentTxn.date, investmentTxn.sequence, investmentTxn.id);
+  const abs = (v: bigint) => (v < 0n ? -v : v);
+  const keyOf = (r: Omit<SameTradeItem, "externalId">) =>
+    [r.date, r.type, r.securityId ?? "", r.type === "split" ? `${r.splitNum}:${r.splitDen}` : (r.quantity ?? ""), abs(r.amountCents), r.transferDirection ?? ""].join("|");
+  const open = new Map<string, Array<{ id: string; scheme: string; amountCents: bigint }>>();
+  for (const r of rows) {
+    if (exclude.has(r.id)) continue;
+    const key = keyOf({ ...r, quantity: qtyFromDb(r.quantity) });
+    const list = open.get(key);
+    const entry = { id: r.id, scheme: tradeIdScheme(r.externalId), amountCents: r.amountCents };
+    if (list) list.push(entry);
+    else open.set(key, [entry]);
+  }
+  for (const sameSign of [true, false]) {
+    for (const item of items) {
+      if (out.has(item.externalId)) continue;
+      const list = open.get(keyOf(item));
+      const at = list?.findIndex((r) => r.scheme !== tradeIdScheme(item.externalId) && (!sameSign || r.amountCents === item.amountCents)) ?? -1;
+      if (at < 0) continue;
+      out.set(item.externalId, list!.splice(at, 1)[0]!.id);
+    }
+  }
+  return out;
+}
+
 interface DesiredRow {
   trade: MappedTrade;
   values: TxnInsert;
@@ -1120,6 +1181,7 @@ function sameNullable<T>(a: T | null, b: T | null): boolean {
  */
 export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTxnsInput): Promise<UpsertInvestmentTxnsResult> {
   const result: UpsertInvestmentTxnsResult = {
+    alreadyThere: 0,
     created: 0,
     updated: 0,
     unchanged: 0,
@@ -1218,7 +1280,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
   }
 
   // 3. Diff or insert.
-  const fresh: DesiredRow[] = [];
+  let fresh: DesiredRow[] = [];
   const unpairedGroups = new Set<string>();
   let picksCleared = 0;
   for (const d of desired) {
@@ -1294,6 +1356,11 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, groupId));
   }
 
+  // The same trade from another kind of file, or entered by hand, is not a second one.
+  const same = await findSameTrades(tx, input.accountId, fresh.map((d) => ({ ...d.trade, securityId: d.values.securityId ?? null })), new Set([...existing.values()].map((r) => r.id)));
+  result.alreadyThere = same.size;
+  fresh = fresh.filter((d) => !same.has(d.trade.externalId));
+
   // 4. New rows (ON CONFLICT DO NOTHING guards a concurrent import).
   const insertedByExternalId = new Map<string, string>();
   for (let i = 0; i < fresh.length; i += 500) {
@@ -1356,6 +1423,8 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
 }
 
 export interface ImportTradesInput {
+  /** The kind of file (default `csv`). */
+  source?: "csv" | "ofx";
   accountId: string;
   trades: readonly MappedTrade[];
   /** Action keys with unclassified rows (`actionsFound` entries with `kind` null); non-empty refuses the commit. */
@@ -1370,6 +1439,8 @@ export interface ImportTradesInput {
 }
 
 export interface ImportTradesResult {
+  /** Rows the account had already, from another kind of file or by hand. */
+  alreadyThere: number;
   created: number;
   updated: number;
   unchanged: number;
@@ -1397,97 +1468,154 @@ export interface ImportTradesResult {
  * when any row was written. The route writes the `import_log` row around this call.
  */
 export async function importTrades(db: Db, input: ImportTradesInput): Promise<ImportTradesResult> {
-  const acct = await loadInvestmentAccount(db, input.accountId);
+  return finishTradesImport(db, input, await db.transaction((tx) => importTradesInTx(tx, input)));
+}
+
+export interface TradesWritten {
+  upserted: UpsertInvestmentTxnsResult;
+  ledgerCreated: number;
+  ledgerSkipped: number;
+  transfersPaired: number;
+}
+
+/** What `importTrades` writes, inside the caller's transaction (an OFX statement commits its trades with its positions); `finishTradesImport` follows the commit. */
+export async function importTradesInTx(tx: DbOrTx, input: ImportTradesInput): Promise<TradesWritten> {
+  const acct = await loadInvestmentAccount(tx, input.accountId);
   const future = input.trades.find((t) => t.date > input.today);
   if (future) throw new PlanError(400, "future_date", `Row ${future.rowIndex} is dated ${future.date}, after today`);
   const unknown = [...new Set(input.unknownActionKeys ?? [])];
   if (unknown.length > 0) throw new PlanError(400, "unknown_action", `Map these actions before committing: ${unknown.join(", ")}`);
 
-  const inner = await db.transaction(async (tx) => {
-    // The commit links and marks bank rows, then ingests and pairs, as an ingest and the pairing pass do: it takes the ledger
-    // lock before its first write, or it could hold a bank row a lock holder waits for while it waits for the lock
-    // (a10-conformance-ledger-01, second round).
-    await lockLedger(tx);
-    const upserted = await upsertInvestmentTxns(tx, {
-      accountId: input.accountId,
-      trades: input.trades,
-      source: "csv",
-      importLogId: input.importLogId ?? null,
-      choices: input.choices ?? [],
-      ctx: input.ctx,
-    });
-    let ledgerCreated = 0;
-    let transfersPaired = upserted.transfersPaired;
-    const cashInFile = input.trades.filter((t) => t.type === "transfer" && t.transferDirection !== null && t.ticker === null && t.name === null && t.cusip === null).length;
-    const linkedNow = upserted.cashRows.filter((c) => c.ledgerTransactionId !== null).length;
-    const toCreate = acct.simplefinFed ? [] : upserted.cashRows.filter((c) => c.ledgerTransactionId === null);
-    if (toCreate.length > 0) {
-      const ordinals = new Map<string, number>();
-      const items: Array<IncomingTransaction & { txnId: string }> = [];
-      for (const c of toCreate) {
-        const key = `${c.date}|${c.amountCents}|${c.description}`;
-        const ordinal = ordinals.get(key) ?? 0;
-        ordinals.set(key, ordinal + 1);
-        items.push({ txnId: c.txnId, externalId: await csvExternalId(c.date, c.amountCents, c.description, ordinal), date: c.date, amountCents: c.amountCents, description: c.description, pending: false });
-      }
-      const rules = await loadRules(tx);
-      const ingestOptions: Parameters<typeof ingestTransactions>[2] = { accountId: input.accountId, source: "csv", rules, accountType: acct.type };
-      if (input.importLogId) ingestOptions.importLogId = input.importLogId;
-      const stats = await ingestTransactions(
-        tx,
-        items.map(({ txnId: _txnId, ...item }) => item),
-        ingestOptions,
-      );
-      ledgerCreated = stats.created;
-      if (stats.insertedIds.length > 0) {
-        // The rules ran on the new rows: one a rule said is not a transfer stays so (Phase 1
-        // decision 106, audit b3 second round), or the next rules run would undo the mark; its
-        // investment row is the flow (Phase 3 audit decision A5(2)).
-        await tx
-          .update(transaction)
-          .set({ isTransfer: true, categoryId: null, updatedAt: new Date() })
-          .where(and(inArray(transaction.id, stats.insertedIds), eq(transaction.notTransfer, false)));
-      }
-      const ledgerRows = await tx
-        .select({ id: transaction.id, externalId: transaction.externalId })
-        .from(transaction)
-        .where(and(eq(transaction.accountId, input.accountId), inArray(transaction.externalId, items.map((i) => i.externalId))));
-      const alreadyLinked = new Set(
-        (await tx.select({ id: investmentTxn.ledgerTransactionId }).from(investmentTxn).where(inArray(investmentTxn.ledgerTransactionId, ledgerRows.map((r) => r.id)))).map((r) => r.id),
-      );
-      const byExternalId = new Map(ledgerRows.map((r) => [r.externalId!, r.id]));
-      // A cash row the account already had by hand or from the feed (audit a5-ingest-transfers-01) is that row: its id points at it.
-      const aliased = await tx
-        .select({ externalId: transactionAlias.externalId, transactionId: transactionAlias.transactionId })
-        .from(transactionAlias)
-        .where(and(eq(transactionAlias.accountId, input.accountId), inArray(transactionAlias.externalId, items.map((i) => i.externalId))));
-      const viaAlias: string[] = [];
-      for (const a of aliased) {
-        if (a.transactionId === null || byExternalId.has(a.externalId)) continue;
-        byExternalId.set(a.externalId, a.transactionId);
-        viaAlias.push(a.transactionId);
-      }
-      if (viaAlias.length > 0) {
-        for (const r of await tx.select({ id: investmentTxn.ledgerTransactionId }).from(investmentTxn).where(inArray(investmentTxn.ledgerTransactionId, viaAlias))) alreadyLinked.add(r.id!);
-      }
-      const linkedViaAlias: string[] = [];
-      for (const item of items) {
-        const ledgerId = byExternalId.get(item.externalId);
-        if (!ledgerId || alreadyLinked.has(ledgerId)) continue;
-        alreadyLinked.add(ledgerId);
-        await tx.update(investmentTxn).set({ ledgerTransactionId: ledgerId, updatedAt: new Date() }).where(eq(investmentTxn.id, item.txnId));
-        if (viaAlias.includes(ledgerId)) linkedViaAlias.push(ledgerId);
-      }
-      // A bank row a cash transfer is linked to is a transfer (Phase 3 audit decision A5), unless the household decided otherwise.
-      if (linkedViaAlias.length > 0) await markAsTransfers(tx, linkedViaAlias);
-      const dates = toCreate.map((c) => c.date).sort();
-      transfersPaired += await pairTransfersInDb(tx, { since: dates[0]!, until: dates[dates.length - 1]! });
-    }
-    // Cash rows of the file that got no ledger row this time: already present from an earlier commit, or linked to a bank twin.
-    const ledgerSkipped = Math.max(0, cashInFile - ledgerCreated - linkedNow);
-    return { upserted, ledgerCreated, ledgerSkipped, transfersPaired };
+  // The commit links and marks bank rows, then ingests and pairs, as an ingest and the pairing pass do: it takes the ledger
+  // lock before its first write, or it could hold a bank row a lock holder waits for while it waits for the lock
+  // (a10-conformance-ledger-01, second round).
+  await lockLedger(tx);
+  const linkableBefore = input.importLogId ? await linkableLedgerRows(tx, input) : [];
+  const upserted = await upsertInvestmentTxns(tx, {
+    accountId: input.accountId,
+    trades: input.trades,
+    source: input.source ?? "csv",
+    importLogId: input.importLogId ?? null,
+    choices: input.choices ?? [],
+    ctx: input.ctx,
   });
+  let ledgerCreated = 0;
+  let transfersPaired = upserted.transfersPaired;
+  const cashInFile = input.trades.filter((t) => t.type === "transfer" && t.transferDirection !== null && t.ticker === null && t.name === null && t.cusip === null).length;
+  const linkedNow = upserted.cashRows.filter((c) => c.ledgerTransactionId !== null).length;
+  const toCreate = acct.simplefinFed ? [] : upserted.cashRows.filter((c) => c.ledgerTransactionId === null);
+  if (toCreate.length > 0) {
+    const ordinals = new Map<string, number>();
+    const items: Array<IncomingTransaction & { txnId: string }> = [];
+    for (const c of toCreate) {
+      const key = `${c.date}|${c.amountCents}|${c.description}`;
+      const ordinal = ordinals.get(key) ?? 0;
+      ordinals.set(key, ordinal + 1);
+      items.push({ txnId: c.txnId, externalId: await csvExternalId(c.date, c.amountCents, c.description, ordinal), date: c.date, amountCents: c.amountCents, description: c.description, pending: false });
+    }
+    const rules = await loadRules(tx);
+    const ingestOptions: Parameters<typeof ingestTransactions>[2] = { accountId: input.accountId, source: "csv", rules, accountType: acct.type };
+    if (input.importLogId) ingestOptions.importLogId = input.importLogId;
+    const stats = await ingestTransactions(
+      tx,
+      items.map(({ txnId: _txnId, ...item }) => item),
+      ingestOptions,
+    );
+    ledgerCreated = stats.created;
+    if (stats.insertedIds.length > 0) {
+      // The rules ran on the new rows: one a rule said is not a transfer stays so (Phase 1
+      // decision 106, audit b3 second round), or the next rules run would undo the mark; its
+      // investment row is the flow (Phase 3 audit decision A5(2)).
+      await tx
+        .update(transaction)
+        .set({ isTransfer: true, categoryId: null, updatedAt: new Date() })
+        .where(and(inArray(transaction.id, stats.insertedIds), eq(transaction.notTransfer, false)));
+    }
+    const ledgerRows = await tx
+      .select({ id: transaction.id, externalId: transaction.externalId })
+      .from(transaction)
+      .where(and(eq(transaction.accountId, input.accountId), inArray(transaction.externalId, items.map((i) => i.externalId))));
+    const alreadyLinked = new Set(
+      (await tx.select({ id: investmentTxn.ledgerTransactionId }).from(investmentTxn).where(inArray(investmentTxn.ledgerTransactionId, ledgerRows.map((r) => r.id)))).map((r) => r.id),
+    );
+    const byExternalId = new Map(ledgerRows.map((r) => [r.externalId!, r.id]));
+    // A cash row the account already had by hand or from the feed (audit a5-ingest-transfers-01) is that row: its id points at it.
+    const aliased = await tx
+      .select({ externalId: transactionAlias.externalId, transactionId: transactionAlias.transactionId })
+      .from(transactionAlias)
+      .where(and(eq(transactionAlias.accountId, input.accountId), inArray(transactionAlias.externalId, items.map((i) => i.externalId))));
+    const viaAlias: string[] = [];
+    for (const a of aliased) {
+      if (a.transactionId === null || byExternalId.has(a.externalId)) continue;
+      byExternalId.set(a.externalId, a.transactionId);
+      viaAlias.push(a.transactionId);
+    }
+    if (viaAlias.length > 0) {
+      for (const r of await tx.select({ id: investmentTxn.ledgerTransactionId }).from(investmentTxn).where(inArray(investmentTxn.ledgerTransactionId, viaAlias))) alreadyLinked.add(r.id!);
+    }
+    const linkedViaAlias: string[] = [];
+    for (const item of items) {
+      const ledgerId = byExternalId.get(item.externalId);
+      if (!ledgerId || alreadyLinked.has(ledgerId)) continue;
+      alreadyLinked.add(ledgerId);
+      await tx.update(investmentTxn).set({ ledgerTransactionId: ledgerId, updatedAt: new Date() }).where(eq(investmentTxn.id, item.txnId));
+      if (viaAlias.includes(ledgerId)) linkedViaAlias.push(ledgerId);
+    }
+    // A bank row a cash transfer is linked to is a transfer (Phase 3 audit decision A5), unless the household decided otherwise.
+    if (linkedViaAlias.length > 0) await markAsTransfers(tx, linkedViaAlias);
+    const dates = toCreate.map((c) => c.date).sort();
+    transfersPaired += await pairTransfersInDb(tx, { since: dates[0]!, until: dates[dates.length - 1]! });
+  }
+  // Cash rows of the file that got no ledger row this time: already present from an earlier commit, or linked to a bank twin.
+  const ledgerSkipped = Math.max(0, cashInFile - ledgerCreated - linkedNow);
+  if (input.importLogId) await rememberMarkedRows(tx, input.importLogId, linkableBefore);
+  return { upserted, ledgerCreated, ledgerSkipped, transfersPaired };
+}
 
+/** A bank row an import marked as a transfer when it linked a cash movement to it: what the undo puts back. */
+export interface MarkedLedgerRow {
+  id: string;
+  categoryId: string | null;
+}
+
+/** The posted rows of the account a cash movement of the file may be linked to, and so marked as a transfer. */
+async function linkableLedgerRows(tx: DbOrTx, input: ImportTradesInput): Promise<MarkedLedgerRow[]> {
+  const cash = input.trades.filter((t) => t.type === "transfer" && t.quantity === null);
+  if (cash.length === 0) return [];
+  const dates = cash.map((t) => t.date).sort();
+  const amounts = [...new Set(cash.map((t) => t.amountCents))];
+  const out: MarkedLedgerRow[] = [];
+  for (let i = 0; i < amounts.length; i += 500) {
+    out.push(
+      ...(await tx
+        .select({ id: transaction.id, categoryId: transaction.categoryId })
+        .from(transaction)
+        .where(
+          and(
+            eq(transaction.accountId, input.accountId),
+            eq(transaction.isTransfer, false),
+            inArray(transaction.amountCents, amounts.slice(i, i + 500)),
+            gte(transaction.date, addDays(dates[0]!, -DUPLICATE_MAX_DAYS)),
+            lte(transaction.date, addDays(dates[dates.length - 1]!, DUPLICATE_MAX_DAYS)),
+          ),
+        )),
+    );
+  }
+  return out;
+}
+
+async function rememberMarkedRows(tx: DbOrTx, importLogId: string, before: readonly MarkedLedgerRow[]): Promise<void> {
+  const marked: MarkedLedgerRow[] = [];
+  for (let i = 0; i < before.length; i += 500) {
+    const slice = before.slice(i, i + 500);
+    const now = new Set((await tx.select({ id: transaction.id }).from(transaction).where(and(inArray(transaction.id, slice.map((r) => r.id)), eq(transaction.isTransfer, true)))).map((r) => r.id));
+    marked.push(...slice.filter((r) => now.has(r.id)));
+  }
+  if (marked.length > 0) await rememberBefore(tx, importLogId, { marked });
+}
+
+/** The jobs a trades import asks for once it is committed, and its result. */
+export async function finishTradesImport(db: Db, input: ImportTradesInput, inner: TradesWritten): Promise<ImportTradesResult> {
   const jobs: ImportTradesResult["jobs"] = { recurringDetect: null, priceRefresh: null, incomeFeed: null };
   if (inner.ledgerCreated > 0) jobs.recurringDetect = (await enqueueJob(db, "recurring.detect", { reason: "ledger" }, { dedupe: true })).id;
   if (inner.upserted.securitiesCreated > 0 && input.queuePriceRefresh) {
@@ -1498,6 +1626,7 @@ export async function importTrades(db: Db, input: ImportTradesInput): Promise<Im
   }
   const u = inner.upserted;
   return {
+    alreadyThere: u.alreadyThere,
     created: u.created,
     updated: u.updated,
     unchanged: u.unchanged,
