@@ -12,7 +12,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 1 to 3 audit fixes | Done (2026-12-24): two rounds and a final check, `docs/audit/phases-1-3/README.md`. |
 | 4 Retirement planner v1 | Done (2026-12-24). The gate suites pass on synthetic households (`docs/phase-4-gate.md`), after two independent reviews whose 13 findings are fixed (`docs/phase-4-plan.md`). The outside-calculator comparison and the Social Security figures are the owner's to check. |
 | 5 Retirement planner v2 | Done (2026-12-24). The gate passes on synthetic households (`docs/phase-5-gate.md`), after two independent reviews whose 9 findings are fixed (`docs/phase-5-plan.md` §7). The figures the gate document marks as not primary are the owner's to confirm. |
-| 6 Polish | Not started, except the PWA shell and a restore check that is run by hand. |
+| 6 Polish | Built; the gate is not passed yet (`docs/phase-6-gate.md`). Its suite passes on synthetic data. Open: the independent review and its fix round, and the simulation time on three threads, which misses its budget on the build machine. |
 
 ## Work, in order
 

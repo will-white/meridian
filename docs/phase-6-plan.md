@@ -134,6 +134,14 @@ One section per lane; each lane writes only in its own.
 - Labels of the Sankey: a bucket whose refunds were drawn on the left says "(net …)", the plan page's figure.
 - Checked in headless Chromium at 1280 and 390 px, light and dark, on a random ledger: no sideways overflow of the page, no script error. Every row of the spending report by category and by payee under four filter sets, and every subscription (235 figures), equalled the register's list in amount and count; `reports.test.ts` keeps that check.
 
+**R5, gate.** `apps/api/src/polishGate.test.ts` and `docs/phase-6-gate.md`. Conditions 1 to 5 hold; 6 misses the simulation's time on three threads; 7, the review, is still to be done. Also closed here:
+
+- *An OFX row a CSV dates by another day* was imported a second time. `findRenumbered` now takes such a CSV row, when the statement covers its day and no other row of the statement is it, as a suspect (5 days, strongly similar text). Feed and manual rows are as before.
+- *R4's two gaps*: every monthly chart has a month table, and the register has controls for all filters ("More filters"), so what R4 says above of both is out of date.
+- *I5's two grid defects*: a focused cell scrolls out from under the name column, and nothing shows through that column in compact. Grid times measured again after it, in budget.
+- *The backup container's first start* could fail on a status folder Docker had made as root; `backup.sh` makes it before it hands the folder over.
+- The 5 MB parser tests measure processor time, not wall time. The import page was checked as a viewer and in dark mode. The container stack was built and run (gate document).
+
 ### Lane O
 
 **O1, parser.** As designed in §2.1 to §2.7, in `packages/shared/src/ofx.ts`. Two more error codes: `not_ofx` (no `<OFX>` element) and `unsupported_security`. Position rows are numbered after the transactions, so that a choice names one row of the statement.

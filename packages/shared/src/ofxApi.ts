@@ -32,7 +32,7 @@ export type OfxPreviewBody = z.infer<typeof OfxPreviewBody>;
 const OfxRowError = z.object({ rowIndex: z.number().int(), code: z.string(), message: z.string() });
 
 export const OfxBankRowView = MappedRowView.extend({
-  /** The ledger has the purchase under an id this file no longer lists; not imported unless asked. */
+  /** The ledger probably has the purchase, under a bank id this file no longer lists or another day; not imported unless asked. */
   suspect: z.boolean(),
   note: z.string().nullable(),
 });

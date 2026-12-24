@@ -282,7 +282,8 @@ run_backup() {
 
 # Started as root in the container: hand the backup directory to BACKUP_RUN_AS and drop to it.
 if [ "$mode" != "--health" ] && [ -n "${BACKUP_RUN_AS:-}" ] && [ "$(id -u)" = "0" ]; then
-  mkdir -p "$ROOT" && chown -R "$BACKUP_RUN_AS:$(id -g "$BACKUP_RUN_AS")" "$ROOT" && chmod 700 "$ROOT" || { warn "cannot hand $ROOT to $BACKUP_RUN_AS"; exit 1; }
+  # With the status folder: Docker makes it, as root, for the web container's mount, maybe only after the chown.
+  mkdir -p "$STATUS" && chown -R "$BACKUP_RUN_AS:$(id -g "$BACKUP_RUN_AS")" "$ROOT" && chmod 700 "$ROOT" || { warn "cannot hand $ROOT to $BACKUP_RUN_AS"; exit 1; }
   exec su-exec "$BACKUP_RUN_AS" /bin/sh "$0" "$@"
 fi
 

@@ -371,6 +371,8 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(readFileSync(calls, "utf8").trim()).toBe(`nobody /bin/sh ${BACKUP}`);
     const nobody = Number(spawnSync("id", ["-u", "nobody"], { encoding: "utf8" }).stdout.trim());
     expect(statSync(root).uid).toBe(nobody);
+    // The status folder too, although nothing had made it: made later by Docker it would be root's.
+    expect(statSync(path.join(root, "status")).uid).toBe(nobody);
     expect((statSync(root).mode & 0o777).toString(8)).toBe("700");
   });
 

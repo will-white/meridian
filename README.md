@@ -12,6 +12,8 @@ Phase 4 (retirement planner v1) is built: a plan prefilled from your accounts, h
 
 Phase 5 (retirement planner v2) is built: Medicare surcharges (IRMAA), the marketplace premium credit and Colorado's income tax in every run, two more withdrawal orders, Roth conversions by a rule, six studies that answer a question about a plan, and a page that compares scenarios. See [Retirement planner](#retirement-planner) below, `docs/phase-5-gate.md` for what the studies answered on the test households and which figures you should confirm, and `docs/phase-5-plan.md` for the decisions.
 
+Phase 6 (polish) is built: five reports with filters and CSV export, one of them the cash-flow Sankey, OFX and QFX import with undo, installing the app, a monthly restore check of the backups, and faster pages on ten years of data. Its independent review is still to come. See `docs/phase-6-gate.md` for what was checked and what was not, and `docs/phase-6-plan.md` for the decisions.
+
 ## Quick start (development)
 
 ```bash
