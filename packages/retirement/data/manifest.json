@@ -1,12 +1,12 @@
 {
-  "dataVersion": "2026.11.1",
+  "dataVersion": "2026.12.0",
   "firstTaxYear": 2026,
   "lastPublishedYear": 2027,
   "files": [
     {
       "path": "README.md",
-      "sha256": "b312cc86276e9582b47b7b2014c470e8d46115c683cf41a5d031790b37ded364",
-      "retrieved": "2026-11-13",
+      "sha256": "93114a607de0eeb5015797bce50d7b6998783fc5ea9fa678f99f3fcffabfcf7b",
+      "retrieved": "2026-12-24",
       "description": "The annual refresh runbook and the rules for editing this directory (not data)"
     },
     {
@@ -57,6 +57,27 @@
       "sourceUrl": "https://www.irs.gov/pub/irs-drop/rp-25-32.pdf",
       "retrieved": "2026-11-13",
       "description": "Indexing steps after 2027, law changes, rule sets, the stale-data inflation"
+    },
+    {
+      "path": "tax/irmaa.json",
+      "sha256": "2d7d7303f21a7933f56377db80dc5424a23432f6b52de17479bcbfaaab4297d0",
+      "sourceUrl": "https://www.cms.gov/newsroom/fact-sheets/2027-medicare-parts-b-premiums-deductibles",
+      "retrieved": "2026-12-24",
+      "description": "Medicare IRMAA 2026 and 2027: thresholds, Part B and Part D surcharges, indexing, with a verification mark per figure"
+    },
+    {
+      "path": "tax/aca.json",
+      "sha256": "8e78a4a6766681f2a1a9d0d95a25be4be5ee96c0bb66bfab3f4cab4acb1b13c4",
+      "sourceUrl": "https://www.irs.gov/pub/irs-drop/rp-26-26.pdf",
+      "retrieved": "2026-12-24",
+      "description": "Marketplace premium tax credit: poverty guidelines and applicable percentages for coverage years 2026 and 2027, the CMS default age curve, with a verification mark per figure"
+    },
+    {
+      "path": "tax/states/CO.json",
+      "sha256": "b5fa6dd37f554a0499b80b30eded0a0a4ce35605919d4c778483b84a893bb7e0",
+      "sourceUrl": "https://tax.colorado.gov/sites/default/files/2026-11/DR_1098_2027.pdf",
+      "retrieved": "2026-12-24",
+      "description": "Colorado income tax: schedules by rule set, retirement subtraction, deduction addback, with a verification mark per figure"
     },
     {
       "path": "ss/rules.json",

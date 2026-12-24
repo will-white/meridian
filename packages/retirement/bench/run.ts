@@ -30,7 +30,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PerformanceObserver } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
+import { withEngineData } from "../src/testing/engineData.js";
 import type { ReturnModelConfigInput, SimInput } from "@meridian/shared";
 import { build } from "esbuild";
 import {
@@ -49,6 +50,8 @@ import {
 } from "../src/index.js";
 import { createSimPool, defaultThreads, runSimulation } from "../src/node/index.js";
 import { BENCH_MODELS, benchWorkloadInput } from "../src/testing/index.js";
+
+const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 
 interface Args {
   paths: number;

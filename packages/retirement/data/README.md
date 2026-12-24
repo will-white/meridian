@@ -9,6 +9,9 @@ Everything the engine knows about law, tables and history is in this directory. 
 | `ssa-period-life-table.csv` (+ `.meta.json`) | not installed yet (see below) | SSA period life table |
 | `tax/federal-YYYY.json` | one published tax year: brackets, deductions, gains thresholds, limits, payroll, Social Security amounts | revenue procedures, IRS notices, SSA fact sheet |
 | `tax/rules.json` | indexing steps, law changes, rule sets, `staleInflation` | the revenue procedures (rounding structure), IRS fact sheet, Trustees Report |
+| `tax/irmaa.json` | Medicare IRMAA by premium year: thresholds, Part B and Part D surcharges, how they are indexed | CMS fact sheets |
+| `tax/aca.json` | poverty guidelines by coverage year, applicable percentages by rule set, the age curve of premiums | ASPE, revenue procedures, Form 8962 instructions, CMS |
+| `tax/states/CO.json` | Colorado: rate schedules by rule set, the retirement subtraction, the deduction addback | Colorado Department of Revenue |
 | `ss/rules.json` | full retirement ages, reduction and credit fractions, survivor constants, COLA history, a `verification` mark per figure | SSA (refused by the build host; secondary sources named per figure) |
 | `rmd/uniform-lifetime.json` | Table III divisors and the RMD start ages | Pub. 590-B (2025), IRS RMD FAQs |
 | `rmd/joint-life.json` (+ `joint-life.meta.json`) | Table II, 101 x 101 | Pub. 590-B (2025) |
@@ -22,6 +25,7 @@ Everything the engine knows about law, tables and history is in this directory. 
 - Any change to any file here changes its hash: update `manifest.json` (hash, retrieval date) and bump `dataVersion` (`YYYY.MM.N`). Old runs keep the version they recorded; re-simulating one of their paths is refused once the version moved (`engine_changed`).
 - Never type a forecast into a year file. A figure the agency has not published yet is carried at the previous year's amount and listed under `pending` (runs that read it carry `limits_pending`).
 - Social Security figures carry `verification` in `ss/rules.json`: `primary` (read in an SSA or IRS document), `secondary` (two independent published sources agree, both named) or `unverified`. A `colaHistory` year below `secondary` is deleted, not kept.
+- The charge files (`tax/irmaa.json`, `tax/aca.json`, `tax/states/*.json`) carry the same marks in their own `verification`, one per figure; the loader refuses a figure without one. In them a year table's last entry holds for later years.
 - Run `pnpm --filter @meridian/retirement test` (the data suite recomputes every hash and asserts every validation figure) and `pnpm typecheck`.
 
 ## Annual refresh (each November)
@@ -32,7 +36,12 @@ Everything the engine knows about law, tables and history is in this directory. 
 4. **Social Security amounts.** From the SSA fact sheet of October (`https://www.ssa.gov/news/en/cola/factsheets/N+1.html`): the COLA first paid in January N+1 (`socialSecurity.cola`), the taxable maximum (`payroll.oasdiWageBase`) and the two earnings-test amounts. The year's COLA lives in its year file; `ss/rules.json` `colaHistory` is never extended. Where the SSA host cannot be read, give two independent published sources in the source note.
 5. **Rules.** Set `lastPublishedYear` in `manifest.json` to N+1. Review `tax/rules.json` for expired or new law changes (for example the senior deduction ends after 2028).
 6. **Historical returns (January).** When Damodaran replaces `histretSP.xlsx`, re-extract with the meta file's recipe (sheet "Returns by year", the next data row added; never "Nominal vs Real Data"), regenerate `src/generated/data.ts`, and replace the expected values of the return series in `data.test.ts` with values computed from the new file. If the workbook cannot be read, keep the committed CSV and say so in its meta file.
-7. Update every changed hash in `manifest.json`, bump `dataVersion`, run the suite.
+7. **IRMAA (November).** From the CMS fact sheet "N+1 Medicare Parts A & B Premiums and Deductibles" (`https://www.cms.gov/newsroom/fact-sheets/`): add year N+1 to `tax/irmaa.json` with the standard premium, the five thresholds for individual and joint returns, and both surcharge columns (not the immunosuppressive-drug table, nor the one for separate returns). Check that the surcharge plus the standard premium gives the printed total. From 2028 the top threshold is indexed: check the 150% ratio of the joint one and set the marks in `verification` by what the sheet shows.
+8. **Applicable percentages (July or August).** From the revenue procedure under section 36B for year N+1 (`https://www.irs.gov/pub/irs-drop/`): add the year to `ruleSets.current_law.bandsByYear` in `tax/aca.json`. Read the IRS "Questions and answers on the premium tax credit" again for the 400% limit; if Congress has changed it, change the rule set and its mark.
+9. **Poverty guidelines (January).** The guidelines ASPE publishes in January of year N serve **coverage year N+1**; enter them under N+1, for the contiguous states, Alaska and Hawaii (`https://aspe.hhs.gov/topics/poverty-economic-mobility/poverty-guidelines`).
+10. **Colorado (January).** From the Individual Income Tax Guide, the topics page on Social Security, pensions and annuities, and the withholding worksheet DR 1098 (`https://tax.colorado.gov/`): add the year's schedule when it changed, and check the ages, caps, income limits and the deduction limits. Read the state of the suits against Amendment 87: when they are decided, clear `disputed` or make the flat schedule the current law.
+11. `tax/irmaa.json` and `povertyByCoverageYear` must cover every year from `firstTaxYear` to `lastPublishedYear`, or the loader refuses them: steps 1, 7, 8 and 9 for one year go in together.
+12. Update every changed hash in `manifest.json`, bump `dataVersion`, run the suite.
 
 ## Installing the SSA period life table (when `www.ssa.gov` can be read)
 

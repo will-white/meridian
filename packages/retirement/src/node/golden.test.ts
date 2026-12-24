@@ -33,7 +33,7 @@ import { type SimPool, createSimPool, runSimulation } from "./index.js";
 // DATA_VERSION 2026.11.0) and change only with one of those versions. They held unchanged through
 // DATA_VERSION 2026.11.1 (the 2027 plan limits: these households make no contributions) and the
 // review fixes of ENGINE_VERSION 1.0.1 (none of them alters a household that is retired from the
-// plan's start and pays no tax).
+// plan's start and pays no tax), and through DATA_VERSION 2026.12.0 (the charge files, which no v1 number reads).
 
 const t20 = (returnModel: ReturnModelConfigInput, paths: number): SimInput =>
   buildSimInput({
