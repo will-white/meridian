@@ -8,7 +8,9 @@ Phase 3 (investments) is built: securities and daily prices behind a provider in
 
 Phase 2 (spending plan) is built: category groups, a virtualized multi-month plan grid with rollovers and plan-from-average, savings goals, recurring detection with suggestions and alerts, a subscriptions page, a cash-flow projection with what-ifs, and a dashboard. See `docs/phase-2-plan.md` for the binding decisions and `docs/design/phase-2/` for the area designs.
 
-Phase 4 (retirement planner v1) is built: a plan prefilled from your accounts, holdings and spending, scenarios, Monte Carlo and historical runs with federal tax, Social Security and required withdrawals, a year-by-year table for any percentile, and a dashboard card. See [Retirement planner](#retirement-planner) below, `docs/phase-4-gate.md` for how it was checked and which figures you should confirm, and `docs/phase-4-plan.md` for the decisions. State tax, Medicare surcharges, ACA subsidies and the optimizers are Phase 5.
+Phase 4 (retirement planner v1) is built: a plan prefilled from your accounts, holdings and spending, scenarios, Monte Carlo and historical runs with federal tax, Social Security and required withdrawals, a year-by-year table for any percentile, and a dashboard card. See [Retirement planner](#retirement-planner) below, `docs/phase-4-gate.md` for how it was checked and which figures you should confirm, and `docs/phase-4-plan.md` for the decisions.
+
+Phase 5 (retirement planner v2) is built: Medicare surcharges (IRMAA), the marketplace premium credit and Colorado's income tax in every run, two more withdrawal orders, Roth conversions by a rule, six studies that answer a question about a plan, and a page that compares scenarios. See [Retirement planner](#retirement-planner) below, `docs/phase-5-gate.md` for what the studies answered on the test households and which figures you should confirm, and `docs/phase-5-plan.md` for the decisions.
 
 ## Quick start (development)
 
@@ -93,16 +95,28 @@ The worker syncs each SimpleFIN connection every 6 hours (`SYNC_INTERVAL_HOURS`)
 
 ## Retirement planner
 
-Results are estimates, not advice. Several Social Security rules could not be checked against SSA's own pages; `docs/phase-4-gate.md` lists them.
+Results are estimates, not advice. Several Social Security rules could not be checked against SSA's own pages; `docs/phase-4-gate.md` lists them, and `docs/phase-5-gate.md` those behind the surcharges, the credit and Colorado's tax.
 
-1. **Profile** (Retirement > Profile). Six steps: People, Accounts, Income, Social Security, Spending, Savings. Account balances, allocations, twelve months of spending and your contributions are filled in from the ledger; you type birth months and years, retirement ages, pensions and the monthly benefits on your Social Security statements. When balances have moved, the page offers to refresh them and shows what changes first.
-2. **Scenarios**. Each scenario is the profile with changes ("retire at 62"), plus its own run settings: the return model (resampled history, a random market, or every historical start year), the number of paths, the spending rule, the withdrawal order, the tax rules and the seed. One scenario is the default.
+1. **Profile** (Retirement > Profile). Six steps: People, Accounts, Income, Social Security, Spending, Savings. Account balances, allocations, twelve months of spending and your contributions are filled in from the ledger; you type birth months and years, retirement ages, pensions and the monthly benefits on your Social Security statements. For marketplace cover before Medicare, type the monthly premium of the benchmark plan and of yours; for the surcharges of the first two years, the income on your last two returns. When balances have moved, the page offers to refresh them and shows what changes first.
+2. **Scenarios**. Each scenario is the profile with changes ("retire at 62"), plus its own run settings: the return model (resampled history, a random market, or every historical start year), the number of paths, the spending rule, the withdrawal order, Roth conversions by a rule (an amount a year, or filling a tax bracket, an IRMAA tier or the room under the credit's limit), which charges count, the tax rules, the heirs' tax rate and the seed. One scenario is the default.
 3. **Run**. The worker simulates; the page shows progress and can cancel. Asking for a run with nothing changed returns the finished one.
-4. **Results**. The success rate, the range of outcomes by year, and a table of every year at a percentile you choose. Open a year for its income, tax and withdrawals, or download the table as CSV. Amounts are in today's dollars or in the dollars of each year.
-5. **History** lists past runs. Pin the ones to keep and add a note.
-6. **Rules** shows the tax tables, limits and Social Security rules used, how well each is confirmed, and what is not modelled.
+4. **Results**. The success rate, the range of outcomes by year, and a table of every year at a percentile you choose. Open a year for its income, tax, charges and withdrawals, or download the table as CSV. Amounts are in today's dollars or in the dollars of each year.
+5. **Decisions** (Retirement > Decisions) asks a question about a scenario and answers it with a study, many runs on the same simulated futures:
+   - Which accounts should pay first?
+   - Should I convert to Roth?
+   - When should we claim?
+   - How much can I spend? (for a chance you choose, 90% by default)
+   - How early can I retire?
+   - What if I'm wrong? (returns, spending and the retirement date, one at a time)
+
+   The answer names the choice, how much it gains over the plain one and whether that held on futures the search had not seen. When nothing is better, it says so and why. **Save as a scenario** keeps the choice; your plan itself never changes. A study is marked out of date once the plan has changed.
+6. **Compare** puts two to four scenarios side by side, future by future. **Run all** first runs them on the same balances.
+7. **History** lists past runs. Pin the ones to keep and add a note.
+8. **Rules** shows the tax tables, limits and Social Security rules used, how well each is confirmed, and what is not modelled.
 
 The dashboard card shows the default scenario's newest finished run, and says when the plan or a balance has changed since. Viewers can read every page and change nothing.
+
+What to know about the charges: state tax is modelled for Colorado only (another state shows a warning, not a zero), the surcharge appeal after retiring and Medicaid are not modelled, and Colorado's rates from 2027 are being challenged in court, so a scenario can use the flat 4.4% instead. Plans saved before this version count the charges from their next run, and the planner says so once.
 
 Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up -d`):
 
@@ -113,7 +127,7 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 | `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
 
-Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB.
+Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB. One study of each kind took 17 to 98 seconds there and is stopped by `RETIREMENT_STUDY_MAX_MS`.
 
 ## Commands
 

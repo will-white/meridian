@@ -294,6 +294,24 @@ The plan itself funds 8,445. Each saved scenario's run gave exactly the count it
 
 **Asked of lane A (A4):** an IRMAA tier alone is no ceiling in a year in which nobody is due Medicare two years later (`optimizers.md` §3.3), and the study tries tiers 0 to 2 alone. Such a year should convert nothing rather than everything; the design does not say.
 
+**B6, the gate (2026-12-24).** `apps/api/src/plannerV2Gate.test.ts`, with `src/test/drainInline.ts` for the runs without threads, and `docs/phase-5-gate.md` with every figure. Items 1 to 8 of §5 are met; item 9, the review, follows. README covers planner v2.
+
+- *Every household beats its naive plan*, so none shows a study that explains why nothing wins. The claiming study is therefore asked again of the plan that has its answer.
+- *G4 against the design.* `optimizers.md` §13 expected no fill to be recommended. Whole brackets do lose, half the 10% bracket wins on fresh futures (78 won, 2 lost). Nothing was tuned; the gate document explains it.
+- *G3w.* G3 is retired, so the earliest retirement is asked of a working twin, fixed before its result was seen.
+- *Pinned answers.* The test holds each study's digest and choice for engine 2.0.0 and data 2026.12.0. A new version of either makes it stop until the new figures were read and written in.
+- *How it runs.* `GATE=full` runs all of it (11 minutes). Without it G2 and G4 run, so that `pnpm test:db` stays usable.
+
+*Open items of lanes A and B, closed or decided:*
+
+- One study of each kind ran again through the built API and worker on the tree with A7, A8 and the web's last fields: the same answers as in B5's table.
+- `PERF=1` was rerun: the times miss Phase 4's budget by 4 to 41%, on a machine that was not quiet. The figures are in the gate document.
+- `assess` at 1.35 times instead of 1.25 is accepted: a whole run costs at most about a quarter more.
+- The Roth study's worst time is measured, not estimated: 28 to 35 seconds on three threads and 55 to 79 on none, over two runs of the gate.
+- No gate household reports `grossup_not_converged`; the notes on `ASSESS_MAX_CALLS` in decision 12 and in both designs point to 48.
+- The `2026.11.1` in the fixtures of `packages/shared` stays: those tests only need a version string, and version 1 documents must keep theirs.
+- Left to the owner, listed in the gate document: the figures that are not primary, among them conversions and Colorado's subtraction, and the check of Congress's records for the enhanced credit.
+
 ### Lane C
 
 **C1, independent calculator and R5 (2026-12-24).** `reference/sheets/r5.md`; `reference/independent/irmaa.ts`, `aca.ts`, `stateCo.ts`; the solver over intervals in `independent/deterministic.ts`; `fixtures/r5.expected.csv` and `r5-off.expected.csv`. The expected files of R1 to R4 are unchanged.

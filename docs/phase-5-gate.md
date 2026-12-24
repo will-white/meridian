@@ -1,0 +1,178 @@
+# Phase 5 gate: retirement planner v2
+
+Spec, "Build phases", item 5: "optimizer results are reproducible under a fixed seed and beat the naive strategy on the test scenarios (or explain why not)." Checked on 2026-12-24 at engine 2.0.0 and data 2026.12.0.
+
+**Result.** Met on the four synthetic households of the plan. Every study gave the same document twice, and on every household the study's choice beat the naive one, also on 10,000 futures the search had not used. Because nothing lost, the "explain why not" half was run separately, on a plan that already has the best claiming ages.
+
+One result contradicts the design. For the household with modest savings (G4) it expected no rule that fills a bracket with Roth conversions to be recommended. One is: half the room under the 10% bracket. See [G4](#g4-against-the-designs-expectation).
+
+Not claimed: a plan built on your real accounts, a comparison with an outside calculator, or that the choices are the best possible. A study compares a list of choices, and its answers rest on the figures [you must confirm](#figures-you-must-confirm).
+
+## How it was met
+
+The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps/api/src/plannerV2Gate.test.ts`: the households are saved through the HTTP API, and the worker's own queue runner answers with the real engine. The statistics that decide a verdict are written out again in that file, from plain scored paths, and do not call the studies' code.
+
+| # | Condition | What was checked |
+| --- | --- | --- |
+| 1 | Reproducible | Each study run twice, on 3 threads and with none, each time as a forced new study: equal documents, byte for byte. The digest and the choice of each are also written into the test, so a later day or another machine must give them too |
+| 2 | Better or explained | The verdict, the paired difference, its error, the futures won and lost and the break-even rate were computed again for the search and the fresh paths. A third seed gave the same verdict for G1 and for the claiming ages of G3 |
+| 3 | No silent harm | No recommended choice has distinguishably fewer funded futures |
+| 4 | The search finds the top | G1's choice gains more than the best of 31 level amounts |
+| 5 | Solvers | The safe spending and the retirement ages meet the target, and one step further does not, by plain runs of the engine |
+| 6 | Applied means the same | Each choice was saved as a scenario and run: the same number of funded futures and the same percentiles as in the study |
+| 7 | Independent calculator | R5, with IRMAA, the marketplace credit and Colorado's tax, agrees with a calculator written separately, within a cent in every cell (`packages/retirement/src/reference.test.ts`). R1 to R4 and the engine's stored digests did not change |
+| 8 | Hand cases | `packages/retirement/src/gate.test.ts` runs O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 and holds them to the designs' figures |
+| 9 | Review and fixes | Follows this record; its outcome goes into `docs/phase-5-plan.md` |
+
+## The households
+
+`docs/design/phase-5/optimizers.md` §13. All live in Colorado, start in January 2027 with a 60/40 portfolio, pay every charge, and run on 10,000 futures of resampled history with seed 1. Heirs pay 22% on pre-tax money, except in G4 (12%).
+
+| Name | Household |
+| --- | --- |
+| G1 | Couple born 1965, living to 92 and 94. IRAs of $1.6 million and $400,000, Roth $50,000 and $10,000, taxable $700,000, cash $50,000. Spends $100,000 |
+| G1m | G1 with marketplace cover until Medicare, $1,000 a month each |
+| G2 | Single, born 1965, living to 92. IRA $1.2 million, Roth $600,000, taxable $100,000, cash $20,000. Spends $80,000 |
+| G3 | Couple born 1965 and 1967, random lifetimes. IRA $700,000, Roth $100,000 and $10,000, taxable $300,000, cash $30,000. Spends $80,000, claims Social Security at 62 and 62 |
+| G3w | G3 still at work, see [deviations](#where-the-gate-differs-from-the-design) |
+| G4 | Single, born 1965, living to 92. IRA $250,000, Roth $10,000, taxable $150,000, cash $20,000. Spends $45,000 |
+
+No household, threshold or number of futures was changed after a result was seen.
+
+## What the studies answered
+
+"Left after tax" is what remains at the end in today's dollars, after the heirs' tax. The gain is the average over the fresh futures, with its standard error; the median is of the same differences.
+
+| Study | Naive choice | Study's choice | Verdict | Gain on fresh futures | Funded, naive and choice, fresh |
+| --- | --- | --- | --- | --- | --- |
+| G1 Roth conversions | none | 75% of the room under the 24% bracket, below the first IRMAA tier | beats naive | $1,315,814 ± 11,387; median 1,015,606; better in 99.9% | 10,000 and 10,000 |
+| G1, seed 12345 | none | the same | beats naive | $1,306,923 ± 11,362; median 1,002,281 | 9,999 and 9,999 |
+| G1m Roth conversions | none | fill the 12% bracket within the credit's limit, to age 77 | beats naive | $967,312 ± 7,089; median 784,377; better in all | 10,000 and 10,000 |
+| G2 withdrawal order | taxable first | fill the 12% bracket from the IRA first | beats naive | $30,628 ± 334; median 22,017; better in 88.7% | 9,948 and 9,960 (12 won, 0 lost) |
+| G3 claiming ages | 62 and 62 | 69 and 62 | beats naive | 425 more futures funded (452 won, 27 lost) | 8,568 and 8,993 |
+| G3, seed 12345 | 62 and 62 | 70 and 62 | beats naive | 432 more futures funded (474 won, 42 lost) | 8,550 and 8,982 |
+| G3 Roth conversions | none | $34,000 a year | beats naive | $154,477 ± 2,998; median 71,008 | 8,568 and 8,561 (31 won, 38 lost: chance) |
+| G4 Roth conversions | none | half the room under the 10% bracket | beats naive | $43,463 ± 582; median 23,349; better in 69.7% | 6,973 and 7,049 (78 won, 2 lost) |
+
+Notes to the table:
+
+- **G1.** The choice wins at any rate the heirs might pay. Nothing else in its list is level with it. Of the 31 level amounts, $120,000 a year is best and gains $1,260,124 on 2,000 futures. The study's choice gains $1,347,014 there, $86,889 more (± 2,081).
+- **G1m.** The marketplace credit changes both the choice and the gain. Three other fills are within chance of the winner. The charges do not eat the gain here, so that reason does not appear.
+- **G2.** The gain holds while heirs pay less than 42.4%.
+- **G3 claiming.** The gain is in futures funded. On average this household leaves $29,465 *less* after tax by waiting, because it draws on savings until the benefits start. Ages from 69 and 62 to 70 and 66 are within chance of each other, so the two seeds do not disagree.
+- **G3 Roth conversions.** Filling the 12% bracket or more, and every fill up to an IRMAA tier, leaves distinguishably more futures without enough, so the study refuses them. What it recommends does not. Filling the 10% bracket gains almost as much ($155,425 against $157,983 on the search futures) and funds 65 more futures there; the study ranks by money, and says how both counts stand.
+- **G1 withdrawal order,** beside the design's table: taking from all accounts in proportion beats taxable first by $13,961 ± 1,011 on fresh futures, while each of the four bracket orders trails it.
+
+| Solver, target 90% | Answer | Checked by plain runs |
+| --- | --- | --- |
+| G3 safe spending | $77,100 a year, band $76,700 to $77,500 | 9,008 of 10,000 funded at $77,100, 8,995 at $77,200. Fresh futures: 8,956 (89.0% to 90.1%). The plan's own $80,000: 8,568 |
+| G3 safe spending, seed 12345 | $77,100, band $76,600 to $77,700 | 9,000 and 8,988 |
+| G3w earliest retirement, together | 63 and 61 | 9,115 at 63 and 61; 8,623 at 62 and 60. Fresh futures: 9,073. Each age's input equals that of a profile edited by hand |
+
+On fresh futures the safe spending of G3 is funded in 89.6%, just under its target, with the target inside the interval. That is what choosing the largest amount that passes on one sample does, and the study says so.
+
+### When nothing beats the plan
+
+The claiming study of G3 was asked again of the scenario that already has its answer (69 and 62). It says that nothing beats the plan (`naive_best`), with two reasons: the plan already has the best choice, and the closest other one, 70 and 62, funds 31 futures more and 20 fewer, which is chance. Both counts were recomputed. The other reasons (`naive_leads`, `median_not_ahead`, `success_falls`, `heir_rate_below_break_even`, `charges_eat_it`) are proved on made-up scores worked out by hand, in `packages/retirement/src/studies/studies.test.ts`.
+
+### G4, against the design's expectation
+
+The design's prototype tried filling whole brackets, without charges, and lost. In the gate the 12%, 22% and 24% brackets, the IRMAA tiers and the level amounts lose too: the study refuses them because distinguishably more futures run out. Filling the whole 10% bracket is refused for the same reason (28 won, 60 lost). Half of it was not in the prototype's list, and wins in both money and futures.
+
+The likely reason, not proved separately: until the benefits begin, this person's other income is small, so much of a small conversion falls under the standard deduction and is taxed little or not at all, and later withdrawals are then smaller. Average federal tax over the plan falls from $42,984 to $21,908. The study also reports that in two thirds of the converting years the tax had to come out of pre-tax money.
+
+## Run it again
+
+```bash
+pnpm install
+# the four households, about a quarter of an hour; run it alone
+GATE=full TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test \
+  pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts
+pnpm --filter @meridian/retirement exec vitest run src/gate.test.ts src/reference.test.ts   # hand cases, R1 to R5
+```
+
+Without `GATE=full`, as in `pnpm test:db`, only G2 and G4 run and the others are reported as skipped. `GATE_OUT=file` writes every figure as JSON.
+
+## Measurements
+
+A 4-processor virtual machine that other work was also using (load average 1.7 to 3.9), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 21 seconds, all 13 tests passed.
+
+| Study | Seconds, 3 threads | Seconds, none | Futures scored in the search |
+| --- | --- | --- | --- |
+| G1 Roth conversions | 20.6 (seed 12345: 24.1) | 44.2 | 84,000 |
+| G1 withdrawal order | 9.0 | 22.3 | 60,000 |
+| G1m Roth conversions | 28.1 | 55.3 | 88,000 |
+| G2 withdrawal order | 8.6 | 18.0 | 60,000 |
+| G3 claiming ages | 32.9 (seed 12345: 34.0; asked again: 32.0) | 69.8 | 360,000 |
+| G3 Roth conversions | 15.4 | 34.6 | 84,000 |
+| G3 safe spending | 17.8 (seed 12345: 20.1) | 39.6 | |
+| G3w earliest retirement | 6.3 | 13.5 | |
+| G4 Roth conversions | 15.8 | 38.1 | 76,000 |
+
+**One study of each kind on the built API and worker** (`pnpm build`, two threads, the planner's fixture household with $75,000 a year of spending; the plan itself is funded in 8,445 of 10,000 futures):
+
+| Study | Seconds | Answer | The saved scenario's own run |
+| --- | --- | --- | --- |
+| Withdrawal order | 23.2 | all accounts in proportion | 8,584 |
+| Roth conversions | 32.0 | none; the plan is already best | 8,445 |
+| Claiming ages | 97.7 | 69 and 68 | 8,576 |
+| Safe spending | 45.7 | $72,200 | 9,002 |
+| Earliest retirement | 19.6 | 62 | 9,242 |
+| Sensitivity | 17.1 | seven rows, 6,325 to 9,680 | nothing to save |
+
+Each saved scenario's run gave the count its study had, asking again returned the finished study, and a running study stopped 1.1 seconds after it was cancelled.
+
+**The opt-in speed benchmark did not pass.** `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts`, run twice with other work on the machine (load 1.7 to 2.9): 5 of 9 checks passed each time. The four that failed are the times: 5.2 to 5.7 µs per path-year on one thread against a budget of 5, and 2.3 to 2.8 s on three threads against 2. The checks on calls and memory held. Phase 4's engine, run in turn with this one, took the same time (`docs/phase-5-plan.md` §7, A8), so the misses follow the machine more than the new code. The budget is a target from Phase 4's design, not part of the gate.
+
+## Where the gate differs from the design
+
+- *G3w.* G3 is already retired, so the question of the earliest retirement does not apply to it. Its working twin has salaries of $90,000 and $50,000, saves $8,000 a year each, and plans to retire at 65 and 63. It was fixed before any result was seen.
+- *G4's fills*, as above. The design allows for a small choice to win and asks that the explanation then be proved elsewhere; the design named level amounts as the likely ones.
+- *The run without threads* is made in a process of its own, because the test runner's module loader makes the engine about 15 times slower.
+- *Two studies more than the design's table:* the withdrawal order of G1, and the claiming ages asked again.
+
+## Figures you must confirm
+
+The marks are the data files' own: **primary** means read in an official document, **secondary** means published sources other than that document agree, **unverified** means neither. Primary figures (IRMAA 2026 and 2027, both applicable-percentage tables, the poverty guidelines, Colorado's 2027 rates and its retirement subtraction) are not repeated here; Retirement > Rules shows them with their sources. `docs/phase-4-gate.md` still holds for Social Security, mortality and the federal tax.
+
+| Figure or rule | Used | Mark | Moves |
+| --- | --- | --- | --- |
+| **Roth conversions count toward Colorado's subtraction** for retirement income | yes | unverified; commercial guides disagree | the conversion study. Ask a tax adviser or the Department of Revenue |
+| Colorado's rate for 2026 | 4.4% | secondary (Kiplinger, AARP) | state tax in 2026 |
+| Colorado's 2027 rates | the graduated schedule of DR 1098, a withholding form, not the statute | primary for the form; suits against it are pending (secondary) | state tax from 2027. The rule set "Flat 4.4%" shows the other outcome |
+| One schedule for every filing status; brackets not raised with prices | as stated | secondary | state tax of couples, and in later years |
+| Colorado's caps and income limits are not raised with prices; the senior deduction is not added back | as stated | unverified | state tax |
+| IRMAA thresholds after 2027: raised with prices, to the nearest $1,000 for one person and twice that for a couple; the top tier frozen through 2027 | as stated | secondary; the exact base period was not found | surcharges from 2028 |
+| The couple's top IRMAA tier is 150% of the single one after 2027 | as stated | unverified | surcharges on very high incomes |
+| The filing status of the return two years earlier picks the IRMAA table | as stated | secondary | surcharges after a death |
+| No extension of the enhanced premium credit for 2027 | none enacted | secondary, searched on 2026-12-24; Congress's own records could not be reached | premiums before 65 |
+| The marketplace rates a person by the age on 1 January | as stated | secondary (45 CFR 147.102) | premiums in the year of a birthday |
+| The marketplace's age curve | CMS table | primary, dated 2017; no later one was found | premiums of later years |
+| Surcharges, guidelines and percentages after 2027 | the model's own projection | not a sourced figure | every charge in later years |
+| Heirs' tax rate | 22%, changeable in the run settings | an assumption | every comparison of what is left after tax. Each study shows the rate at which its answer turns |
+
+## Questions for you
+
+Each has a default that is built; tell us if you want another.
+
+| Question | Default |
+| --- | --- |
+| Which Colorado rates while the suit is open? | the graduated schedule; a scenario can choose the flat rate |
+| Do conversions count toward Colorado's subtraction? | yes |
+| Appeal the surcharge after retiring or a death (form SSA-44)? | no appeal, so up to two years may be overstated |
+| Count the charges in scenarios saved before the update? | yes, and the planner says so once |
+| Income below the poverty line before 65? | the full premium is charged, with a warning; Medicaid is not modelled |
+| Heirs' tax rate | 22% |
+| How are conversions and withdrawal orders ranked? | by the average left after tax, and only a choice whose median gain is positive too "beats" the plan |
+| How are claiming ages ranked? | by funded futures |
+| What is lifetime income after tax? | what was spent plus what is left after tax |
+| What does ±1% of return move? | stocks, bonds and cash; inflation stays |
+| May a study hold up a bank sync? | yes, for at most 15 minutes |
+
+## Known limits
+
+- A study compares a fixed list with one refinement and answers one question at a time. It does not search for the best mix of conversions, order and claiming ages. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
+- Claiming ages are whole years, plus the plan's own.
+- A fill that respects IRMAA uses this year's thresholds; those that will judge the income are published two years later.
+- `assess`, the innermost tax function, takes about 1.35 times its time without charges. The design allowed 1.25. A whole run takes at most about a quarter longer, so this was accepted.
+- Not modelled: Medicaid, Colorado's own premium help and credits, TABOR refunds, the tax of other states (a warning is shown, not a zero), and the ten-year rule for inherited Roth accounts. Retirement > Rules has the whole list.
