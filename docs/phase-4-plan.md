@@ -493,3 +493,39 @@ The budget Stage A left unmet is met: no garbage collection during the simulate 
   - **Measured** with the built API and worker on two bundled threads: 10,000 paths in 2.1 to 2.5 s of simulation, 100,000 in 18.8 s; 258,843 bytes stored per 10,000-path run, the largest year table about 5% of C48's 2 MB guard.
   - T47's opt-in timing rows (`PERF=1`) failed 3 of 9 in each of four runs with the machine loaded by other work, as they had under load before ("Zero GC"); the garbage-collection and call-count rows passed in the three runs whose failures were all noted. Not re-run on an unloaded machine.
   - Not done here, and not a condition of the gate: the comparison with an outside calculator and the confirmation of the figures in `docs/phase-4-gate.md`, both the owner's.
+
+### Stage B reviews and their fix round (2026-12-24)
+
+Two independent reviews read Stage B: the server side (runs, jobs, worker) and the planner's pages. Each finding was judged against the code; all 13 were real, none was rejected. The new behaviour has tests; those of p4core-01 to 03, RP-1, RP-2, RP-6 and RP-7 were also run against the old code and failed there. RP-8 has no automated test (the web suites have no DOM), only the browser check below.
+
+| Finding | What was wrong | Now |
+| --- | --- | --- |
+| p4core-01 | A cancel the worker died before acting on blocked the scenario, and the page kept saying "Cancelling…" without a way out | A stalled run says so, Cancel works again and ends it at once, and Run finishes it first |
+| p4core-02 | A run whose worker stopped waited 30 minutes to be taken up again | A worker that is stopping gives its run back (due at once, no attempt used). A run silent for 120 s is requeued, or failed when its two attempts are spent |
+| p4core-03 | Run right after Cancel returned the run being cancelled | It starts a new run |
+| RP-1 | "What you were taxed on" did not add up to adjusted gross income | The year table stores the parts of AGI (`YearRow.taxedIncome`, optional) and the list adds up to it in both units. Older runs get a line for what they cannot itemize |
+| RP-2 | The story's "first 10 retirement years" counted years with an empty portfolio as 0% returns | It stops before the first year that ended with nothing and says how many years it covers |
+| RP-3 | Many scenario changes showed as document paths and stored values | Every field has words (`retirementChanges.ts`); a test walks the profile's schema |
+| RP-4 | Closing a dialog lost the keyboard focus | It returns to the control that opened it; the year detail returns to the year last shown |
+| RP-5 | The stale notice did not mention the scenario, and asked for a run while one was under way | "Your accounts, profile or this scenario changed since this run"; no request while a run is active |
+| RP-6 | Runs of one day looked the same, and their buttons had the same names | Date and time of day, in the buttons' names and the delete question too |
+| RP-7 | An active run in the history had no progress bar | It has one |
+| RP-8 | A percentile chip chosen while the slider was still moving was undone by the slider | The slider moves with the chip |
+| RP-9 | Ages went on after a person's last year ("ages 79 / 77") | "— / 77", as in the year table |
+| RP-10 | Plan messages had amounts without "$" and ISO dates | "$1,200.00" and "10/13/26" |
+
+Decisions:
+
+- **`ENGINE_VERSION` stays 1.0.1.** The new parts change no figure that was stored before. A finished run made before this has no parts, and asking for the same inputs returns that run; "Not itemized (run the plan again for the detail)" then goes away only once an input changes.
+- **The stale text differs from strategies-outputs-web §5.5 and §5.8**, which leave out the scenario. The page is right and the design's sentence was not true for a changed scenario.
+- The parts add about 10 KB of JSON to a year table of 47 years (97,116 to 107,068 characters for the fixture's first path). C48's limit is 2 MB. The sizes in `docs/phase-4-gate.md` were measured before.
+- **One older test was a race, and is fixed:** "a cash transfer entered by hand between two accounts waits for the lock as well" (db, batch a10) failed 1 of 8 runs. It meant the pairing pass to hold the ledger lock first and did not wait for that. When the entry got the lock first, two equal outflows were tied and random row ids decided (7 of 16 forced runs left the checked row unpaired). It now waits; 25 of 25 runs pass.
+
+Checked live, with the built API and worker on two threads and the fixture household:
+
+- SIGTERM during a 100,000-path run: the worker gave the run back and exited cleanly, and the next one took it up within a second.
+- SIGKILL during a run: shown as stalled after 120 s, taken up 121 s after the new worker's start, finished.
+- Cancel, then the worker killed: stalled after 120 s, and a second Cancel ended it at once.
+- Results, History, Scenarios, the editor, Profile, Rules and the dashboard in headless Chromium at 1280 and 390 px, as owner and as viewer. The income list added up to AGI in all 46 years of two plans; focus, chips, ages and texts behaved as above; no page scrolled sideways; no script error.
+
+Still open: the timing rows of T47 on an unloaded machine; `RETIREMENT_THREADS=auto` in a container with a CPU limit; the browser's Back button leaves an edited form without asking; the contrast of labels drawn on the chart canvas was not measured.

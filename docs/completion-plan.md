@@ -10,15 +10,15 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 2 Spending plan | Built. Gate suite passes. |
 | 3 Investments | Built. Gate suite passes on a synthetic brokerage account. |
 | 1 to 3 audit fixes | Done (2026-12-24): two rounds and a final check, `docs/audit/phases-1-3/README.md`. |
-| 4 Retirement planner v1 | Built (steps 1 to 31). Gate suites pass on synthetic households (`docs/phase-4-gate.md`). Independent reviews and their fix round are still to come. |
+| 4 Retirement planner v1 | Done (2026-12-24). The gate suites pass on synthetic households (`docs/phase-4-gate.md`), after two independent reviews whose 13 findings are fixed (`docs/phase-4-plan.md`). The outside-calculator comparison and the Social Security figures are the owner's to check. |
 | 5 Retirement planner v2 | Not started. v1 left hooks F1 to F13 (`docs/design/phase-4/seams.md` §7). |
 | 6 Polish | Not started, except the PWA shell and a restore check that is run by hand. |
 
 ## Work, in order
 
-**W1. Close the Phase 1 to 3 audit.** Done; what stays open and why is in `docs/audit/phases-1-3/README.md`. Batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
+**W1. Close the Phase 1 to 3 audit.** Done; what stays open and why is in `docs/audit/phases-1-3/README.md`. It covered: batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
 
-**W2. Finish Phase 4.** Step 30: the retirement pages, including `settings.*` issues going to the run-settings form instead of the People step. Step 31: the gate (`apps/api/src/retirementGate.test.ts`, `docs/phase-4-gate.md`). Then independent reviews and a fix round.
+**W2. Finish Phase 4.** Done. Step 30: the retirement pages, including `settings.*` issues going to the run-settings form instead of the People step. Step 31: the gate (`apps/api/src/retirementGate.test.ts`, `docs/phase-4-gate.md`). Then independent reviews and a fix round.
 
 **W3. Phase 5, retirement planner v2.** Designed while W1 and W2 run; built only after the Phase 4 gate passes. IRMAA, ACA premiums and subsidy, Colorado income tax, bracket-filling and proportional withdrawal orders, the Roth conversion optimizer, the claiming-age grid, the safe-spending and earliest-retirement solvers, sensitivity, scenario comparison with a "what changed" summary. Gate: optimizer results reproduce under a fixed seed and beat the naive strategy on the test scenarios, or the result explains why not.
 

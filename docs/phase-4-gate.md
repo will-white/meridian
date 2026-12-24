@@ -1,6 +1,6 @@
 # Phase 4 gate: retirement planner v1
 
-Spec, "Build phases", item 4: "hand-calculated test suite passes; a reference scenario lands within tolerance of an independent calculator." Checked on 2026-12-24 at engine 1.0.1 and data 2026.11.1.
+Spec, "Build phases", item 4: "hand-calculated test suite passes; a reference scenario lands within tolerance of an independent calculator." Checked on 2026-12-24 at engine 1.0.1 and data 2026.11.1, and again the same day after the independent reviews and their fixes (`docs/phase-4-plan.md`, "Stage B reviews and their fix round").
 
 **Result.** Both halves are met by automated suites on synthetic households. Three things are not claimed: a comparison with an outside calculator (yours, below), the Social Security figures against SSA's own pages (yours, below), and a plan built on your real accounts.
 
