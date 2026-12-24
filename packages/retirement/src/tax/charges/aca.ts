@@ -34,7 +34,9 @@ export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number
   const f = f0 > 0 && f0 < 1 ? f0 : 1;
   const magi = to[TO.MAGI_ACA]! / f;
   const fpl = table[off + CT.FPL_ONE]! + table[off + CT.FPL_EACH]! * (ci[CI.HOUSEHOLD]! - 1);
-  const ratio = magi / fpl;
+  // Prices that fall far enough round the guideline to 0: the ratio is then 0, never 0 ÷ 0.
+  const quotient = magi / fpl;
+  const ratio = fpl > 0 ? quotient : 0;
   const limit = p[LP.CLIFF_RATIO]! * fpl;
   const hasCliff = p[LP.HAS_CLIFF]!;
 

@@ -190,10 +190,18 @@ Different from `charges.md`:
 **A6, `pool.score` and `realPlannerEnv` (2026-12-24).** `src/score.ts`, `SimPool.score(input, { from, to }, opts?)` and the type `PathScores` from `@meridian/retirement/node`; `realPlannerEnv()` from `@meridian/retirement`. O20 passes, and success, ending wealth, federal tax and spending equal a whole run's bit for bit.
 
 - A range outside the run's effective paths, and a part of a historical run, is refused with a `RangeError`; `prepare(input).paths` is the effective count.
-- `charges` and `irmaa` are 0 until A3 fills them.
+- `charges` and `irmaa` were 0 until A3 filled them.
 - `taxFromPreTaxYears`: `optimizers.md` §2.4 asks that taxable and cash together cannot pay the conversion tax. The loop counts a converting year in which tax was due, pre-tax money left beyond the RMDs, and no taxable money and no cash above the plan's reserve remained: the last dollar spent, and with it the conversion's tax, then came from pre-tax money. A year with taxable money left counts as able to pay, whatever the order took first.
 
 **For lane B:** `apps/api/src/planner.ts` can drop its own `realPlannerEnv` for this one.
+
+**A3, the charges in the year loop (2026-12-24).** IRMAA, the marketplace premium less its credit and state tax are part of `net`, so the withdrawals pay for them; `src/chargeYear.ts` holds the months on Medicare and with cover, `src/chargesLoop.test.ts` the cases (H1, I8 and I10 in the loop, entered returns, months before the drawdown, a penalized distribution). `ENGINE_VERSION` is 2.0.0. With charges off nothing moved: the nine run hashes, the T41 digests and R1 to R4 are the same. With every charge on, 2,000 benchmark paths after the warm-up run no garbage collection, and the cash identity holds over 2,000 random household-years.
+
+- *The path detail* (for A7) has `chargeIn`, `charges` and `preCharges`, and the year slots `CHARGES_BASELINE` and `IRMAA_MAGI`. The year table does not show the charges yet, so its cells do not add up to the cash of a year with charges until A7; the test of the 2035 fixture row takes them from the detail.
+- *Months before the drawdown in the year of retirement* pay their own surcharge, premium and state tax out of pay, as they pay their own federal tax (`preStartCharges`). `charges.md` §2 names only the tax.
+- *A plan before retirement* pays charges that exist without a withdrawal out of pay.
+- *Falling prices.* A poverty guideline that rounds to 0 (30 years at −50% a year, an input the validator accepts) made the ratio 0 ÷ 0. It is now 0.
+- `score.ts`: `charges` and `irmaa` are filled, in today's dollars.
 
 ### Lane B
 

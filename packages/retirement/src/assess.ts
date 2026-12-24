@@ -27,16 +27,22 @@
  *    conversions (per person); `SS_GROSS` = the period's benefits (per person); `RENTAL` and
  *    `OTHER_ORD` from the streams; `ADJUSTMENTS` = 0; `N_AGED`; `YEAR_FRACTION` = f. Every amount is
  *    the period's: nothing is divided by f here (C23, inside `federalTaxInto` only).
- * 4. `net`, with `otherCharges` = 0 in v1 (F2):
+ * 4. The charges beside the federal tax (`chargesInto`; charges.md §2.2): IRMAA, which the year's
+ *    look-back income has already fixed, the marketplace premium less its credit and state income
+ *    tax, which follow this candidate's income. Their sum is `otherCharges`.
+ * 5. `net` (F2):
  *    - drawdown: `cash income + Σ rmd + Σ w − employee contributions − payroll tax − need − tax − otherCharges`
  *      (C27: the payroll tax is a cash use beside the federal tax); in the first drawdown year with
  *      months before `spending.startMonth`, those months are accumulation months (the Stage A
- *      review's engine-01, plan decision 7): `− (tax − taxBaseline) − preStartCash`, where the
- *      baseline is the tax on their income alone and `preStartCash` their take-home (loop.ts
- *      `preStartYear`); both are 0 in every other drawdown year;
+ *      review's engine-01, plan decision 7): `− (tax − taxBaseline) − (otherCharges −
+ *      otherBaseline) − preStartCash`, where the baselines are the tax and the charges of those
+ *      months alone and `preStartCash` their take-home (loop.ts `preStartYear`); all three are 0 in
+ *      every other drawdown year;
  *    - accumulation: `Σ rmd + Σ w − need − (tax − taxBaseline) − (otherCharges − otherBaseline)`,
  *      where the baseline is the same assessment with no RMD and no withdrawal (wages pay it, and
- *      with it the tax on dividends, conversions and the rebalancing of contributions).
+ *      with it the tax on dividends, conversions and the rebalancing of contributions). Charges that
+ *      exist without a withdrawal (IRMAA past 65, a spouse's marketplace premium, state tax on
+ *      wages) are paid out of pay in the same way.
  *
  * `assessInto` writes the scratch of `PathState` (the per-account `gain` and `yields`, `taxIn`,
  * `pp`, `rothW`, `hsaW`), which therefore holds the last evaluation: the loop's record call is the
@@ -49,6 +55,7 @@ import { ASSESS_MAX_CALLS, type AssessFn, type Assessment } from "./hooks.js";
 import { BONDS, STOCKS } from "./models/index.js";
 import { TREATMENT } from "./prepare.js";
 import type { PathState } from "./state.js";
+import { CH, chargeOffset } from "./tax/charges/index.js";
 import { HW, HW_REC, RB_REC, RW, RW_REC, SO, TAX_IN, TI, TO, TY, TYI, TY_REC, accountDragOffset, taxOffset } from "./tax/layout.js";
 import { planTradesFrom } from "./trades.js";
 
@@ -58,11 +65,14 @@ export const CARRY = {
   BILL_INTEREST: 0,
   /** The capital loss carried into this year (`TO.LOSS_CARRY_OUT` of last year; `lossCarryIn` in year 0). */
   LOSS: 1,
-  /** `TO.MAGI_IRMAA ÷ f` of the last two years (seams F3, C23), kept for Phase 5's IRMAA look-back. */
+  /** `TO.MAGI_IRMAA ÷ f` of the last two years (seams F3, C23), for IRMAA's look-back; before the plan, the returns entered. */
   MAGI_1: 2,
   MAGI_2: 3,
+  /** The filing status of those two returns: 0 single, 1 joint. */
+  STATUS_1: 4,
+  STATUS_2: 5,
 } as const;
-export const CARRY_REC = 4;
+export const CARRY_REC = 6;
 
 /** Per-person scratch slots (seams F1), one record per column: person 0, person 1, the household. */
 export const PP = {
@@ -80,7 +90,8 @@ export const PP = {
   HSA_TAXABLE: 6,
   PEN10_BASE: 7,
   PEN20_BASE: 8,
-  RESERVED0: 9,
+  /** The pre-tax part alone of `PEN10_BASE`: a penalized distribution earns no state retirement subtraction. Not summed into `TI`. */
+  TRAD_PENALTY: 9,
 } as const;
 export const PP_REC = 10;
 /** Columns of the per-person scratch: person 0, person 1 and the household (household streams). */
@@ -139,9 +150,9 @@ export function prepareAssessYear(ps: PathState): void {
     }
   }
   if (ps.drawdown) {
-    // 0, or in the first drawdown year the tax its months before spending.startMonth pay themselves (engine-01).
+    // 0, or in the first drawdown year the tax and charges its months before spending.startMonth pay themselves (engine-01).
     ps.taxBaseline = ps.preStartTax;
-    ps.otherBaseline = 0;
+    ps.otherBaseline = ps.preStartCharges;
   } else {
     assessInto(ps, ps.zeroW, false, ps.baseline);
     ps.taxBaseline = ps.baseline.tax;
@@ -199,7 +210,11 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
       const o = owner[a]! * PP_REC;
       pp[o + PP.TRAD_DIST] = pp[o + PP.TRAD_DIST]! + x + r;
       // preTaxPenaltyBase(x, …) = x × the year's share (the record's function at one dollar, state.ts).
-      if (x > 0) pp[o + PP.PEN10_BASE] = pp[o + PP.PEN10_BASE]! + x * ps.preTaxShare[a]!;
+      if (x > 0) {
+        const penalized = x * ps.preTaxShare[a]!;
+        pp[o + PP.PEN10_BASE] = pp[o + PP.PEN10_BASE]! + penalized;
+        pp[o + PP.TRAD_PENALTY] = pp[o + PP.TRAD_PENALTY]! + penalized;
+      }
     } else if (tr === ROTH) {
       rothW[owner[a]!] = rothW[owner[a]!]! + x;
     } else if (tr === HSA) {
@@ -264,12 +279,16 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
   ti[TI.YEAR_FRACTION] = f;
   tax.federalTaxInto(ps.taxTable, taxOffset(t, ps.status), ti, out.taxResult);
 
+  const ch = out.charges;
+  tax.chargesInto(run.charges.law, ps.chargeTable, chargeOffset(t), ps.chargeIn, pp, out.taxResult, ti, ch);
+
   const total = out.taxResult[TO.TOTAL]!;
-  const other = 0;
+  const other = ch[CH.TOTAL]!;
   out.tax = total;
   out.otherCharges = other;
+  out.cliffRoom = ch[CH.CLIFF_ROOM]!;
   out.net = ps.drawdown
-    ? ps.cashIncome + ps.rmdTotal + withdrawn - ps.employeeTotal - ps.payrollTotal - ps.need - (total - ps.taxBaseline) - other - ps.preStartCash
+    ? ps.cashIncome + ps.rmdTotal + withdrawn - ps.employeeTotal - ps.payrollTotal - ps.need - (total - ps.taxBaseline) - (other - ps.otherBaseline) - ps.preStartCash
     : ps.rmdTotal + withdrawn - ps.need - (total - ps.taxBaseline) - (other - ps.otherBaseline);
 }
 

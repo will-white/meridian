@@ -1,12 +1,13 @@
-import type {
-  ClassWeights,
-  ReturnModelConfigInput,
+import {
+  type ClassWeights,
+  type ReturnModelConfigInput,
   SimInput,
-  SimInputAccount,
-  SimInputContribution,
-  SimInputConversion,
-  SimInputIncome,
-  StrategyConfigInput,
+  type SimInputAccount,
+  type SimInputContribution,
+  type SimInputConversion,
+  type SimInputIncome,
+  type StrategyConfigInput,
+  chargesOff,
 } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
 import { assessInto } from "../assess.js";
@@ -168,6 +169,48 @@ function household(h: number): Household {
   return { input, ss: [chance(0.6) ? int(0, 50) * 1000 : 0, chance(0.6) ? int(0, 30) * 1000 : 0] };
 }
 
+/**
+ * Household `h` with every charge on (IRMAA, the marketplace, Colorado's income tax), from its own
+ * generator so that `household(h)` stays as it is: Medicare from the month of 65, a marketplace
+ * quote for most people before that, returns of the two years before the plan, other members.
+ */
+function chargedHousehold(h: number): Household {
+  const { input, ss } = household(h);
+  const rnd = generator(0x7a110000 + h);
+  const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+  const start = input.plan.startMonth;
+  const people = input.household.people;
+  const charged = {
+    ...input,
+    household: {
+      ...input.household,
+      otherMembers: int(0, 3) === 0 ? int(1, 3) : 0,
+      priorMagi: [2, 1].map((back) => ({ year: input.plan.startYear - back, filingStatus: people.length === 2 ? "married_joint" : "single", magiCents: String(int(20, 400) * 100000) })),
+    },
+    spending: {
+      ...input.spending,
+      healthcare: people.map((p) => {
+        const turns65 = month(p.birthYear + 65, p.birthMonth);
+        const medicareFrom = turns65 > start ? turns65 : start;
+        const benchmark = int(700, 1600);
+        return {
+          personId: p.id,
+          preMedicareAnnualCents: "0",
+          preMedicareFrom: p.retirementMonth > start ? p.retirementMonth : start,
+          medicareFrom,
+          medicareAnnualCents: String(int(2, 8) * 100000),
+          realGrowthBp: 0,
+          inBase: false,
+          medicarePartD: rnd() < 0.8,
+          ...(rnd() < 0.85 ? { marketplace: { benchmarkMonthlyCents: String(benchmark * 100), enrolledMonthlyCents: String(Math.round(benchmark * (0.7 + 0.5 * rnd())) * 100), quotedAtAge: Math.min(64, Math.max(21, input.plan.startYear - p.birthYear)) } } : {}),
+        };
+      }),
+    },
+    settings: { ...input.settings, charges: { ...chargesOff(), irmaa: true, aca: rnd() < 0.8 ? "current_law" : "enhanced_restored", stateTax: true } },
+  };
+  return { input: SimInput.parse(charged), ss };
+}
+
 interface Sweep {
   years: number;
   drawdownYears: number;
@@ -183,6 +226,8 @@ interface Sweep {
   topUps: number;
   short: number;
   surplus: number;
+  /** Years with a charge beside the federal tax. */
+  charged: number;
 }
 
 /**
@@ -190,8 +235,8 @@ interface Sweep {
  * year (WD-19, WD-21) and, while `sweep.monotoneYears < monotoneWanted`, probes net along the
  * order at 50 points of each year with something to take (WD-20).
  */
-function runHousehold(h: number, sweep: Sweep, monotoneWanted: number): void {
-  const { input, ss } = household(h);
+function runHousehold(h: number, sweep: Sweep, monotoneWanted: number, charged = false): void {
+  const { input, ss } = charged ? chargedHousehold(h) : household(h);
   expect(validateInput(input), `household ${h}`).toEqual([]);
   const run = prepare(input);
   const A = run.accountCount;
@@ -256,8 +301,10 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number): void {
     const everything = taken >= available - CASH_TOL;
     if (everything && net < -CASH_TOL) sweep.short++;
     if (atRule && net > CASH_TOL) sweep.surplus++;
-    if (calls > ASSESS_MAX_CALLS || !(converged || atRule || everything)) sweep.contractFailures.push(`${where}: calls ${calls}, net ${net}, taken ${taken}, wd ${wd}, available ${available}`);
-    if ((y(YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED) !== 0) sweep.contractFailures.push(`${where}: not converged`);
+    if (y(YR.OTHER_CHARGES) > 0) sweep.charged++;
+    // With charges on, a year can end with a surplus above a jump of the credit (charges.md §7.1).
+    if (!charged && (calls > ASSESS_MAX_CALLS || !(converged || atRule || everything))) sweep.contractFailures.push(`${where}: calls ${calls}, net ${net}, taken ${taken}, wd ${wd}, available ${available}`);
+    if (!charged && (y(YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED) !== 0) sweep.contractFailures.push(`${where}: not converged`);
     // WD-21: income + withdrawals = tax + contributions + payroll tax + funded + surplus (drawdown rows, C52).
     if (y(YR.PHASE) === 1) {
       sweep.drawdownYears++;
@@ -266,7 +313,7 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number): void {
         // With the first drawdown year's months before spending.startMonth (engine-01): their tax
         // (TAX_BASELINE) and take-home (PRE_START_CASH) stay out of the year's cash.
         const sources = y(YR.CASH_INCOME) + y(YR.RMD_TOTAL) + taken;
-        const uses = y(YR.TAX) - y(YR.TAX_BASELINE) + y(YR.OTHER_CHARGES) + y(YR.EMPLOYEE) + y(YR.PAYROLL) + s(SP.FUNDED) + s(SP.SURPLUS) + y(YR.PRE_START_CASH);
+        const uses = y(YR.TAX) - y(YR.TAX_BASELINE) + y(YR.OTHER_CHARGES) - y(YR.CHARGES_BASELINE) + y(YR.EMPLOYEE) + y(YR.PAYROLL) + s(SP.FUNDED) + s(SP.SURPLUS) + y(YR.PRE_START_CASH);
         if (!(Math.abs(sources - uses) <= CASH_TOL)) sweep.identityFailures.push(`${where}: sources ${sources} against uses ${uses}`);
       }
     }
@@ -274,7 +321,18 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number): void {
 }
 
 function newSweep(): Sweep {
-  return { years: 0, drawdownYears: 0, calls: [], solved: 0, contractFailures: [], identityRows: 0, identityFailures: [], monotoneYears: 0, monotoneFailures: [], gross: 0, topUps: 0, short: 0, surplus: 0 };
+  return { years: 0, drawdownYears: 0, calls: [], solved: 0, contractFailures: [], identityRows: 0, identityFailures: [], monotoneYears: 0, monotoneFailures: [], gross: 0, topUps: 0, short: 0, surplus: 0, charged: 0 };
+}
+
+let sweptCharged: Sweep | null = null;
+/** 2,000 household-years with every charge on. */
+function theChargedSweep(): Sweep {
+  if (sweptCharged === null) {
+    const sweep = newSweep();
+    for (let h = 0; sweep.years < 2000; h++) runHousehold(h, sweep, 0, true);
+    sweptCharged = sweep;
+  }
+  return sweptCharged;
 }
 
 let swept: Sweep | null = null;
@@ -330,6 +388,14 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
 
   it("WD-21 the cash identity on 1,000 or more drawdown rows: income + withdrawals = tax + contributions + payroll tax + funded + surplus, within 0.005", () => {
     const sweep = theSweep();
+    expect(sweep.identityRows).toBeGreaterThanOrEqual(1000);
+    expect(sweep.identityFailures).toEqual([]);
+  });
+
+  it("WD-21 with IRMAA, the marketplace and state tax on, 2,000 household-years: the same identity, charges beside the tax", () => {
+    const sweep = theChargedSweep();
+    expect(sweep.years).toBeGreaterThanOrEqual(2000);
+    expect(sweep.charged).toBeGreaterThan(1000);
     expect(sweep.identityRows).toBeGreaterThanOrEqual(1000);
     expect(sweep.identityFailures).toEqual([]);
   });

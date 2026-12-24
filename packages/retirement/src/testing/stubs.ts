@@ -18,6 +18,7 @@ import { type AssessFn, type Assessment, type EngineHooks, type TaxFunctions, ty
 import { TREATMENT } from "../prepare.js";
 import { decideSpending } from "../strategies/decide.js";
 import type { SpendDecision } from "../strategies/types.js";
+import { CH, CH_REC, CI, CLIFF_NONE } from "../tax/charges/index.js";
 import { CL, PT, PT_REC, SO, SO_REC, TAX_OUT, TI, TO } from "../tax/layout.js";
 
 type FederalTaxInto = TaxFunctions["federalTaxInto"];
@@ -206,9 +207,44 @@ export function fixedContributionLimitsInto(l: { deferral: number; catchUp?: num
   };
 }
 
+type ChargesInto = TaxFunctions["chargesInto"];
+
+/** No charge beside the federal tax, and no limit ahead. */
+export const noChargesInto: ChargesInto = (_law, _table, _off, _ci, _pp, _to, _ti, out): void => {
+  for (let k = 0; k < CH_REC; k++) out[k] = 0;
+  out[CH.CLIFF_ROOM] = CLIFF_NONE;
+};
+
+/** No IRMAA: tier 0 and no surcharge. */
+export const noIrmaaInto: TaxFunctions["irmaaYearInto"] = (_table, _off, _carry, ci): void => {
+  for (let k = 0; k < 4; k++) ci[CI.IRMAA_B_0 + k] = 0;
+  ci[CI.IRMAA_TIER] = 0;
+};
+
+/**
+ * `rate` of the income (`TO.MAGI_ACA`) as state tax and, above `limit` dollars of annual income, a
+ * premium of `jump` dollars a year that a credit pays in full below it (charges.md §7.4's stub);
+ * annualized with f.
+ */
+export function flatChargesInto(rate: number, limit: number, jump: number): ChargesInto {
+  return (_law, _table, _off, _ci, _pp, to, ti, out): void => {
+    const f = annualFraction(ti);
+    const magi = to[TO.MAGI_ACA]! / f;
+    const state = rate * to[TO.MAGI_ACA]!;
+    const premium = jump * f;
+    const credit = magi > limit ? 0 : premium;
+    for (let k = 0; k < CH_REC; k++) out[k] = 0;
+    out[CH.PREMIUM] = premium;
+    out[CH.CREDIT] = credit;
+    out[CH.STATE_TAX] = state;
+    out[CH.CLIFF_ROOM] = limit - magi;
+    out[CH.TOTAL] = premium - credit + state;
+  };
+}
+
 /**
  * The tax record with the engine's default stubs: `flatTaxInto(0.2, 0.1)`, no RMD, no Social
- * Security, no payroll tax, no contribution limit; the Roth ordering, the penalty bases, the HSA
+ * Security, no payroll tax, no contribution limit, no charge beside the tax; the Roth ordering, the penalty bases, the HSA
  * split, the taxable yields and `fillPathTables` stay the tax area's (pure arithmetic on the
  * records, no law figure of their own). `over` replaces any member.
  */
@@ -220,6 +256,8 @@ export function stubTaxFunctions(over: Partial<TaxFunctions> = {}): TaxFunctions
     socialSecurityYear: noSocialSecurity,
     employeePayrollTaxInto: noPayrollTaxInto,
     contributionLimitsInto: unlimitedContributionsInto,
+    irmaaYearInto: noIrmaaInto,
+    chargesInto: noChargesInto,
     ...over,
   };
 }
