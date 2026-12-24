@@ -280,6 +280,7 @@ export function orderWithdrawals(order: readonly number[] = DEFAULT_STUB_ORDER, 
   let n = 0;
   const probe: Assessment = createAssessment();
   let calls = 0;
+  let converged = true;
   let view: YearView | null = null;
   let assess: AssessFn | null = null;
   let out: Float64Array = new Float64Array(0);
@@ -309,7 +310,10 @@ export function orderWithdrawals(order: readonly number[] = DEFAULT_STUB_ORDER, 
     let hhi = hhi0;
     let side = 0;
     for (;;) {
-      if (calls >= limit) return hi;
+      if (calls >= limit) {
+        converged = false;
+        return hi;
+      }
       let x = lo - (hlo * (hi - lo)) / (hhi - hlo);
       if (!(x > lo && x < hi)) x = (lo + hi) / 2;
       const hx = net(x);
@@ -329,7 +333,7 @@ export function orderWithdrawals(order: readonly number[] = DEFAULT_STUB_ORDER, 
     }
   };
 
-  return (v: YearView, decision: Readonly<SpendDecision>, a: AssessFn, w: Float64Array): void => {
+  return (v: YearView, decision: Readonly<SpendDecision>, a: AssessFn, w: Float64Array): boolean => {
     if (seq.length !== v.accountCount) {
       const list: number[] = [];
       for (const tr of order) for (let k = 0; k < v.accountCount; k++) if (v.treatment[k] === tr) list.push(k);
@@ -340,6 +344,7 @@ export function orderWithdrawals(order: readonly number[] = DEFAULT_STUB_ORDER, 
     assess = a;
     out = w;
     calls = 0;
+    converged = true;
     let total = 0;
     for (let k = 0; k < n; k++) total += v.available[seq[k]!]!;
     let x: number;
@@ -365,6 +370,7 @@ export function orderWithdrawals(order: readonly number[] = DEFAULT_STUB_ORDER, 
     fill(x);
     view = null;
     assess = null;
+    return converged;
   };
 }
 

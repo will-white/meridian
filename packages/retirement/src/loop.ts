@@ -652,7 +652,7 @@ function yearWithdrawals(ps: PathState, t: number): void {
   const decision = ps.decision;
   const outcome = ps.outcome;
   ps.calls = 0;
-  ps.hooks.planWithdrawals(ps.view, decision, ps.assess, w);
+  const converged = ps.hooks.planWithdrawals(ps.view, decision, ps.assess, w);
   let withdrawn = 0;
   for (let a = 0; a < A; a++) {
     const x = w[a]!;
@@ -685,19 +685,12 @@ function yearWithdrawals(ps: PathState, t: number): void {
   let yearFlags = 0;
   const withdrew = withdrawn > CASH_TOL;
   const surplusLeft = net > CASH_TOL;
-  if (withdrew && surplusLeft) {
-    let converged = false;
-    if (!Number.isNaN(decision.gross)) {
-      // A gross year may end with net > 0 at the rule's own withdrawal (strategies-outputs-web §3.6).
-      const released = decision.gross * ps.f + decision.lump - ps.rmdTotal;
-      const wd = released > 0 ? (released < ps.availableTotal ? released : ps.availableTotal) : 0;
-      converged = withdrawn <= wd + CASH_TOL;
-    }
-    if (!converged) {
-      ps.flags |= PATH_FLAG.NOT_CONVERGED;
-      ps.notConvergedYears += 1;
-      yearFlags |= YEAR_FLAG.NOT_CONVERGED;
-    }
+  // A hook that converged can leave a surplus: the rule's own withdrawal of a gross year
+  // (strategies-outputs-web §3.6), or an amount above a jump of the net (charges.md §7.3).
+  if (withdrew && surplusLeft && !converged) {
+    ps.flags |= PATH_FLAG.NOT_CONVERGED;
+    ps.notConvergedYears += 1;
+    yearFlags |= YEAR_FLAG.NOT_CONVERGED;
   }
   // A record net within the tolerance below 0 is the solver's convergence band (|net| ≤ CASH_TOL,
   // engine-and-returns §3.9): settled as 0, so a funded year carries no shortfall of a few ulps.

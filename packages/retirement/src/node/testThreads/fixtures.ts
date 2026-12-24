@@ -17,6 +17,7 @@ export function violatingThread(): void {
         decideSpending,
         planWithdrawals: (view, _decision, _assess, w) => {
           w[0] = view.available[0]! + 1;
+          return true;
         },
       }),
   });
