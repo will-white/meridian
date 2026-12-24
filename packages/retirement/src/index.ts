@@ -164,6 +164,9 @@ export {
 } from "./aggregate.js";
 export type { ChunkSummary, EngineResult, RunSummary } from "./aggregate.js";
 export { createProductionState, simulateChunk, simulatePathDetail, simulateRun } from "./simulate.js";
+export { addScores, checkScoreRange, createPathScores, scoreChunk } from "./score.js";
+export type { PathScores } from "./score.js";
+export { realPlannerEnv } from "./plannerEnv.js";
 export { essentialCoverageBp, failureSummary, portfolioReturnBp, toFanSeries, toSimSummary, toYearTable, withdrawalRateBp } from "./results/index.js";
 export { EngineInputError, EngineInvariantError, EngineRuntimeError } from "./errors.js";
 // The facade (seams §2.4): ENGINE_VERSION, DATA_VERSION and DATA_CHECKSUM above, validateInput with prepare.

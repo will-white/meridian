@@ -187,6 +187,14 @@ Different from `charges.md`:
 
 **Asked of lane B:** the job hands the whole output to `completeSimRun`, so `ending_deferred_real_cents` is stored from now on. Two of your tests list the stored series and stop until the list has it: `apps/worker/src/jobs/retirementSimulate.engine.test.ts:147` and `apps/api/src/retirementGate.test.ts:105` (one failure there, and four that follow from it). With `ending_deferred_real_cents` added to those two lists (tried locally, not committed: the files are yours) both files pass, 3 and 8 tests.
 
+**A6, `pool.score` and `realPlannerEnv` (2026-12-24).** `src/score.ts`, `SimPool.score(input, { from, to }, opts?)` and the type `PathScores` from `@meridian/retirement/node`; `realPlannerEnv()` from `@meridian/retirement`. O20 passes, and success, ending wealth, federal tax and spending equal a whole run's bit for bit.
+
+- A range outside the run's effective paths, and a part of a historical run, is refused with a `RangeError`; `prepare(input).paths` is the effective count.
+- `charges` and `irmaa` are 0 until A3 fills them.
+- `taxFromPreTaxYears`: `optimizers.md` §2.4 asks that taxable and cash together cannot pay the conversion tax. The loop counts a converting year in which tax was due, pre-tax money left beyond the RMDs, and no taxable money and no cash above the plan's reserve remained: the last dollar spent, and with it the conversion's tax, then came from pre-tax money. A year with taxable money left counts as able to pay, whatever the order took first.
+
+**For lane B:** `apps/api/src/planner.ts` can drop its own `realPlannerEnv` for this one.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.
