@@ -147,3 +147,37 @@ describe("normalizePayee", () => {
   });
 });
 
+
+describe("text after a processor's star (gate finding F3)", () => {
+  // Two merchants behind each processor: they must stay two payees.
+  it.each([
+    ["IN *PLUMBER PRO LLC DENVER CO", "Plumber Pro Llc"],
+    ["IN *CLEANER PRO LLC DENVER CO", "Cleaner Pro Llc"],
+    ["BT*HEADSPACE", "Headspace"],
+    ["BT*DROPBOX", "Dropbox"],
+    ["FSP*GREEN LAWN", "Green Lawn"],
+    ["FSP*CITY POOLS", "City Pools"],
+    ["EB *JAZZ FEST", "Jazz Fest"],
+    ["EB *BOOK FAIR", "Book Fair"],
+    ["CKO*PATREON", "Patreon"],
+    ["CKO*KLARNA", "Klarna"],
+    ["WPY*SCHOOL FUND", "School Fund"],
+    ["WPY*CHOIR", "Choir"],
+  ])("%s -> %s", (raw, expected) => {
+    expect(normalizePayee(raw)).toBe(expected);
+  });
+
+  it("keeps the merchant of a processor it does not know", () => {
+    expect(normalizePayee("XYZ*PATREON")).toBe("Xyz Patreon");
+    expect(normalizePayee("XYZ *DROPBOX")).toBe("Xyz Dropbox");
+    expect(normalizePayee("UBER *EATS")).toBe("Uber Eats");
+  });
+
+  it("still drops codes and service words", () => {
+    expect(normalizePayee("XYZ*2K3JH8U21")).toBe("Xyz");
+    expect(normalizePayee("AMAZON.COM*RTKLMNPQW AMZN.COM/BILL WA")).toBe("Amazon.com");
+    expect(normalizePayee("AMZN MKTP US*RTKLMNPQW")).toBe("Amzn Mktp");
+    expect(normalizePayee("UBER *TRIP")).toBe("Uber");
+    expect(normalizePayee("LYFT *RIDE TUE 5PM")).toBe("Lyft");
+  });
+});

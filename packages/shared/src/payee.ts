@@ -22,7 +22,7 @@ const PREFIXES: RegExp[] = [
   /^ACH\b/i,
   /^DIRECT\s+(DEP(OSIT)?|DEBIT|PAY(MENT)?)\b/i,
   /^(PURCHASE|PAYMENT|WITHDRAWAL|DEPOSIT)\b/i,
-  /^(SQ|SQU|TST|PAYPAL|PP|PY|DD|IC|SP|CKE|GOOGLE|APPLE\.COM\/BILL|AMZN\s+MKTP|PYMT)\s*\*\s*/i,
+  /^(SQ|SQU|TST|PAYPAL|PP|PY|DD|IC|SP|CKE|IN|BT|FSP|EB|CKO|WPY|GOOGLE|APPLE\.COM\/BILL|AMZN\s+MKTP|PYMT)\s*\*\s*/i,
   /^(SQ|TST|PP|PY|DD|IC|SP|CKE)\s*\*/i,
   /^INTL\s*\*/i,
 ];
@@ -77,7 +77,15 @@ const MARK = "\u0002";
 
 const WEEKDAY = "(?:MON|TUE|TUES|WED|THU|THUR|THURS|FRI|SAT|SUN)";
 const STORE_NUMBER = /#\s*\d+\b/g;
-const PROCESSOR_CODE = /\*[A-Z0-9]{4,}\b/gi;
+/**
+ * What follows a "*" is dropped only when it is a code (it holds a digit: *2K3JH8U21), a ride
+ * company's word for the service (LYFT *RIDE), or anything Amazon puts there (its order codes can
+ * be letters only). A plain word is the merchant behind a processor the prefix list does not know
+ * ("XYZ*PATREON"), and dropping it made one payee of all that processor's merchants (gate finding F3).
+ */
+const PROCESSOR_CODE = /\*\s?(?:RIDE|TRIPS?)\b|\*(?=[A-Z]*\d)[A-Z0-9]{4,}\b|(?<=\b(?:AMAZON|AMZN)\b[^*]*)\*[A-Z0-9]{4,}\b/gi;
+/** The "*" left between a processor's name and a merchant's word. */
+const STAR_BEFORE_WORD = /\*(?=\p{L})/gu;
 const PHONE = /\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/g;
 const MASKED_CARD = /\b(X{2,}|\*{2,})\d+\b/gi;
 
@@ -194,7 +202,7 @@ export function normalizePayee(raw: string): string {
     }
   }
 
-  text = stripSegments(text);
+  text = stripSegments(text).replace(STAR_BEFORE_WORD, " ");
 
   const seq = text
     .split(/\s+/)
