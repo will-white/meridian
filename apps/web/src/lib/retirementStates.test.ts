@@ -86,6 +86,7 @@ describe("§5.1 the shell and the Results page's URL state", () => {
     expect(activeNav("/retirement/scenarios/abc")).toBe("/retirement/scenarios");
     expect(activeNav("/retirement/profile")).toBe("/retirement/profile");
     expect(activeNav("/retirement/history")).toBe("/retirement/history");
+    expect(activeNav("/retirement/rules")).toBe("/retirement/rules");
   });
 
   it("?scenario=, ?p= (1 to 99, default 50), ?dollars=, ?view= round-trip with the defaults left out", () => {
@@ -268,6 +269,11 @@ describe("§5.2 and inputs §5 the profile page", () => {
     expect(stepOfPath("incomes.pen1")).toBe("income");
     expect(stepOfPath("spending.goals.roof")).toBe("spending");
     expect(stepOfPath("rothConversions.conv1")).toBe("savings");
+    // The run settings are edited on the scenario's page, not in the wizard (resolver and engine issue paths).
+    for (const path of ["settings.taxRuleSet", "settings.paths", "settings.returnModel", "settings.seed"]) expect(stepOfPath(path), path).toBe("run_settings");
+    expect(issueLinks([{ code: "unknown_rule_set", severity: "error", path: "settings.taxRuleSet", message: "x" }])).toEqual([
+      { code: "unknown_rule_set", severity: "error", message: "x", step: "run_settings", path: "settings.taxRuleSet", fieldId: "field-settings-taxRuleSet" },
+    ]);
     expect(issueFieldId("spending.phases.0.fromAge")).toBe("field-spending-phases-0-fromAge");
     expect(issueLinks([])).toEqual([]);
   });

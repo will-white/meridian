@@ -34,12 +34,13 @@ export interface NavItem {
   label: string;
 }
 
-/** The sub-navigation of `RetirementLayout` (§5.1). */
+/** The sub-navigation of `RetirementLayout` (§5.1; Rules is seams C42's page). */
 export const RETIREMENT_NAV: readonly NavItem[] = [
   { to: "/retirement", label: "Results" },
   { to: "/retirement/profile", label: "Profile" },
   { to: "/retirement/scenarios", label: "Scenarios" },
   { to: "/retirement/history", label: "History" },
+  { to: "/retirement/rules", label: "Rules" },
 ];
 
 /** The active entry: a run's page keeps Results active, a scenario's page Scenarios (§5.1). */
@@ -48,6 +49,7 @@ export function activeNav(pathname: string): string {
   if (path.startsWith("/retirement/profile")) return "/retirement/profile";
   if (path.startsWith("/retirement/scenarios")) return "/retirement/scenarios";
   if (path.startsWith("/retirement/history")) return "/retirement/history";
+  if (path.startsWith("/retirement/rules")) return "/retirement/rules";
   return "/retirement";
 }
 
@@ -280,9 +282,17 @@ export const PROFILE_STEPS: ReadonlyArray<{ id: ProfileStepId; label: string; pr
   { id: "savings", label: "Savings", prefixes: ["contributions", "rothConversions"] },
 ];
 
-/** The step a document path belongs to; the first step for a path outside every step (an issue of the whole plan). */
-export function stepOfPath(path: string): ProfileStepId {
+/** Where an issue is fixed: a step of the profile form, or a scenario's run settings (`settings.*`, §5.4). */
+export type IssueStep = ProfileStepId | "run_settings";
+
+/**
+ * The step a document path belongs to: `settings.*` (the rule set, the paths, the return model, the
+ * seed) is the run-settings form's, on the scenario's page; the first step for a path outside every
+ * step (an issue of the whole plan).
+ */
+export function stepOfPath(path: string): IssueStep {
   const head = path.split(".")[0] ?? "";
+  if (head === "settings") return "run_settings";
   return PROFILE_STEPS.find((s) => s.prefixes.includes(head))?.id ?? "people";
 }
 
@@ -295,7 +305,9 @@ export interface IssueLink {
   code: string;
   severity: PlanIssue["severity"];
   message: string;
-  step: ProfileStepId;
+  step: IssueStep;
+  /** The issue's dot path into the profile document. */
+  path: string;
   fieldId: string;
 }
 
@@ -305,7 +317,7 @@ export function issueLinks(issues: readonly PlanIssue[]): IssueLink[] {
   return [...issues]
     .map((issue, index) => ({ issue, index }))
     .sort((a, b) => rank(a.issue) - rank(b.issue) || a.index - b.index)
-    .map(({ issue }) => ({ code: issue.code, severity: issue.severity, message: issue.message, step: stepOfPath(issue.path), fieldId: issueFieldId(issue.path) }));
+    .map(({ issue }) => ({ code: issue.code, severity: issue.severity, message: issue.message, step: stepOfPath(issue.path), path: issue.path, fieldId: issueFieldId(issue.path) }));
 }
 
 export type ProfilePageState =

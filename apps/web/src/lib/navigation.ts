@@ -1,3 +1,5 @@
+import { RETIREMENT_NAV } from "./retirementStates.js";
+
 /** The shell's navigation, in sidebar order. */
 export const NAV_LINKS: ReadonlyArray<readonly [string, string]> = [
   ["/dashboard", "Dashboard"],
@@ -5,6 +7,7 @@ export const NAV_LINKS: ReadonlyArray<readonly [string, string]> = [
   ["/transactions", "Transactions"],
   ["/accounts", "Accounts"],
   ["/investments", "Investments"],
+  ["/retirement", "Retirement"],
   ["/goals", "Goals"],
   ["/recurring", "Recurring"],
   ["/subscriptions", "Subscriptions"],
@@ -42,6 +45,12 @@ export function pageTitle(pathname: string): string {
     if (path.startsWith("/investments/accounts/")) return `Account · Investments · ${APP}`;
     const sub = INVESTMENT_LINKS.find(([to]) => to === path);
     return sub ? `${sub[1]} · Investments · ${APP}` : `Investments · ${APP}`;
+  }
+  if (path === "/retirement" || path.startsWith("/retirement/")) {
+    if (path.startsWith("/retirement/runs/")) return `Run · Retirement · ${APP}`;
+    if (path.startsWith("/retirement/scenarios/")) return `Scenario · Retirement · ${APP}`;
+    const sub = RETIREMENT_NAV.find(({ to }) => to === path);
+    return sub ? `${sub.label} · Retirement · ${APP}` : `Retirement · ${APP}`;
   }
   const link = NAV_LINKS.find(([to]) => to === path);
   return link ? `${link[1]} · ${APP}` : APP;
