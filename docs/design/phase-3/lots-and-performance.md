@@ -73,7 +73,7 @@ CREATE TABLE "price" (
 );
 CREATE UNIQUE INDEX "price_security_date_idx" ON "price" ("security_id", "date");
 ```
-The engine's `priceAt(security, date)` is "latest close on or before date" (`ORDER BY date DESC LIMIT 1` per security); the unique index serves it.
+The engine's `priceAt(security, date)` (audit decision A20 added: carried across the account's splits since that close) is "latest close on or before date" (`ORDER BY date DESC LIMIT 1` per security); the unique index serves it.
 
 ### holding_snapshot (imports area; engine reads for `positions` valuations and the position check)
 ```sql

@@ -26,6 +26,8 @@ import {
   type LotMethod,
   type LotOpenedBy,
   type PositionMismatch,
+  priceLookup,
+  priceLookupAt,
   type PriceLookup,
   type RealizedSummary,
   type TransferredLot,
@@ -595,21 +597,22 @@ export async function setLotPicks(db: Db, sellTxnId: string, picks: readonly Lot
 
 // ---- Prices for valuation ----
 
-function toHoldingPriceSource(source: "provider" | "implied" | "manual"): HoldingPriceSource {
-  return source;
-}
-
-/** The latest close on or before `asOf` per security; the cash security is always 1. */
-async function priceLookupAsOf(tx: DbOrTx, securityIds: readonly string[], asOf: IsoDate): Promise<PriceLookup> {
+/**
+ * The §3.6 price of the securities of accounts with trades on `asOf`, as the valuation chain and the
+ * performance engine price the same lots (audit decision A20): the latest close on or before it,
+ * else the account's latest trade price, carried across the account's splits since; the cash
+ * security is always 1. `txns` are an account's rows through `asOf`.
+ */
+async function accountPriceLookups(tx: DbOrTx, securityIds: readonly string[], asOf: IsoDate): Promise<(txns: readonly InvestmentTxnInput[]) => PriceLookup> {
   const ids = [...new Set(securityIds)];
-  if (ids.length === 0) return () => null;
+  if (ids.length === 0) return () => () => null;
   const types = await tx.select({ id: security.id, type: security.type }).from(security).where(inArray(security.id, ids));
   const cash = new Set(types.filter((t) => t.type === "cash").map((t) => t.id));
   const latest = await latestPrices(tx, ids.filter((id) => !cash.has(id)), asOf);
-  return (securityId) => {
-    if (cash.has(securityId)) return { close: FIXED8_SCALE, date: asOf, source: "cash" };
-    const p = latest.get(securityId);
-    return p ? { close: p.close, date: p.date, source: toHoldingPriceSource(p.source) } : null;
+  const series = [...latest].flatMap(([securityId, p]) => (p ? [{ securityId, points: [{ date: p.date, close: p.close, source: p.source }] }] : []));
+  return (txns) => {
+    const priceAt = priceLookupAt(priceLookup(series, txns), asOf);
+    return (securityId) => (cash.has(securityId) ? { close: FIXED8_SCALE, date: asOf, source: "cash" } : priceAt(securityId));
   };
 }
 
@@ -659,7 +662,7 @@ export interface ComputeHoldingsResult {
 
 /**
  * The engine's holdings of full-history accounts as of a date: lots from the rows dated on
- * or before `asOf`, priced with the latest close on or before it (cash at 1). The cash line
+ * or before `asOf`, priced as the valuation chain prices them (`accountPriceLookups`). The cash line
  * (`securityId` null) belongs to the valuation chain, which anchors cash on the reported
  * balance; it is not produced here.
  */
@@ -669,7 +672,7 @@ export async function computeHoldings(db: DbOrTx, q: { accountIds: readonly stri
   for (const accountId of [...new Set(q.accountIds)].sort()) {
     const build = await buildAccountLots(db, accountId, { through: q.asOf });
     const securityIds = [...new Set(build.result.lots.map((l) => l.securityId))];
-    const priceAt = await priceLookupAsOf(db, securityIds, q.asOf);
+    const priceAt = (await accountPriceLookups(db, securityIds, q.asOf))(build.txns);
     const meta = await securityMeta(db, securityIds);
     for (const h of holdingsAsOf(build.result.lots, q.asOf, priceAt)) {
       const m = meta.get(h.securityId);
@@ -859,11 +862,13 @@ export async function listLots(db: DbOrTx, q: ListLotsQuery): Promise<ListLotsRe
 
   const engineLots: LotBuildResult["lots"] = [];
   const accounts: LotsAccountRecord[] = [];
+  const txnsByAccount = new Map<string, readonly InvestmentTxnInput[]>();
   for (const accountId of accountIds) {
     const acct = accountById.get(accountId);
     if (!acct) throw new PlanError(404, "not_found", "Account not found");
     if (!isInvestmentAccountType(acct.type)) throw new PlanError(400, "not_investment_account", "Not an investment account");
     const build = await buildAccountLots(db, accountId, { through: q.asOf });
+    txnsByAccount.set(accountId, build.txns);
     for (const l of build.result.lots) {
       if (q.securityId && l.securityId !== q.securityId) continue;
       if (!q.includeClosed && l.quantity <= 0n) continue;
@@ -893,10 +898,10 @@ export async function listLots(db: DbOrTx, q: ListLotsQuery): Promise<ListLotsRe
     return byTicker || compare(a.securityId, b.securityId) || compare(a.acquiredDate, b.acquiredDate) || compare(a.openedByTxnId, b.openedByTxnId) || a.ordinal - b.ordinal;
   });
 
-  const priceAt = await priceLookupAsOf(db, engineLots.map((l) => l.securityId), q.asOf);
-  const valuations = valueLots(engineLots, q.asOf, priceAt);
-  const lots: LotRecord[] = engineLots.map((l, i) => {
-    const v = valuations[i]!;
+  const lookupFor = await accountPriceLookups(db, engineLots.map((l) => l.securityId), q.asOf);
+  const priceAt = new Map([...txnsByAccount].map(([accountId, txns]) => [accountId, lookupFor(txns)]));
+  const lots: LotRecord[] = engineLots.map((l) => {
+    const v = valueLots([l], q.asOf, priceAt.get(l.accountId)!)[0]!;
     return {
       ...l,
       accountName: nameOf(l.accountId),

@@ -312,6 +312,9 @@ describe("the price status table", () => {
     ];
     expect(sortPriceRows(rows).map((r) => r.ticker ?? r.name)).toEqual(["ZZZ", "OLD", "BND", "VFIAX", "VTI", "VXUS", "Cash"]);
     expect(priceRowSeverity(priceRow({ name: "x", priceMode: "implied", priceStatus: "implied", fetchStatus: "error" }))).toBe(4);
+    // Without a feed an old fetch failure is not one: by status only (audit b9-08, second round).
+    expect(sortPriceRows(rows, false).map((r) => r.ticker ?? r.name).slice(0, 1)).toEqual(["OLD"]);
+    expect(priceRowSeverity(priceRow({ name: "x", priceStatus: "current", fetchStatus: "not_found" }), false)).toBeGreaterThan(4);
   });
   it("labels fetch statuses, hours, the schedule and the counts", () => {
     expect(fetchStatusLabel(null)).toBe("never fetched");

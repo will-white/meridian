@@ -64,12 +64,25 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     mkdirSync(dir, { recursive: true });
     return dir;
   };
-  /** A directory of links to every tool the scripts use, except `leaveOut`, plus any fake ones. */
+  /**
+   * A directory with every tool the scripts use, except `leaveOut`, plus any fake ones. Each tool
+   * is started with this process's own PATH: what `command -v` finds may be a wrapper that looks
+   * up the program behind it on PATH, and with only this directory to search it would fail ("rm:
+   * command not found", so a failed backup kept its .part file). `sh` is a link, because the
+   * scripts run themselves with it and must keep the short PATH.
+   */
   const pathWith = (leaveOut: string[], fakes: Record<string, string> = {}) => {
     const bin = newDir("bin");
+    const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
     for (const tool of TOOLS) {
       const real = which(tool);
-      if (!leaveOut.includes(tool) && real.startsWith("/")) symlinkSync(real, path.join(bin, tool));
+      if (leaveOut.includes(tool) || tool in fakes || !real.startsWith("/")) continue;
+      if (tool === "sh") {
+        symlinkSync(real, path.join(bin, tool));
+        continue;
+      }
+      writeFileSync(path.join(bin, tool), `#!/bin/sh\nPATH=${quote(process.env["PATH"] ?? "")} exec ${quote(real)} "$@"\n`);
+      chmodSync(path.join(bin, tool), 0o755);
     }
     for (const [name, body] of Object.entries(fakes)) {
       writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`);
@@ -141,12 +154,40 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(run(BACKUP, ["--health"], baseEnv(root)).status).toBe(1);
   });
 
+  /**
+   * A simulated clock in a file: the fake `date` reads it (and moves it on by `tick` seconds per
+   * reading, so midnight can fall between two readings), the fake `sleep` moves it on by the time
+   * asked for, logs the second it wakes at and stops the nightly loop at its `stopAt`-th call.
+   */
+  const fakeClock = (root: string, start: string, stopAt: number, tick = 0) => {
+    const clock = path.join(root, "clock");
+    const wakes = path.join(root, "wakes");
+    writeFileSync(clock, `${Date.parse(start) / 1000}\n`);
+    writeFileSync(wakes, "");
+    const real = which("date");
+    return {
+      fakes: {
+        date: `if [ "$2" = "-d" ]; then exec ${real} "$@"; fi\nt=$(cat "${clock}"); echo $((t + ${tick})) > "${clock}"\nexec ${real} -u -d "@$t" "$2"`,
+        sleep: `t=$(cat "${clock}"); echo $((t + $1)) > "${clock}"; echo $((t + $1)) >> "${wakes}"\n[ "$(grep -c . "${wakes}")" -ge ${stopAt} ] && kill -TERM $PPID; exit 0`,
+      },
+      /** When the loop woke to make each backup; the last wake only stopped it. */
+      backupsAt: () =>
+        readFileSync(wakes, "utf8")
+          .trim()
+          .split("\n")
+          .slice(0, -1)
+          .map((t) => new Date(Number(t) * 1000).toISOString().slice(0, 19)),
+    };
+  };
+
   it("a7-backup-deploy-secrets-01: in nightly mode a failed backup is reported as FAILED and the loop goes on", () => {
     const root = newDir("nightly-fail");
-    const bin = pathWith([], { sleep: fakeSleep(path.join(root, "sleeps"), 3) });
+    const clock = fakeClock(root, "2026-12-23T23:58:00Z", 3);
+    const bin = pathWith([], clock.fakes);
     const result = run(BACKUP, ["--nightly"], baseEnv(root, { PATH: bin, POSTGRES_DB: `${source.databaseName}_missing` }));
     // Two nights ran (the third sleep stopped the loop), and each one failed out loud.
-    expect(result.stderr.match(/FAILED: the dump did not complete/g)?.length).toBe(2);
+    expect(result.stderr.match(/FAILED: the dump did not complete/g)?.length, result.stderr).toBe(2);
+    expect(clock.backupsAt()).toEqual(["2026-12-24T02:00:00", "2026-12-25T02:00:00"]);
     expect(result.stdout).not.toContain("wrote");
     expect(result.stdout).not.toContain("promoted");
     expect(files(path.join(root, "daily"))).toEqual([]);
@@ -154,6 +195,43 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     const health = run(BACKUP, ["--health"], baseEnv(root));
     expect(health.status).toBe(1);
     expect(health.stdout).toContain("the last backup failed");
+  });
+
+  it.each([
+    // start, BACKUP_HOUR, the first two backups
+    ["2026-12-23T23:58:00Z", 2, ["2026-12-24T02:00:00", "2026-12-25T02:00:00"]],
+    ["2026-12-23T23:59:59Z", 2, ["2026-12-24T02:00:00", "2026-12-25T02:00:00"]],
+    ["2026-12-24T00:00:00Z", 2, ["2026-12-24T02:00:00", "2026-12-25T02:00:00"]],
+    ["2026-12-24T01:59:59Z", 2, ["2026-12-24T02:00:00", "2026-12-25T02:00:00"]],
+    // Started on the hour or just after it: tonight's hour has come, so the first is tomorrow's.
+    ["2026-12-24T02:00:00Z", 2, ["2026-12-25T02:00:00", "2026-12-26T02:00:00"]],
+    ["2026-12-24T12:30:00Z", 2, ["2026-12-25T02:00:00", "2026-12-26T02:00:00"]],
+    // Backups at midnight itself, across a month and a year.
+    ["2026-12-30T23:59:59Z", 0, ["2026-12-31T00:00:00", "2027-01-01T00:00:00"]],
+    ["2026-12-31T00:00:00Z", 0, ["2027-01-01T00:00:00", "2027-01-02T00:00:00"]],
+    ["2026-12-30T22:59:59Z", 23, ["2026-12-30T23:00:00", "2026-12-31T23:00:00"]],
+    ["2026-12-30T23:00:01Z", 23, ["2026-12-31T23:00:00", "2027-01-01T23:00:00"]],
+  ] as const)("a7-backup-deploy-secrets-01 (clock): started at %s with BACKUP_HOUR %i, one backup is made each night at the hour", (start, hour, expected) => {
+    const root = newDir("nightly-clock");
+    const clock = fakeClock(root, start, 3);
+    const result = run(BACKUP, ["--nightly"], baseEnv(root, { PATH: pathWith([], clock.fakes), BACKUP_HOUR: String(hour) }));
+    expect(clock.backupsAt(), result.stderr).toEqual(expected);
+    expect(files(path.join(root, "daily"))).toEqual(expected.map((at) => `meridian-${at.replace(/[-:]/g, "")}Z.sql.gz.enc`));
+  });
+
+  it("a7-backup-deploy-secrets-01 (clock): midnight passing between the loop's two readings of the clock skips no night and repeats none", () => {
+    // Each reading is a second after the one before, so from 23:59:58 (read once for the start record) the time is read at 23:59:59 and the date on the next day.
+    for (const [start, hour, nights] of [
+      ["2026-12-23T23:59:58Z", 0, ["2026-12-24", "2026-12-25"]],
+      ["2026-12-23T23:59:58Z", 2, ["2026-12-24", "2026-12-25"]],
+    ] as const) {
+      const root = newDir("nightly-tick");
+      const clock = fakeClock(root, start, 3, 1);
+      run(BACKUP, ["--nightly"], baseEnv(root, { PATH: pathWith([], clock.fakes), BACKUP_HOUR: String(hour) }));
+      expect(clock.backupsAt().map((at) => at.slice(0, 10)), start).toEqual(nights);
+      for (const at of clock.backupsAt()) expect(at.slice(11, 16), start).toBe(`${String(hour).padStart(2, "0")}:00`);
+      expect(files(path.join(root, "daily")), start).toHaveLength(2);
+    }
   });
 
   it("a7-backup-deploy-secrets-02: a failing pg_dump writes nothing, keeps every good copy and promotes nothing", () => {

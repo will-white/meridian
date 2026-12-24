@@ -18,6 +18,7 @@ import type {
   ValueSource,
 } from "./enums.js";
 import { periodStart } from "./investments.js";
+import { priceAcrossSplits, type SplitRatio } from "./lots.js";
 import { dayOfWeek, previousTradingDay, tradingDaysBetween } from "./marketCalendar.js";
 import { formatCents } from "./money.js";
 import { monthEnd, monthKey, truncDiv } from "./months.js";
@@ -152,6 +153,12 @@ export interface ValuationTradePrice {
   price: Fixed8;
 }
 
+/** A `split` row of a full-history account: a price from before it is divided by its ratio when carried past it. */
+export interface ValuationSplit extends SplitRatio {
+  accountId: string;
+  securityId: string;
+}
+
 /** The lot engine's `cashEffects` (trade legs, dividends, interest, fees); rolls cash forward on the lots basis. */
 export interface ValuationCashEffect {
   accountId: string;
@@ -184,6 +191,12 @@ export interface ValuationInput {
    * leaving the account without a value until its first statement. Absent = none.
    */
   tradePrices?: readonly ValuationTradePrice[];
+  /**
+   * Full-history accounts' splits. Prices are stored as quoted and the account's quantities are
+   * split-adjusted, so a close or trade price from before a split is carried past it divided by
+   * the ratio (`priceAcrossSplits`; audit decision A20). Absent = none.
+   */
+  splits?: readonly ValuationSplit[];
 }
 
 // ---- Output ----
@@ -285,6 +298,8 @@ interface Context {
   prices: Map<string, PriceIndex>;
   /** Trade prices per `accountId␀securityId`, one per date (the last in stream order), ascending. */
   tradePrices: Map<string, PriceIndex>;
+  /** Splits per `accountId␀securityId`. */
+  splits: Map<string, ValuationSplit[]>;
   countBehind: (from: IsoDate, to: IsoDate) => number;
 }
 
@@ -436,6 +451,12 @@ function buildContext(input: ValuationInput): Context {
     tradePrices.set(key, { dates: rows.map((r) => r.date), rows });
   }
 
+  const splits = new Map<string, ValuationSplit[]>();
+  for (const s of input.splits ?? []) {
+    const key = tradeKey(s.accountId, s.securityId);
+    splits.set(key, [...(splits.get(key) ?? []), s]);
+  }
+
   const snapshots = groupByAccount(input.snapshots);
   const balances = groupByAccount(input.balances);
   const flows = groupByAccount(input.flows);
@@ -466,7 +487,7 @@ function buildContext(input: ValuationInput): Context {
     return count;
   };
 
-  return { input, accounts, securities, prices, tradePrices, countBehind };
+  return { input, accounts, securities, prices, tradePrices, splits, countBehind };
 }
 
 function tradeKey(accountId: string, securityId: string): string {
@@ -504,9 +525,18 @@ function latestRow(index: PriceIndex | undefined, date: IsoDate): ValuationPrice
   return i === 0 ? null : index.rows[i - 1]!;
 }
 
-/** The lots basis' price (§3.6): the latest close on or before `date`, else the account's latest trade price on or before it. */
+/** A price row as the price of one of the account's shares on `date`: carried across the splits after the row's date. */
+function acrossSplits(ctx: Context, accountId: string, row: ValuationPrice | null, date: IsoDate): ValuationPrice | null {
+  const splits = row && ctx.splits.get(tradeKey(accountId, row.securityId));
+  return row && splits ? { ...row, close: priceAcrossSplits(row.close, row.date, date, splits) } : row;
+}
+
+/**
+ * The lots basis' price (§3.6): the latest close on or before `date`, else the account's latest
+ * trade price on or before it, either one carried across the account's splits since.
+ */
 function lotsPriceOn(ctx: Context, accountId: string, securityId: string, date: IsoDate): ValuationPrice | null {
-  return priceRowOn(ctx, securityId, date) ?? latestRow(ctx.tradePrices.get(tradeKey(accountId, securityId)), date);
+  return acrossSplits(ctx, accountId, priceRowOn(ctx, securityId, date) ?? latestRow(ctx.tradePrices.get(tradeKey(accountId, securityId)), date), date);
 }
 
 function latestBalance(acct: AccountData, date: IsoDate): ValuationBalance | null {
@@ -1087,8 +1117,9 @@ function accountDayChange(ctx: Context, valuation: AccountValuation, asOf: IsoDa
     if (line.kind !== "position" || line.securityId === null || line.quantity === null) continue;
     const security = securityOf(ctx, line.securityId);
     if (security.type === "cash") continue;
-    const current = priceRowOn(ctx, security.id, asOf);
-    const previous = priceRowOn(ctx, security.id, prior);
+    // The quantity is the one held on the valued date, so both closes are per share of that date.
+    const current = acrossSplits(ctx, valuation.accountId, priceRowOn(ctx, security.id, asOf), valuation.date);
+    const previous = acrossSplits(ctx, valuation.accountId, priceRowOn(ctx, security.id, prior), valuation.date);
     const lineCents = current && previous ? mulToCents(line.quantity, current.close) - mulToCents(line.quantity, previous.close) : null;
     if (lineCents === null) {
       if (!current) reason = "missing_price";

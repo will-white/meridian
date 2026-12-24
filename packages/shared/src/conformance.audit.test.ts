@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseFixed8 } from "./decimal.js";
-import { modifiedDietz, trueTwr } from "./performance.js";
+import { priceAcrossSplits, type InvestmentTxnInput } from "./lots.js";
+import { modifiedDietz, priceLookup, securitiesFlows, trueTwr } from "./performance.js";
 import { batchUndo, entityRevert, planCellUndoEdits, type UndoableEntry } from "./planHistory.js";
-import { priceStatusOf, valueAccountOn, type ValuationInput, type ValuationSecurity } from "./valuation.js";
+import { dayChange, priceStatusOf, valueAccountOn, type ValuationInput, type ValuationSecurity } from "./valuation.js";
 
 /**
  * Audit batch b9-conformance-plan-investments: the pure-engine findings
@@ -183,5 +184,99 @@ describe("b9-03: undoing a batch of the plan's history", () => {
     const first = entry({ at: "2026-11-13T10:00:01.000Z", entity: "savings_goal", entityId: GOAL, before: { monthlyContributionCents: "10000" }, after: { monthlyContributionCents: "20000" } });
     const second = entry({ at: "2026-11-13T10:00:02.000Z", entity: "savings_goal", entityId: GOAL, before: { monthlyContributionCents: "20000" }, after: { monthlyContributionCents: "30000" } });
     expect(batchUndo([second, first]).requests.map((r) => r.body)).toEqual([{ monthlyContributionCents: "20000" }, { monthlyContributionCents: "10000" }]);
+  });
+});
+
+describe("b9 second round: a price from before a split is not the price after it", () => {
+  // 20 VTI bought at 300.00 on 2026-10-01 (6,000.00); VTI splits 2:1 on Mon 2026-10-12: 40 shares, a share of
+  // before being two of now, so the last price carried past the split is 150.00 and the position still 6,000.00.
+  const SPLIT = "2026-10-12";
+  const input = (over: Partial<ValuationInput> = {}): ValuationInput => ({
+    expectedThrough: "2026-10-13",
+    accounts: [{ id: A, name: "Brokerage", type: "brokerage", taxTreatment: "taxable", fidelity: "full_history", cashInference: "auto" }],
+    securities: SECURITIES,
+    prices: [],
+    snapshots: [],
+    balances: [],
+    flows: [],
+    tradePositions: [
+      { accountId: A, date: "2026-10-01", quantityBySecurity: new Map([[VTI, f("20")]]) },
+      { accountId: A, date: SPLIT, quantityBySecurity: new Map([[VTI, f("40")]]) },
+    ],
+    tradePrices: [{ accountId: A, securityId: VTI, date: "2026-10-01", price: f("300") }],
+    splits: [{ accountId: A, securityId: VTI, date: SPLIT, num: 2, den: 1 }],
+    ...over,
+  });
+  const txn = (over: Partial<InvestmentTxnInput>): InvestmentTxnInput => ({
+    id: "t",
+    accountId: A,
+    securityId: VTI,
+    date: "2026-10-01",
+    sequence: 0,
+    type: "buy",
+    quantity: null,
+    price: null,
+    amountCents: 0n,
+    feeCents: null,
+    splitNum: null,
+    splitDen: null,
+    costBasisCents: null,
+    acquiredDate: null,
+    transferGroupId: null,
+    counterpartyAccountId: null,
+    ...over,
+  });
+  const buy = txn({ id: "b1", quantity: f("20"), price: f("300"), amountCents: -600_000n });
+  const split = txn({ id: "sp", date: SPLIT, type: "split", splitNum: 2, splitDen: 1 });
+
+  it("priceAcrossSplits: the splits after the price's date through the valued date, one rounding", () => {
+    const s = (date: string, num: number, den: number) => ({ date, num, den });
+    // 2:1 → 300 / 2 = 150; not before the split's day; a price of the split's own day is already the new share's.
+    expect(priceAcrossSplits(f("300"), "2026-10-01", "2026-10-11", [s(SPLIT, 2, 1)])).toBe(f("300"));
+    expect(priceAcrossSplits(f("300"), "2026-10-01", SPLIT, [s(SPLIT, 2, 1)])).toBe(f("150"));
+    expect(priceAcrossSplits(f("151"), SPLIT, "2026-10-13", [s(SPLIT, 2, 1)])).toBe(f("151"));
+    // A 1:10 reverse split: 3.00 → 30.00. 3:2: 100 × 2 / 3 = 66.666666666… → 66.66666667.
+    expect(priceAcrossSplits(f("3"), "2026-10-01", "2026-10-13", [s(SPLIT, 1, 10)])).toBe(f("30"));
+    expect(priceAcrossSplits(f("100"), "2026-10-01", "2026-10-13", [s(SPLIT, 3, 2)])).toBe(f("66.66666667"));
+    // 3:1 then 1:3 cancel exactly: 100 × (1 × 3) / (3 × 1), rounded once (twice would give 99.99999999).
+    expect(priceAcrossSplits(f("100"), "2026-10-01", "2026-10-13", [s("2026-10-05", 3, 1), s(SPLIT, 1, 3)])).toBe(f("100"));
+  });
+
+  it("the Portfolio's chain: the last trade price is carried across the split", () => {
+    expect(valueAccountOn(input(), A, "2026-10-11").lines[0]).toMatchObject({ quantity: f("20"), price: f("300"), valueCents: 600_000n });
+    // 40 × 150.00 = 6,000.00; it was 40 × 300.00 = 12,000.00.
+    for (const d of [SPLIT, "2026-10-13"]) expect(valueAccountOn(input(), A, d).lines[0], d).toMatchObject({ quantity: f("40"), price: f("150"), priceDate: "2026-10-01", priceSource: "txn", valueCents: 600_000n });
+  });
+
+  it("the Portfolio's chain: so is the last close (a statement's price, or a feed that has not caught up); another account's split is not this one's", () => {
+    // The statement's 310.00 of Fri 10-09 → 155.00: 40 × 155.00 = 6,200.00. A close of the split's day (152.00) is used as it is: 6,080.00.
+    const prices = [{ securityId: VTI, date: "2026-10-09", close: f("310"), source: "implied" as const }];
+    expect(valueAccountOn(input({ prices }), A, "2026-10-12").lines[0]).toMatchObject({ price: f("155"), priceDate: "2026-10-09", priceSource: "implied", valueCents: 620_000n });
+    const later = [...prices, { securityId: VTI, date: SPLIT, close: f("152"), source: "provider" as const }];
+    expect(valueAccountOn(input({ prices: later }), A, "2026-10-13").lines[0]).toMatchObject({ price: f("152"), valueCents: 608_000n });
+    const others = input({ prices, splits: [{ accountId: "another", securityId: VTI, date: SPLIT, num: 2, den: 1 }], tradePositions: [{ accountId: A, date: "2026-10-01", quantityBySecurity: new Map([[VTI, f("20")]]) }] });
+    expect(valueAccountOn(others, A, "2026-10-13").lines[0]).toMatchObject({ price: f("310"), valueCents: 620_000n });
+  });
+
+  it("the day change on the split's day is the market's move, not the halving of the price", () => {
+    // Fri 10-09 close 310.00 = 155.00 a new share; Mon 10-12 close 152.00: 40 × (152 − 155) = −120.00. It was 40 × (152 − 310) = −6,320.00.
+    const prices = [
+      { securityId: VTI, date: "2026-10-09", close: f("310"), source: "provider" as const },
+      { securityId: VTI, date: SPLIT, close: f("152"), source: "provider" as const },
+    ];
+    const dc = dayChange(input({ prices, expectedThrough: SPLIT }), [A], SPLIT);
+    expect(dc).toMatchObject({ asOf: SPLIT, prior: "2026-10-09", cents: -12_000n });
+    expect(dc.accounts[0]!.lines[0]).toMatchObject({ priorPrice: { date: "2026-10-09", close: f("155") }, asOfPrice: { close: f("152") } });
+  });
+
+  it("the performance engine's chain and its securities transfers use the same price", () => {
+    const priceOn = priceLookup([], [buy, split]);
+    expect(priceOn(VTI, "2026-10-11")).toEqual({ close: f("300"), date: "2026-10-01", source: "txn" });
+    expect(priceOn(VTI, SPLIT)).toEqual({ close: f("150"), date: "2026-10-01", source: "txn" });
+    const withClose = priceLookup([{ securityId: VTI, points: [{ date: "2026-10-09", close: f("310"), source: "implied" }] }], [buy, split]);
+    expect(withClose(VTI, "2026-10-13")).toEqual({ close: f("155"), date: "2026-10-09", source: "implied" });
+    // 10 of the new shares leave without a price of their own: 10 × 150.00 = −1,500.00.
+    const out = txn({ id: "x", date: "2026-10-13", type: "transfer", quantity: -f("10") });
+    expect(securitiesFlows({ accountId: A, txns: [buy, split, out] }, priceLookup([], [buy, split, out])).flows.map((x) => x.amountCents)).toEqual([-150_000n]);
   });
 });

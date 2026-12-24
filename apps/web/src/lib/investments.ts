@@ -188,6 +188,11 @@ export function priceSourceLabel(source: HoldingPriceSource | null | undefined):
   return source ? PRICE_SOURCE_LABELS[source] : "unknown";
 }
 
+/** "1 trading day", "3 trading days". */
+export function tradingDaysText(n: number): string {
+  return `${n} trading day${n === 1 ? "" : "s"}`;
+}
+
 export interface PriceStatusInput {
   priceStatus: PriceStatus;
   priceDate: string | null;
@@ -196,7 +201,7 @@ export interface PriceStatusInput {
   priceSource?: HoldingPriceSource | null;
 }
 
-/** The chip's text: "as of 10/13/26 · feed", "stale 3 trading days (10/08/26)", "implied as of 09/30/26", "carried from statement". */
+/** The chip's text: "as of 10/13/26 · feed", "stale 3 trading days (10/08/26)", "implied as of 09/30/26", "trade price as of 06/01/26", "carried from statement". */
 export function priceStatusText(p: PriceStatusInput): string {
   const date = p.priceDate ? shortDate(p.priceDate) : null;
   switch (p.priceStatus) {
@@ -207,9 +212,11 @@ export function priceStatusText(p: PriceStatusInput): string {
     case "stale": {
       const n = p.tradingDaysBehind;
       if (n === null || n <= 0) return `stale${date ? ` (${date})` : ""}`;
-      return `stale ${n} trading day${n === 1 ? "" : "s"}${date ? ` (${date})` : ""}`;
+      return `stale ${tradingDaysText(n)}${date ? ` (${date})` : ""}`;
     }
     case "implied":
+      // Without a feed an old feed close or a trade's price has this status too: name what it is.
+      if (p.priceSource === "txn" || p.priceSource === "provider") return `${priceSourceLabel(p.priceSource)} price${date ? ` as of ${date}` : ""}`;
       return date ? `implied as of ${date}` : "implied";
     case "manual":
       return date ? `manual · ${date}` : "manual";

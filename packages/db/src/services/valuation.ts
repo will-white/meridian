@@ -36,6 +36,7 @@ import {
   type ValuationSecurity,
   type ValuationSnapshotLine,
   type ValuationTradePosition,
+  type ValuationSplit,
   type ValuationTradePrice,
 } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
@@ -300,10 +301,12 @@ export async function loadValuationInput(db: DbOrTx, q: LoadValuationInputQuery)
 
   // Full-history accounts: the lot engine's checkpoints (complete), the trades' cash legs and the
   // trades' own prices, which price a position that has no close yet (audit decision A20; the
-  // performance engine's `txn` quote over the same rows, in stream order).
+  // performance engine's `txn` quote over the same rows, in stream order), and the splits a price
+  // from before them is carried across.
   const tradePositions: ValuationTradePosition[] = [];
   const cashEffects: ValuationCashEffect[] = [];
   const tradePrices: ValuationTradePrice[] = [];
+  const splits: ValuationSplit[] = [];
   for (const a of accounts) {
     if (a.fidelity !== "full_history") continue;
     const build = await buildAccountLots(db, a.id);
@@ -313,7 +316,9 @@ export async function loadValuationInput(db: DbOrTx, q: LoadValuationInputQuery)
     }
     for (const e of build.result.cashEffects) cashEffects.push({ accountId: a.id, date: e.date, cents: e.cents });
     for (const t of sortInvestmentTxns(build.txns)) {
-      if (t.securityId === null || t.price === null || t.date > q.to) continue;
+      if (t.securityId === null || t.date > q.to) continue;
+      if (t.type === "split" && t.splitNum !== null && t.splitDen !== null) splits.push({ accountId: a.id, securityId: t.securityId, date: t.date, num: t.splitNum, den: t.splitDen });
+      if (t.price === null) continue;
       tradePrices.push({ accountId: a.id, securityId: t.securityId, date: t.date, price: t.price });
     }
   }
@@ -357,7 +362,7 @@ export async function loadValuationInput(db: DbOrTx, q: LoadValuationInputQuery)
   const flows: ValuationFlow[] = flowRows.map((f) => ({ accountId: f.accountId, date: f.date, amountCents: f.amountCents, kind: f.kind }));
 
   const firsts = await firstDataDates(db, ids, fidelities);
-  return { expectedThrough, ...feed, accounts, securities, prices, snapshots, balances, flows, tradePositions, cashEffects, tradePrices, fidelities, firstDataDates: firsts };
+  return { expectedThrough, ...feed, accounts, securities, prices, snapshots, balances, flows, tradePositions, cashEffects, tradePrices, splits, fidelities, firstDataDates: firsts };
 }
 
 /** The chain on one date for several accounts (the reconcile preview, the views' context, the valuation job). */
