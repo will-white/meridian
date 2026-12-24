@@ -395,3 +395,37 @@ export const ROLLOVER_LABELS: Record<PlanCategoryRow["rolloverMode"], string> = 
   surplus: "Carry surplus only",
   all: "Carry surplus and overspend",
 };
+
+// ---- Column window (compact grid) ----
+
+/** Sizes in px: the sticky name column, one month column, and the scroll container's inner width. */
+export interface GridWidths {
+  name: number;
+  column: number;
+  view: number;
+}
+
+/** The month columns to mount, inclusive. */
+export interface ColumnWindow {
+  first: number;
+  last: number;
+}
+
+/** Columns kept mounted on each side of those in view, so a neighbour can take the focus. */
+export const COLUMN_OVERSCAN = 2;
+
+/** The columns in view at a scroll position plus the overscan; null when all are to be mounted (sizes unknown, or they all fit). */
+export function columnWindow(scrollLeft: number, widths: GridWidths, count: number): ColumnWindow | null {
+  const months = widths.view - widths.name;
+  if (widths.column <= 0 || months <= 0) return null;
+  const left = Math.max(0, scrollLeft);
+  const first = Math.max(0, Math.floor(left / widths.column) - COLUMN_OVERSCAN);
+  const last = Math.min(count - 1, Math.ceil((left + months) / widths.column) - 1 + COLUMN_OVERSCAN);
+  return first === 0 && last === count - 1 ? null : { first: Math.min(first, last), last };
+}
+
+/** The mounted columns in order: the window's, and those pinned (the focused one, one about to take the focus). */
+export function mountedColumns(window: ColumnWindow | null, count: number, pinned: ReadonlyArray<number | null>): number[] {
+  const all = Array.from({ length: count }, (_, col) => col);
+  return window === null ? all : all.filter((col) => (col >= window.first && col <= window.last) || pinned.includes(col));
+}

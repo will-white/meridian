@@ -1,4 +1,4 @@
-import { useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { memo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
 import type { PlanCellView, PlanRow } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { carriedText, plannedInputValue, resolveCellCommit, sourceMarker, type CellCommit, type PlanCategoryRow } from "../../lib/plan.js";
@@ -40,6 +40,9 @@ export function cellTitle(cell: PlanCellView, editable = true): string {
     .join("\n");
 }
 
+/** A cell's place in its row's grid, after the name: the columns before it may not be mounted. */
+const cellPlace = (col: number): CSSProperties => ({ gridColumn: col + 2, gridRow: 1 });
+
 interface CategoryCellProps {
   row: PlanCategoryRow;
   cell: PlanCellView;
@@ -58,7 +61,7 @@ interface CategoryCellProps {
  * notes. A locked cell keeps a read-only input, so the keyboard still walks the grid. In compact
  * mode the cell shows the remaining; the planned input covers it only while it has focus.
  */
-export function CategoryCell({ row, cell, month, rowIndex, col, compact, state, lockedReason, actions }: CategoryCellProps) {
+export const CategoryCell = memo(function CategoryCell({ row, cell, month, rowIndex, col, compact, state, lockedReason, actions }: CategoryCellProps) {
   const display = plannedInputValue(cell);
   const editable = lockedReason === null;
   const [draft, setDraft] = useState<string | null>(null);
@@ -155,7 +158,7 @@ export function CategoryCell({ row, cell, month, rowIndex, col, compact, state, 
   const title = editable ? cellTitle(cell) : `${cellTitle(cell, false)}\n${lockedReason}`;
 
   return (
-    <div className={classes} title={title}>
+    <div className={classes} title={title} style={cellPlace(col)}>
       <div className="plan-planned">
         <input
           ref={inputRef}
@@ -216,7 +219,7 @@ export function CategoryCell({ row, cell, month, rowIndex, col, compact, state, 
       {error && <span className="plan-cell-error">{error}</span>}
     </div>
   );
-}
+});
 
 /**
  * How to show "remaining": red when an outflow bucket is over, green when income
@@ -235,10 +238,10 @@ export function remainingParts(remainingCents: string, bucket: PlanRow["bucket"]
  * A bucket or group subtotal month, laid out like a category cell: planned on the first line,
  * actual and the labelled remaining under it (compact: the remaining only).
  */
-export function TotalCell({ cell, bucket, compact, state }: { cell: PlanCellView; bucket: PlanRow["bucket"]; compact: boolean; state: MonthState }) {
+export const TotalCell = memo(function TotalCell({ cell, col, bucket, compact, state }: { cell: PlanCellView; col: number; bucket: PlanRow["bucket"]; compact: boolean; state: MonthState }) {
   const remaining = remainingParts(cell.remainingCents, bucket);
   return (
-    <div className={`plan-cell total ${state} ${remaining.bad ? "overspent" : ""}`} title={cellTitle(cell, false)}>
+    <div className={`plan-cell total ${state} ${remaining.bad ? "overspent" : ""}`} title={cellTitle(cell, false)} style={cellPlace(col)}>
       {compact ? (
         <span className={`plan-remaining ${remaining.className}`} title={remaining.label}>
           {remaining.amount}
@@ -260,4 +263,4 @@ export function TotalCell({ cell, bucket, compact, state }: { cell: PlanCellView
       )}
     </div>
   );
-}
+});

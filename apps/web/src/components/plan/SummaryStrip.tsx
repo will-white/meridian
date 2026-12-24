@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, memo } from "react";
 import { Link } from "react-router";
 import type { MonthSummaryView } from "@meridian/shared";
 import { money } from "../../lib/format.js";
@@ -25,9 +25,10 @@ const BUCKETS: ReadonlyArray<[keyof MonthSummaryView["committed"], string]> = [
 /**
  * The sticky strip above the grid: one column per month with the month label, left to spend
  * (or to assign), the committed bucket totals (each named, in compact mode too), the pace line
- * for the current month and an uncategorized badge that opens the drill-down panel.
+ * for the current month and an uncategorized badge that opens the drill-down panel. Memoized, as
+ * the grid renders on every scroll step.
  */
-export const SummaryStrip = forwardRef<HTMLDivElement, Props>(function SummaryStrip({ summary, zeroBased, compact, startMonth, onUncategorized }, ref) {
+export const SummaryStrip = memo(forwardRef<HTMLDivElement, Props>(function SummaryStrip({ summary, zeroBased, compact, startMonth, onUncategorized }, ref) {
   const keyLabel = zeroBased ? "To assign" : "Left to spend";
   return (
     <div ref={ref} className={`plan-strip plan-row ${compact ? "compact" : ""}`} role="row">
@@ -88,4 +89,4 @@ export const SummaryStrip = forwardRef<HTMLDivElement, Props>(function SummarySt
       })}
     </div>
   );
-});
+}));

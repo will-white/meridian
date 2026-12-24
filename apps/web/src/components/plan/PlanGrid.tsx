@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { PlanCellEdit, PlanResponse, PlanRow, RolloverMode } from "@meridian/shared";
-import { beforePlanStart, cellEdits, fillRightEdits, monthLabel, nextCategoryIndex, rowHeight, stickyBucketIndex, type DrillTarget, type PlanCategoryRow } from "../../lib/plan.js";
+import { beforePlanStart, cellEdits, columnWindow, fillRightEdits, monthLabel, mountedColumns, nextCategoryIndex, rowHeight, stickyBucketIndex, type ColumnWindow, type DrillTarget, type GridWidths, type PlanCategoryRow } from "../../lib/plan.js";
 import { TRANSACTION_DRAG_TYPE } from "../../lib/recategorize.js";
 import { Badge } from "../ui.js";
 import { CellMenu, type MenuSection } from "./CellMenu.js";
@@ -81,26 +81,69 @@ function RowName({ row }: { row: PlanRow }) {
   );
 }
 
+interface RowContentProps {
+  row: PlanRow;
+  rowIndex: number;
+  months: readonly string[];
+  /** Per month column: its state, and why its planned values are read-only (null: they are not). */
+  states: readonly MonthState[];
+  locks: ReadonlyArray<string | null>;
+  /** The month columns to mount. */
+  columns: readonly number[];
+  compact: boolean;
+  actions: CellActions;
+}
+
+/** A row's name and cells. Memoized: a scroll step renders the rows it mounts, not every cell in view. */
+const RowContent = memo(function RowContent({ row, rowIndex, months, states, locks, columns, compact, actions }: RowContentProps) {
+  return (
+    <>
+      <div className="plan-name" role="rowheader">
+        <RowName row={row} />
+      </div>
+      {columns.map((col) => {
+        const cell = row.cells[col];
+        if (!cell) return null;
+        const month = months[col] ?? "";
+        const state = states[col] ?? "future";
+        return row.kind === "category" ? (
+          <CategoryCell key={month} row={row} cell={cell} month={month} rowIndex={rowIndex} col={col} compact={compact} state={state} lockedReason={locks[col] ?? null} actions={actions} />
+        ) : (
+          <TotalCell key={month} cell={cell} col={col} bucket={row.bucket} compact={compact} state={state} />
+        );
+      })}
+    </>
+  );
+});
+
 /**
  * The virtualized multi-month grid. The summary strip and the current bucket
  * header stick to the top of the scroll container; the name column sticks to
  * the left. Rows are absolutely positioned by the virtualizer and sized to their
  * content (measured), so a cell whose values wrap or carry notes is never
- * covered by the next row.
+ * covered by the next row. In compact mode, where every cell is one line high and so no row
+ * changes height, the columns out of view are not mounted either.
  */
 export function PlanGrid(props: PlanGridProps) {
   const { plan, rows, compact, zeroBased, busy, readOnly, onEdits, onPlanFromAverage, onRollover, onDropTransaction, onDrill, onCellHistory } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripHeight, setStripHeight] = useState(96);
+  const widths = useRef<GridWidths>({ name: 0, column: 0, view: 0 });
+  const [colWindow, setColWindow] = useState<ColumnWindow | null>(null);
+  const [focusedCol, setFocusedCol] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [dragOverCategory, setDragOverCategory] = useState<string | null>(null);
   const months = plan.months;
-  const stateByMonth = useMemo(() => new Map(plan.summary.map((s) => [s.month, s.state])), [plan.summary]);
-  const monthState = (month: string): MonthState => stateByMonth.get(month) ?? "future";
-  const startLock = `Before the plan start month (${monthLabel(plan.startMonth)}): change it in Settings`;
-  const lockFor = (month: string): string | null => (readOnly ? VIEWER_LOCK : beforePlanStart(month, plan.startMonth) ? startLock : null);
+  const states = useMemo<MonthState[]>(() => {
+    const byMonth = new Map(plan.summary.map((s) => [s.month, s.state]));
+    return months.map((month) => byMonth.get(month) ?? "future");
+  }, [plan.summary, months]);
+  const locks = useMemo(() => {
+    const startLock = `Before the plan start month (${monthLabel(plan.startMonth)}): change it in Settings`;
+    return months.map((month) => (readOnly ? VIEWER_LOCK : beforePlanStart(month, plan.startMonth) ? startLock : null));
+  }, [months, plan.startMonth, readOnly]);
 
   useLayoutEffect(() => {
     const el = stripRef.current;
@@ -113,6 +156,30 @@ export function PlanGrid(props: PlanGridProps) {
     return () => ro.disconnect();
   }, []);
 
+  const updateColWindow = useCallback(() => {
+    const el = scrollRef.current;
+    const next = el && compact ? columnWindow(el.scrollLeft, widths.current, months.length) : null;
+    setColWindow((was) => (was?.first === next?.first && was?.last === next?.last ? was : next));
+  }, [compact, months.length]);
+  // The strip always holds every column, on the rows' own template: its cells give the widths.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const strip = stripRef.current;
+    if (!el || !strip) return;
+    const measure = () => {
+      widths.current = { name: strip.children[0]?.getBoundingClientRect().width ?? 0, column: strip.children[1]?.getBoundingClientRect().width ?? 0, view: el.clientWidth };
+      updateColWindow();
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(strip);
+    return () => ro.disconnect();
+  }, [updateColWindow]);
+  const focusTargetCol = focusTarget?.col ?? null;
+  const columns = useMemo(() => mountedColumns(colWindow, months.length, [focusedCol, focusTargetCol]), [colWindow, months.length, focusedCol, focusTargetCol]);
+
   const [headerHeight, setHeaderHeight] = useState(() => rowHeight({ kind: "bucket" }, compact));
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -122,7 +189,7 @@ export function PlanGrid(props: PlanGridProps) {
       const r = rows[i];
       return r ? rowKey(r) : i;
     },
-    overscan: 8,
+    overscan: 4,
     scrollMargin: stripHeight,
     // The strip and the sticky bucket header cover the top of the viewport: keep focused rows below them.
     scrollPaddingStart: stripHeight + headerHeight,
@@ -203,6 +270,7 @@ export function PlanGrid(props: PlanGridProps) {
     [rows, months, onEdits, onDrill, focusCell],
   );
 
+  const onUncategorized = useCallback((month: string) => onDrill({ kind: "uncategorized", month }), [onDrill]);
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuRow = menu ? rows[menu.rowIndex] : undefined;
   const menuMonth = menu ? months[menu.col] : undefined;
@@ -222,17 +290,6 @@ export function PlanGrid(props: PlanGridProps) {
     onDropTransaction(id, row.categoryId);
   };
 
-  const renderCells = (row: PlanRow, rowIndex: number) =>
-    row.cells.map((cell, col) => {
-      const month = months[col] ?? "";
-      const state = monthState(month);
-      return row.kind === "category" ? (
-        <CategoryCell key={month} row={row} cell={cell} month={month} rowIndex={rowIndex} col={col} compact={compact} state={state} lockedReason={lockFor(month)} actions={actions} />
-      ) : (
-        <TotalCell key={month} cell={cell} bucket={row.bucket} compact={compact} state={state} />
-      );
-    });
-
   const renderRow = (row: PlanRow, rowIndex: number, style: CSSProperties, sticky: boolean, measured: boolean) => {
     const dropTarget = row.kind === "category" && !readOnly;
     const classes = ["plan-row", `kind-${row.kind}`, `bucket-${row.bucket}`, sticky ? "plan-sticky-bucket" : "", row.kind === "category" && dragOverCategory === row.categoryId ? "drop-over" : ""]
@@ -251,10 +308,7 @@ export function PlanGrid(props: PlanGridProps) {
         onDragLeave={dropTarget ? () => setDragOverCategory((c) => (c === row.categoryId ? null : c)) : undefined}
         onDrop={dropTarget ? onRowDrop(row) : undefined}
       >
-        <div className="plan-name" role="rowheader">
-          <RowName row={row} />
-        </div>
-        {renderCells(row, rowIndex)}
+        <RowContent row={row} rowIndex={rowIndex} months={months} states={states} locks={locks} columns={columns} compact={compact} actions={actions} />
       </div>
     );
   };
@@ -268,6 +322,13 @@ export function PlanGrid(props: PlanGridProps) {
       aria-rowcount={rows.length}
       aria-colcount={months.length + 1}
       aria-readonly={readOnly || undefined}
+      onScroll={updateColWindow}
+      onFocus={(e) => {
+        // The cell being typed in stays mounted when it scrolls out of view sideways.
+        const cell = e.target.closest(".plan-cell")?.querySelector<HTMLElement>("[data-cell]")?.dataset["cell"];
+        setFocusedCol(cell === undefined ? null : Number(cell.split(":")[1]));
+      }}
+      onBlur={() => setFocusedCol(null)}
     >
       <SummaryStrip
         ref={stripRef}
@@ -275,7 +336,7 @@ export function PlanGrid(props: PlanGridProps) {
         zeroBased={zeroBased}
         compact={compact}
         startMonth={plan.startMonth}
-        onUncategorized={(month) => onDrill({ kind: "uncategorized", month })}
+        onUncategorized={onUncategorized}
       />
       <div className="plan-body" style={{ height: virtualizer.getTotalSize() }}>
         {stickyRow && renderRow(stickyRow, stickyIndex, { position: "sticky", top: stripHeight, minHeight: rowHeight(stickyRow, compact) }, true, false)}
@@ -307,7 +368,7 @@ export function PlanGrid(props: PlanGridProps) {
           anchor={menu.anchor}
           initialSection={menu.section}
           canFillRight={menu.col < months.length - 1}
-          canEdit={lockFor(menuMonth) === null}
+          canEdit={locks[menu.col] === null}
           canSetRollover={!readOnly}
           busy={busy}
           onClose={closeMenu}

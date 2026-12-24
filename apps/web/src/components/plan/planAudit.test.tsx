@@ -101,13 +101,13 @@ const summary = (month: string, state: MonthSummaryView["state"]): MonthSummaryV
 describe("b7-plan-ui-02: bucket and group subtotals and the strip are readable", () => {
   it("a subtotal stacks planned over actual and remaining, and labels the remaining like a category cell", () => {
     const bills = cell({ plannedCents: "189548", actualCents: "181649", remainingCents: "7899" });
-    const html = render(<TotalCell cell={bills} bucket="bills" compact={false} state="current" />);
+    const html = render(<TotalCell col={0} cell={bills} bucket="bills" compact={false} state="current" />);
     expect(text(html)).toBe("$1,895.48 $1,816.49 $78.99 left");
     // Planned on its own line, then the actual and the remaining together (the CSS stacks them).
     expect(html).toMatch(/<span class="plan-total-planned"[^>]*>\$1,895\.48<\/span><div class="plan-sub">/);
     const income = cell({ plannedCents: "500000", actualCents: "250000", remainingCents: "250000" });
-    expect(text(render(<TotalCell cell={income} bucket="income" compact={false} state="current" />))).toBe("$5,000.00 $2,500.00 $2,500.00 to come");
-    expect(text(render(<TotalCell cell={income} bucket="income" compact state="current" />))).toBe("$2,500.00");
+    expect(text(render(<TotalCell col={0} cell={income} bucket="income" compact={false} state="current" />))).toBe("$5,000.00 $2,500.00 $2,500.00 to come");
+    expect(text(render(<TotalCell col={0} cell={income} bucket="income" compact state="current" />))).toBe("$2,500.00");
   });
 
   it("every strip total names its bucket inside the month cell", () => {

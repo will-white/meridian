@@ -19,6 +19,8 @@ import {
   rolloverChangeNote,
   rowHeight,
   sourceMarker,
+  columnWindow,
+  mountedColumns,
   stickyBucketIndex,
   uncategorizedUrl,
   visibleRows,
@@ -288,6 +290,24 @@ describe("row navigation", () => {
     expect(nextCategoryIndex(rows, 4, -1)).toBe(1);
     expect(nextCategoryIndex(rows, 1, -1)).toBeNull();
     expect(nextCategoryIndex(rows, 7, 1)).toBeNull();
+  });
+  it("mounts the month columns in view and two more on each side", () => {
+    // 1,060 px less the 220 px of names shows 840 px of months: seven columns of 120 px.
+    const w = { name: 220, column: 120, view: 1060 };
+    expect(columnWindow(0, w, 24)).toEqual({ first: 0, last: 8 }); // 0..6 in view
+    expect(columnWindow(1200, w, 24)).toEqual({ first: 8, last: 18 }); // 10..16
+    expect(columnWindow(1201, w, 24)).toEqual({ first: 8, last: 19 }); // 1 px on, 17 shows as well
+    expect(columnWindow(17 * 120, w, 24)).toEqual({ first: 15, last: 23 }); // the right end: 17..23
+    expect(columnWindow(-40, w, 24)).toEqual({ first: 0, last: 8 }); // an overscroll bounce
+    // All of them: nine columns fit with the overscan, or the sizes are not known yet.
+    expect(columnWindow(0, w, 9)).toBeNull();
+    expect(columnWindow(0, { name: 0, column: 0, view: 0 }, 24)).toBeNull();
+    expect(columnWindow(0, { ...w, view: 200 }, 24)).toBeNull();
+  });
+  it("keeps the focused column mounted outside the window, in order and once", () => {
+    expect(mountedColumns(null, 3, [null, null])).toEqual([0, 1, 2]);
+    expect(mountedColumns({ first: 4, last: 6 }, 24, [null, 5])).toEqual([4, 5, 6]);
+    expect(mountedColumns({ first: 4, last: 6 }, 24, [20, 0])).toEqual([0, 4, 5, 6, 20]);
   });
   it("moves an id up or down and stops at the edges", () => {
     expect(moveId(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
