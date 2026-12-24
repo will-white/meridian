@@ -401,7 +401,7 @@ Two agents who built none of it reviewed the engine and the studies' path from A
 
 ### Last check before the handover (2026-12-24), engine 2.0.2
 
-A reviewer wrote a separate year calculation and compared it with the engine over thousands of random households. Four findings, all real, all fixed with tests that failed before.
+A reviewer wrote a separate year calculation and compared it with the engine over thousands of random households. Four findings, all real, all fixed with tests that fail without the fix.
 
 | # | Defect | Fix |
 | --- | --- | --- |
@@ -410,7 +410,7 @@ A reviewer wrote a separate year calculation and compared it with the engine ove
 | R3 | Guardrails read the rounding residue of an emptied portfolio (1e-11 dollars) as money, and cut planned spending by 10% for the rest of the path. 24 of 655 failed paths of one run had it | A portfolio of at most half a cent is empty, for guardrails, for the rate that floor and ceiling starts from and for the withdrawal rate in the year table. No success rate moves: such a path has already failed |
 | R4 | The withdrawal search did not know the poverty line, below which the marketplace credit is lost: 1 year in 16,880 withdrew 21,000 dollars more than needed | The line is an income step too (`charges.md` §7.2, K10 and K11) |
 
-- *Against the reviewer's calculation*, with an exact bracket fill on its side: on the seeds 0 to 499, 3000 to 3499 and 3500 to 3999 (1,339 valid households, 32,257 years) the largest difference in AGI is 0.21 dollars, and the four years the reviewer had left open (seeds 3349, 3756, 3783 and 4282) no longer differ. On the seeds 1500 to 1999 one household (1589) differs by more; there the reviewer had found its own search at fault.
+- *Against the reviewer's calculation*, with an exact bracket fill on its side: on the seeds 0 to 499, 3000 to 3499 and 3500 to 3999 (1,339 valid households, 32,257 years) the largest difference in AGI is 0.21 dollars, and the four years the reviewer had left open (seeds 3349, 3756, 3783 and 4282) no longer differ. On the seeds 1500 to 1999 one household (1589) differs by more. In the first year that differs the engine pays the year with 96,129 dollars and keeps the marketplace credit, while the reviewer's search goes past the credit's limit and takes 18,242 more, all of it for charges; the later years follow from the lower balance.
 - *Cost.* 3.35 evaluations a year with `bracket_fill` instead of 3.21, and 2.41 to 2.47 with the other orders instead of 2.35 to 2.40, on 53,754 years of households most of which have every charge on.
 - *What moved.* R1 to R5 keep their figures. Three gate digests changed: both withdrawal-order studies and G1m's conversions. Every choice and verdict is the same (`docs/phase-5-gate.md`, notes to the table).
 - *Run:* the retirement suite, 2,830 passed and 13 skipped; the Phase 5 gate with `GATE=full`, 13 of 13.

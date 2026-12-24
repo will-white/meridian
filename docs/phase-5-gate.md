@@ -97,7 +97,7 @@ Without `GATE=full`, as in `pnpm test:db`, only G2 and G4 run and the others are
 
 ## Measurements
 
-A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed. (At engine 2.0.1; at 2.0.2, on a busier machine, it took 15 minutes 27 seconds.)
+A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed. (At engine 2.0.1; at 2.0.2, on a busier machine, it took 13 minutes 26 seconds, 13 of 13 passed.)
 
 | Study | Seconds, 3 threads | Seconds, none | Futures scored in the search |
 | --- | --- | --- | --- |

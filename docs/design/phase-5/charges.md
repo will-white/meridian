@@ -385,7 +385,7 @@ the answer is x
 - Above the line at `lo` and below it at `x`: the search above finds the step like any other.
 - Below it at both, with an income that rises over the line and falls again between them (gains are sold first, then losses): up to 7 evaluations climb toward the most income in between and stop at the first amount above the line. If that pays the year, the answer is `solve(lo, it)`; otherwise `lo` moves there and the line is a step ahead.
 
-`ASSESS_MAX_CALLS` is 132 (20 for the bracket search, 7 for this, 8 for each of four steps, two solves). Over 6,000 random households (69,469 years, 16,879 of them with charges above 100 dollars; the order `bracket_fill` left out) no year has a smaller amount, among 200, that also pays it; before, one had, and paid 21,401 dollars of premium for nothing. Not covered: an income that dips below the line and is above it again at `x` shows no step, so an amount before the dip can be missed. None was met.
+`ASSESS_MAX_CALLS` is 132 (20 for the bracket search, 7 for this, 8 for each of four steps, two solves). Over 6,000 random households (69,469 years, 16,879 of them with charges above 100 dollars; the order `bracket_fill` left out) no year has a smaller amount, among 200, that also pays it; before, one had, and withdrew 21,401 dollars more than it needed. Not covered: an income that dips below the line and is above it again at `x` shows no step, so an amount before the dip can be missed. None was met.
 
 ### 7.3 Convergence flag
 
