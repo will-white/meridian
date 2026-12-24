@@ -29,6 +29,7 @@ Also done by hand, not part of the suite:
 
 - **An install.** Chromium 159 installed the built app through its developer protocol and opened it at the dashboard, in a window of its own once that was chosen for it. The browser fired its install prompt event and the app showed its button. The browser's own dialog was not clicked.
 - **The containers.** The app, worker and backup images were built from this code on local base images, and the whole stack ran with a new database: sign-up with a second factor over HTTPS, an OFX import, a report. With one CPU allowed, the worker chose one simulation thread.
+- **A real night.** In that stack the backup service, on its own schedule and the real clock, wrote the encrypted backup at 15:00 UTC, promoted it to monthly, restored it into a throwaway database, passed and dropped the copy. The app showed both, and the container stayed healthy.
 
 ## What the gate found
 
