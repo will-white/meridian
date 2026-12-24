@@ -74,3 +74,7 @@ What was wrong: the test ran the fixture's bundle with `thrower.ts` and `entry.t
 What changed (test only): the bundle and its map move to a folder of their own and the sources are deleted before the run. A run without `NODE_OPTIONS` must show the frame in `entry.js`; the run with the image's `NODE_OPTIONS` must name `thrower.ts:2` and have no frame in `entry.js`. Checked that it fails when `scripts/bundle.mjs` writes no map.
 
 Test: `apps/api/src/deployStack.test.ts`, "a9-dependencies-02: the images run the bundles with their source maps, so a logged stack names the source file and line".
+
+## Final check
+
+Both second-round fixes hold. The -02 test fails when the bundles are written without maps, when the maps carry the sources, and when the API image does not set the flag. The API's real bundle, copied away from its sources and run with the image's `NODE_OPTIONS`, logs `src/config.ts:143`. The API under the smoke test used 161 MB of resident memory, within the range the table gives.

@@ -188,3 +188,7 @@ Tests:
   - "allows at most 13 whole-dollar digits (the 15-digit cents bound of the wire)"
   - "the goal form says which field is too large instead of sending it"
 - Browser (`check-b7.cjs`): the 20-digit amount shows "Too large" in the cell, no request is sent and no page error appears.
+
+## Final check
+
+No independent check of this batch is on record, so the final verification opened the production bundle in Chromium with the seeded database and tried the fixes there. All of these hold: typing 1900 over Rent's automatic value and pressing the fill-right shortcut sends and stores 1,900.00 for that month and the three after it (01); no text of 278 leaves its row or its cell at 1280, 760 or 390 px (02, 03); a month before the plan start is read-only (05); the dashboard shows the retirement card (06); a viewer finds no editable cell and no editing button on Plan or Goals (10); an amount that is too large is refused in the cell without a request (13). Items 04, 07, 08, 09, 11 and 12 were not tried again in the browser; their tests pass.

@@ -9,14 +9,14 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 1 Foundation and ledger | Built. Gate suite passes on synthetic data. |
 | 2 Spending plan | Built. Gate suite passes. |
 | 3 Investments | Built. Gate suite passes on a synthetic brokerage account. |
-| 1 to 3 audit fixes | Two rounds done, except the items under W1. |
+| 1 to 3 audit fixes | Done (2026-12-24): two rounds and a final check, `docs/audit/phases-1-3/README.md`. |
 | 4 Retirement planner v1 | Engine, schema, services, worker job, API routes and web pages built (steps 1 to 30). Gate and review are not (step 31). |
 | 5 Retirement planner v2 | Not started. v1 left hooks F1 to F13 (`docs/design/phase-4/seams.md` §7). |
 | 6 Polish | Not started, except the PWA shell and a restore check that is run by hand. |
 
 ## Work, in order
 
-**W1. Close the Phase 1 to 3 audit.** Batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
+**W1. Close the Phase 1 to 3 audit.** Done; what stays open and why is in `docs/audit/phases-1-3/README.md`. Batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
 
 **W2. Finish Phase 4.** Step 30: the retirement pages, including `settings.*` issues going to the run-settings form instead of the People step. Step 31: the gate (`apps/api/src/retirementGate.test.ts`, `docs/phase-4-gate.md`). Then independent reviews and a fix round.
 

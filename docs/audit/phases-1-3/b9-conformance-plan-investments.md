@@ -164,3 +164,25 @@ What was wrong, with `PRICE_PROVIDER=none`:
 What changed: the reconcile services take `priceFeed` and the routes pass it. Without a provider `pricesStatus` counts each priced security by its own status and nothing as stale or failed; the Prices table sorts by status and shows "no feed" in the Fetch column. The chip says "trade price as of ..." or "feed price as of ...". `tradingDaysText` words the count everywhere in the web app. Phase 3 plan decision A18.
 
 Tests: db `conformance.audit.test.ts`, suite "audit b9, second round: staleness without a price provider, everywhere it is reported" (two) and the counts in the first round's test; api `reconcile.test.ts` "b9-08, second round: without a price provider a statement preview never says the app's prices are behind"; web `lib/investments.test.ts` and `lib/reconcileView.test.ts`.
+
+## Final check
+
+The final verification tried to break the second round's fixes. The split fix (new issue 1) and -08 hold, with one place the split fix had not reached; -03 did not hold in four cases. All are fixed. No finding here is rejected or deferred.
+
+How -03 was tested: a fuzzer made random plan, category, group, goal, recurring and setting changes through the API, then undid batches, undid the undos, and undid everything from the newest back, comparing the whole stored plan each time. It is not in the repository. After the fixes, 60 seeds of 80 steps gave 52 clean runs and 8 that stopped at a refusal: undoing a change of the investment income category answers 400 `not_income_category` when the former category has left the income bucket since. Nothing is changed then and the message says why, so that refusal stays.
+
+### -03: values the batch had not changed went back too, or the undo was refused (medium)
+
+Status: fixed.
+
+- Undoing one value of a cell, such as its rollover pin, asked about, and then overwrote, a later change of its planned amount. `cellChange` and `cellEdit` (`planUndo.ts`) now write only what the batch changed. A cell's planned value, source and counted charges are one value.
+- The undo of a frozen month restored the amount but not `frozen_charge_ids`, so a charge that posted later could count again. Cell audit entries now record them.
+- The undo of an undo of a deleted group said that its categories had changed since: they were moved by the same batch.
+- Activating a recurring item gives a payee without a default category the item's category. That was not recorded, so the undo left it. It is recorded as `payeeDefaultCategoryId` and goes back unless the default was changed since.
+- With the plan start moved later, cells and categories from before it could not be put back. The undo does not apply that rule, and `patchCategory` applies it only when the rollover start itself changes; before, a rename was refused as well.
+
+Tests: `apps/api/src/planUndo.test.ts`, the five tests from "one value of a cell" on. Four were run before the fix and failed; the payee default was found by the fuzzer, and its test was written with the fix.
+
+### New issue 1: "why did it change" showed a split as a loss and a purchase (low)
+
+Status: fixed. `getAccountChanges` multiplied the old number of shares by the new price. For 20 shares split 2:1 it gave a large negative price effect and the same amount as a positive quantity effect. It now uses `quantityAcrossSplits`. Test: db `conformance.audit.test.ts`, `"why did it change" over the split`; it failed before the fix. Phase 3 plan decision A20.

@@ -278,3 +278,19 @@ Tests: suite "b8-web-layout, second round: the app recovers on its own once the 
 | The full-screen message | still there after 40 s | the plan on screen after 0.8 s |
 
 No request was sent in the 20 s after recovery.
+
+## Final check
+
+The final verification tried to break the second round's recovery fix in Chromium against the production bundle. Killing the API with a page open and starting it again heals the page within about a second, on Goals, Holdings and Plan, and also when the API goes away twice; nothing is polled afterwards; a session that ended meanwhile leads to the sign-in page. A contrast crawl of 25 pages in both colour schemes at 1280 and 390 px, with menus and forms opened, measured 59,482 texts and found none below WCAG AA. Three defects were found. All are fixed.
+
+### New issue 1: a page that failed while the database was away never recovered (low)
+
+Status: fixed. The API answered 500 "Internal error" while its database was stopped or restarting. The web app rightly does not repeat a 500, so the page still showed the error 45 seconds after the database was back. The API now answers 503 `database_unavailable` for lost and refused connections, Postgres shutting down or starting up (57P01 to 57P03, class 08) and too many connections (53300), and the web app treats that as no answer. In the browser the page then loaded 3.7 s after the database was back. Tests: api `lib/errors.test.ts` "answers 503 database_unavailable when the database is away" (four cases); web `shellAudit.round2.test.tsx` "a page that failed because the API's database was away loads once it is back". Decision 136. These tests were written after the browser had shown the defect, together with the fix.
+
+### New issue 2: an investment account's page was 90 px too wide at 390 px (low)
+
+Status: fixed. The snapshot picker in the Holdings card's header is as wide as its longest option. A select in a card's header may now narrow. Test: `shellAudit.test.tsx` "the snapshot picker of an account's Holdings held a phone's page 90 px wide", failing without the fix; measured 0 px over in Chromium with it.
+
+### New issue 3: Settings had two `<h1>` (low)
+
+Status: fixed. "Sign-in and security" is an `<h2>`. Test: `shellAudit.round2.test.tsx` "has one <h1>", for every page; Settings failed without the fix.
