@@ -28,6 +28,7 @@ import { localToday } from "../../lib/plan.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { ImportsAreOwnerOnly } from "./PositionsImport.js";
+import { IMPORT_HISTORY_KEY } from "./ImportHistory.js";
 import { nextFileKey, PREVIEW_KEY } from "./previewQuery.js";
 import { SecurityChoiceCell } from "./SecurityChoiceCell.js";
 import { TradesMappingEditor } from "./TradesMappingEditor.js";
@@ -76,6 +77,7 @@ function TradesImportEditor({ accounts, connections }: { accounts: readonly Acco
       void qc.invalidateQueries({ queryKey: ["investment-transactions"] });
       void qc.invalidateQueries({ queryKey: ["transactions"] });
       void qc.invalidateQueries({ queryKey: ["prices"] });
+      void qc.invalidateQueries({ queryKey: IMPORT_HISTORY_KEY });
       // The rows just imported are stored now: the preview runs again and marks them.
       void qc.invalidateQueries({ queryKey: PREVIEW_KEY });
     },
@@ -402,16 +404,6 @@ function TradeRow({ t, choice, securities, onChoice }: { t: MappedTradeView; cho
   const ledger = ledgerMatchText(t);
   const derived = (field: "amount" | "price") => (t.derived.includes(field) ? "imp-derived" : "");
   const needsRatio = t.type === "split" && (t.splitNum === null || t.splitDen === null);
-  const [num, setNum] = useState(choice?.split ? String(choice.split.num) : "");
-  const [den, setDen] = useState(choice?.split ? String(choice.split.den) : "");
-  const applyRatio = (n: string, d: string) => {
-    setNum(n);
-    setDen(d);
-    const nn = Number(n);
-    const dd = Number(d);
-    if (Number.isInteger(nn) && Number.isInteger(dd) && nn >= 1 && dd >= 1) onChoice({ split: { num: nn, den: dd } });
-    else onChoice({ split: undefined });
-  };
   return (
     <tr className={t.duplicate && !t.changed ? "muted" : ""}>
       <td className="muted small">{t.sequence > 0 ? `#${t.sequence + 1}` : ""}</td>
@@ -419,13 +411,7 @@ function TradeRow({ t, choice, securities, onChoice }: { t: MappedTradeView; cho
         <Badge tone={tradeTypeTone(t.type)}>{tradeTypeLabel(t.type)}</Badge>
         {t.transferDirection && <span className="muted small"> {t.transferDirection}</span>}
         {t.type === "split" && !needsRatio && <span className="muted small"> {t.splitNum}:{t.splitDen}</span>}
-        {needsRatio && (
-          <span className="row imp-ratio">
-            <input inputMode="numeric" value={num} onChange={(e) => applyRatio(e.target.value, den)} aria-label="New shares" placeholder="new" />
-            <span className="muted">:</span>
-            <input inputMode="numeric" value={den} onChange={(e) => applyRatio(num, e.target.value)} aria-label="Old shares" placeholder="old" />
-          </span>
-        )}
+        {needsRatio && <SplitRatio split={choice?.split} onChange={(split) => onChoice({ split })} />}
       </td>
       <td>
         {t.security ? (
@@ -449,5 +435,25 @@ function TradeRow({ t, choice, securities, onChoice }: { t: MappedTradeView; cho
         )}
       </td>
     </tr>
+  );
+}
+
+/** The ratio of a split whose file does not state one: new : old, whole numbers. */
+export function SplitRatio({ split, onChange }: { split: RowChoice["split"]; onChange: (split: RowChoice["split"]) => void }) {
+  const [num, setNum] = useState(split ? String(split.num) : "");
+  const [den, setDen] = useState(split ? String(split.den) : "");
+  const apply = (n: string, d: string) => {
+    setNum(n);
+    setDen(d);
+    const nn = Number(n);
+    const dd = Number(d);
+    onChange(Number.isInteger(nn) && Number.isInteger(dd) && nn >= 1 && dd >= 1 ? { num: nn, den: dd } : undefined);
+  };
+  return (
+    <span className="row imp-ratio">
+      <input inputMode="numeric" value={num} onChange={(e) => apply(e.target.value, den)} aria-label="New shares" placeholder="new" />
+      <span className="muted">:</span>
+      <input inputMode="numeric" value={den} onChange={(e) => apply(num, e.target.value)} aria-label="Old shares" placeholder="old" />
+    </span>
   );
 }

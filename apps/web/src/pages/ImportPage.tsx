@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { CsvDateFormat, type AccountView, type ConnectionView, type CsvImportHistoryItem, type CsvKind, type CsvMappingInput, type CsvPreviewResponse, type ImportResult, type UndoImportResult } from "@meridian/shared";
+import { CsvDateFormat, type AccountView, type ConnectionView, type CsvKind, type CsvMappingInput, type CsvPreviewResponse, type ImportResult } from "@meridian/shared";
 import { api } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
 import {
@@ -20,10 +20,11 @@ import {
   type BankColumnField,
   type BankPreviewBody,
 } from "../lib/importMapping.js";
-import { importHistoryLine, undoResultText } from "../lib/ledgerCorrections.js";
+import { undoResultText } from "../lib/ledgerCorrections.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
-import { useIsViewer } from "../components/investments/queries.js";
 import { PositionsImport } from "../components/import/PositionsImport.js";
+import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo } from "../components/import/ImportHistory.js";
+import { OfxImport } from "../components/import/OfxImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
 import { nextFileKey, PREVIEW_KEY } from "../components/import/previewQuery.js";
 import { useCsvPreview } from "../components/import/useCsvPreview.js";
@@ -33,19 +34,25 @@ import "../components/import/import.css";
 type Mapping = CsvMappingInput;
 type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; saveProfile?: { id?: string; name: string } };
 
+type FileKind = CsvKind | "ofx";
+const FILE_KINDS: ReadonlyArray<readonly [FileKind, string]> = [...CSV_KINDS, ["ofx", "OFX / QFX"]];
+
 /**
- * Import a CSV: a kind switch (`?kind=bank|positions|trades`) over three
- * flows sharing the file → mapping → preview → commit skeleton. Bank
+ * Import a file: a kind switch (`?kind=bank|positions|trades|ofx`) over the CSV
+ * flows, which share the file → mapping → preview → commit skeleton, and the
+ * OFX and QFX flow (Phase 6), which needs no mapping. The latest imports of
+ * every kind, each with its undo, are listed below. Bank
  * transactions are the Phase 1 flow; brokerage positions and trade history
  * are the Phase 3 flows (imports design §5), which only accept investment
  * accounts and the saved profiles of their own kind.
  */
 export function ImportPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const kind = csvKindFromParam(searchParams.get("kind"));
+  const param = searchParams.get("kind");
+  const kind: FileKind = param === "ofx" ? "ofx" : csvKindFromParam(param);
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts") });
   const connections = useQuery({ queryKey: ["connections"], queryFn: () => api<ConnectionView[]>("/connections") });
-  const setKind = (next: CsvKind) =>
+  const setKind = (next: FileKind) =>
     setSearchParams(
       (prev) => {
         const n = new URLSearchParams(prev);
@@ -55,13 +62,13 @@ export function ImportPage() {
       },
       { replace: true },
     );
-  const titles: Record<CsvKind, string> = { bank: "Import a bank CSV", positions: "Import brokerage positions", trades: "Import trade history" };
+  const titles: Record<FileKind, string> = { ofx: "Import an OFX or QFX file", bank: "Import a bank CSV", positions: "Import brokerage positions", trades: "Import trade history" };
   return (
     <>
       <div className="row space wrap">
         <h1>{titles[kind]}</h1>
         <div className="inv-seg imp-kinds" role="group" aria-label="File kind">
-          {CSV_KINDS.map(([k, label]) => (
+          {FILE_KINDS.map(([k, label]) => (
             <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
               {label}
             </button>
@@ -72,6 +79,8 @@ export function ImportPage() {
       {kind === "bank" && <BankImport accounts={accounts.data} connections={connections.data ?? []} />}
       {kind === "positions" && <PositionsImport key="positions" accounts={accounts.data} connections={connections.data ?? []} />}
       {kind === "trades" && <TradesImport key="trades" accounts={accounts.data} connections={connections.data ?? []} />}
+      {kind === "ofx" && <OfxImport accounts={accounts.data} />}
+      <ImportHistory />
     </>
   );
 }
@@ -117,19 +126,8 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
     },
   });
 
-  // Audit a5-ingest-transfers-09: the import just committed can be taken back out, and (second round) any earlier one from the history below.
-  const undo = useMutation({
-    mutationFn: (importLogId: string) => api<UndoImportResult>(`/import/csv/${importLogId}/undo`, { method: "POST", body: {} }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["transactions"] });
-      void qc.invalidateQueries({ queryKey: ["accounts"] });
-      void qc.invalidateQueries({ queryKey: IMPORT_HISTORY_KEY });
-      void qc.invalidateQueries({ queryKey: PREVIEW_KEY });
-    },
-  });
-  const confirmUndo = (importLogId: string) => {
-    if (window.confirm("Take this import back out? The rows it added are deleted; the file can be imported again.")) undo.mutate(importLogId);
-  };
+  // Audit a5-ingest-transfers-09: the import just committed can be taken back out; an earlier one from the history below.
+  const undo = useImportUndo();
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -283,7 +281,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
                 <button
                   className="link"
                   disabled={undo.isPending}
-                  onClick={() => confirmUndo(commit.data!.importLogId!)}
+                  onClick={() => undo.ask(commit.data!.importLogId!)}
                 >
                   Undo this import
                 </button>
@@ -294,47 +292,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
       )}
       {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
       <ErrorText error={undo.error} />
-      <ImportHistory onUndo={confirmUndo} undoing={undo.isPending ? (undo.variables ?? null) : null} />
     </>
-  );
-}
-
-const IMPORT_HISTORY_KEY = ["import-history"] as const;
-
-/**
- * Audit a5-ingest-transfers, second round: the latest bank imports, so one can be undone after
- * the page that made it is gone (a file imported into the wrong account, or with the wrong sign,
- * noticed later in the register). A viewer sees the list without the undo.
- */
-function ImportHistory({ onUndo, undoing }: { onUndo: (importLogId: string) => void; undoing: string | null }) {
-  const viewer = useIsViewer();
-  const history = useQuery({ queryKey: IMPORT_HISTORY_KEY, queryFn: () => api<CsvImportHistoryItem[]>("/import/csv/history") });
-  return (
-    <Card title="Recent bank imports">
-      <ErrorText error={history.error} />
-      {history.isPending && <p className="muted">Loading imports…</p>}
-      {history.data !== undefined && history.data.length === 0 && <Empty>No bank CSV has been imported yet.</Empty>}
-      {history.data !== undefined && history.data.length > 0 && (
-        <ul className="imp-history">
-          {history.data.map((h) => (
-            <li key={h.id} className={h.undoneAt || h.status !== "ok" ? "muted" : ""}>
-              <span>{importHistoryLine(h)}</span>{" "}
-              {!viewer && h.canUndo && (
-                <button
-                  type="button"
-                  className="link"
-                  disabled={undoing !== null}
-                  title={h.rowsHeld > 0 ? `Deletes the ${h.rowsHeld} row${h.rowsHeld === 1 ? "" : "s"} this import added that are still in the ledger` : "Forgets the rows this import found already in the ledger, so the file can be imported again"}
-                  onClick={() => onUndo(h.id)}
-                >
-                  {undoing === h.id ? "Undoing…" : "Undo"}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
   );
 }
 

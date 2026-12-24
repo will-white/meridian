@@ -24,3 +24,8 @@
 .imp-history { list-style: none; margin: 0; padding: 0; }
 .imp-history li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .imp-history li:last-child { border-bottom: 0; }
+/* Phase 6: the OFX and QFX flow. */
+.ofx-statement { font-weight: 600; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.ofx-securities { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.ofx-securities li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.imp-bar ul { margin: 0.25rem 0; padding-left: 1.2rem; }
