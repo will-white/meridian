@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { afterTaxWealth } from "../aggregate.js";
 import { createTradeResult, planTrades, TRADE_FULL } from "../trades.js";
+import { CI, CI_REC, STATE_MODULES, chargeOffset, irmaaYearFrom } from "./charges/index.js";
+import { carry, charge, law as chargeLaw, record, table as chargeTable } from "./charges/testKit.js";
 import { employeeDeferralLimit, iraLimit } from "./contributionLimits.js";
 import { assertTaxInput, TaxInputError } from "./federalTax.js";
 import { HW, HW_REC, progOffset, RB, RB_REC, RW, RW_REC, SO, SO_REC, SS_REC, TI, TO } from "./layout.js";
@@ -49,6 +52,9 @@ function ssYear(h: ReturnType<typeof ssHousehold>, year: number, wages0 = 0): Fl
   socialSecurityYear(h.plan, h.st, year, year * 12, 12, p, progOffset(0), INF, INF, wages0, 0, out);
   return out;
 }
+
+/** A couple's marketplace cover for twelve months, benchmark and own plans 1,050 and 950 a month. */
+const COVER = { MKT_BOTH: 12, BENCH_0: 1050, BENCH_1: 950, ENROLLED_0: 1050, ENROLLED_1: 950 };
 
 const PINS: Record<NotModelledId, () => void> = {
   tax_table_rounding: () => {
@@ -276,12 +282,47 @@ const PINS: Record<NotModelledId, () => void> = {
     // I1: single, 2026, wages 250,000: 15,514.00 on gross wages; no HSA payroll exemption, no self-employment tax.
     near(employeePayrollTax(t.prog, progOffset(0), 250000, 0, 0, 1), 15514);
   },
-  state_irmaa_aca: () => {
-    // C5(b): single, 2026, benefits 24,000, pension 12,000, tax-exempt interest 4,000: the MAGI figures
-    // exist (IRMAA 17,500; ACA 17,500 + 22,500 = 40,000) and the total has no state, IRMAA or ACA term.
-    const r = tax(2026, S, { SS_GROSS: 24000, PENSION: 12000, TAX_EXEMPT_INTEREST: 4000 });
-    expect([r[TO.MAGI_IRMAA], r[TO.MAGI_ACA]]).toEqual([17500, 40000]);
-    expect(r[TO.TOTAL]).toBe(r[TO.INCOME_TAX]! + r[TO.NIIT]! + r[TO.PEN10]! + r[TO.PEN20]!);
+  irmaa_appeal: () => {
+    // I3: a joint return of 300,000 two years back is tier 2 in 2027, 24 person-months × (209.40 +
+    // 39.70) = 5,978.40, whatever the year's own income: the record holds no event that would lower it.
+    const ci = record(CI_REC, CI, { MONTHS_B_0: 12, MONTHS_B_1: 12, MONTHS_D_0: 12, MONTHS_D_1: 12 });
+    irmaaYearFrom(chargeTable(chargeLaw()), chargeOffset(0), carry(300000, 1), ci);
+    near(ci[CI.IRMAA_B_0]! + ci[CI.IRMAA_B_1]! + ci[CI.IRMAA_D_0]! + ci[CI.IRMAA_D_1]!, 5978.4);
+  },
+  medicaid: () => {
+    // A1: a couple a dollar below the 2027 guideline of 21,640: no credit, the full 24,000 charged.
+    const r = charge({ law: chargeLaw({ charges: { stateTax: false } }), ci: COVER, to: { MAGI_ACA: 21639 } });
+    expect([r.PREMIUM, r.CREDIT, r.TOTAL]).toEqual([24000, 0, 24000]);
+  },
+  aca_subsidy_details: () => {
+    // A7: 30,000 is 138.6322% of the guideline, used as it is: 3.23 + 1.07 × 5.6322 / 17 = 3.584495%.
+    // Form 8962's whole 138% would give 3.23 + 1.07 × 5 / 17 = 3.544706%.
+    const r = charge({ law: chargeLaw({ charges: { stateTax: false } }), ci: COVER, to: { MAGI_ACA: 30000 } });
+    expect(Math.abs(r.APPLICABLE_RATE - 0.03584495)).toBeLessThan(1e-8);
+  },
+  state_details: () => {
+    // Single, 66, 2027, a conversion of 30,000: 24,000 of it is subtracted as retirement income; of
+    // the 30,000 taxable (taken as the base) 6,000 stays, at 3.7%: 222.00.
+    const one = { ci: { AGE_0: 66, STATUS: 0, ALIVE_1: 0, HOUSEHOLD: 1 }, to: { AGI: 30000, TAXABLE_INCOME: 30000 }, pp: [{ ROTH_CONV: 30000 }] };
+    const r = charge({ law: chargeLaw(), ...one });
+    near(r.STATE_SUB_RETIREMENT, 24000);
+    near(r.STATE_TAX, 222);
+    // The caps and brackets of 2027 hold in a later year, whatever prices did.
+    near(charge({ law: chargeLaw({ years: 20 }), t: 19, ...one }).STATE_TAX, 222);
+  },
+  tabor_refunds: () => {
+    // No income, no tax: the year's state tax is never below 0, so no refund enters it.
+    expect(charge({ law: chargeLaw(), ci: { AGE_0: 66 }, to: { AGI: 0, TAXABLE_INCOME: 0 } }).STATE_TAX).toBe(0);
+  },
+  other_states: () => {
+    // The registry has Colorado alone; the compiled law of another state charges nothing.
+    expect(Object.keys(STATE_MODULES)).toEqual(["CO"]);
+    expect(charge({ law: chargeLaw({ state: "NM" }), ci: { AGE_0: 66 }, to: { AGI: 100000, TAXABLE_INCOME: 100000 } }).STATE_TAX).toBe(0);
+  },
+  roth_heir_clock: () => {
+    // 1,000,000 at the end, 400,000 of it pre-tax, heirs at 22%: 600,000 + 78% × 400,000 = 912,000. The
+    // function takes the two balances alone, no first-contribution year.
+    near(afterTaxWealth(1000000, 400000, 0.22), 912000);
   },
 };
 
@@ -296,6 +337,7 @@ describe("K8 pins of the not-modelled list (tax-rmd-ss §8.2)", () => {
     }
     expect(ids).not.toContain("loss_step_down");
     expect(ids).not.toContain("rebalance_lag");
+    expect(ids).not.toContain("state_irmaa_aca");
   });
 
   for (const entry of NOT_MODELLED) {

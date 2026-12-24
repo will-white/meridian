@@ -331,6 +331,8 @@ export interface PathState {
   conversionsSkipped: number;
   /** Years of the path whose gross-up stopped with a surplus beyond the tolerance (warning `grossup_not_converged`, a count of path-years). */
   notConvergedYears: number;
+  /** Years with a marketplace premium and an income below the poverty line. */
+  belowPovertyYears: number;
   /** The path's ending and lifetime sums as of the last year simulated (`PATH_SCALAR`), and a one-slot view of each. */
   readonly pathScalars: Float64Array;
   readonly pathScalarViews: readonly Float64Array[];
@@ -524,6 +526,7 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.taxFromPreTaxYears = 0;
   this.conversionsSkipped = 0;
   this.notConvergedYears = 0;
+  this.belowPovertyYears = 0;
   this.pathScalars = new Float64Array(PATH_SCALAR_REC);
   this.pathScalarViews = Array.from({ length: PATH_SCALAR_REC }, (_, k) => this.pathScalars.subarray(k, k + 1));
   this.totalNominal = new Float64Array(Y);

@@ -8,7 +8,9 @@
  * are taxed in the year of the trade), and `short_term_sales` and `wash_sales_lots` describe the
  * engine's model (three simulated assets per account, average cost, every gain long-term), whose
  * pins replace the area design's taxable-account cases F2. Added after the Stage A review:
- * `roth_catch_up` (SECURE 2.0's Roth catch-up rule, absent from §8.2).
+ * `roth_catch_up` (SECURE 2.0's Roth catch-up rule, absent from §8.2). Phase 5 models IRMAA, the
+ * marketplace credit and Colorado's tax: `state_irmaa_aca` is gone, and what those leave out has its
+ * own entries (charges.md §10.5, optimizers.md §2.1), from `irmaa_appeal` on.
  */
 
 export interface NotModelledEntry {
@@ -126,9 +128,36 @@ export const NOT_MODELLED = Object.freeze(
       effect: "Payroll tax is slightly overstated for HSA payroll savers.",
     },
     {
-      id: "state_irmaa_aca",
-      label: "State income tax, IRMAA and ACA premium credits (Phase 5)",
-      effect: "Costs are understated until Phase 5; the MAGI figures they need are computed.",
+      id: "irmaa_appeal",
+      label: "An appeal of the Medicare surcharge after a life-changing event such as stopping work or a death (form SSA-44)",
+      effect: "The surcharge is overstated in the two years after such an event for someone whose appeal succeeds.",
+    },
+    {
+      id: "medicaid",
+      label: "Medicaid",
+      effect: "Below the poverty line the full marketplace premium is charged, the cautious side; the run warns when that happens.",
+    },
+    {
+      id: "aca_subsidy_details",
+      label: "Details of the premium tax credit: the whole-percent rounding of income on Form 8962, an employer's offer of cover, and a state's own premium help",
+      effect: "The rounding moves the credit slightly; an offer from an employer could end it; state help would lower the premium.",
+    },
+    {
+      id: "state_details",
+      label:
+        "Details of Colorado's tax: credits, part-year residence, interest on US obligations, and who owns a household pension (split equally); a Roth conversion counts for the retirement subtraction, and its caps, its income limits and the brackets are not indexed",
+      effect: "Tax is slightly overstated for a holder of US bonds; if conversions did not qualify, a year with one would cost more.",
+    },
+    { id: "tabor_refunds", label: "Colorado's TABOR refunds, and temporary rate cuts unless one is set", effect: "Colorado tax is overstated in a year with a refund." },
+    {
+      id: "other_states",
+      label: "Income tax of states other than Colorado",
+      effect: "The plan warns and leaves the tax out; costs are understated in a state that has one.",
+    },
+    {
+      id: "roth_heir_clock",
+      label: "The five-year clock of a Roth account that heirs receive",
+      effect: "Ending wealth after heirs' tax counts Roth money in full; earnings could be taxed when the clock is not met at the last death.",
     },
   ] as const satisfies readonly NotModelledEntry[],
 );

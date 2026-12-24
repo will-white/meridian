@@ -54,6 +54,8 @@ export interface SimOutput {
    * stored series may be absent.
    */
   readonly endingDeferredRealCents?: BigInt64Array;
+  /** Lifetime IRMAA, marketplace premium less its credit, and state tax per path, today's cents (charges.md §10.3); optional likewise. */
+  readonly lifetimeChargesRealCents?: BigInt64Array;
   readonly summary: SimSummary;
   readonly fan: FanSeries;
   readonly warnings: Array<{ code: string; message: string }>;
@@ -83,6 +85,7 @@ export function toSimOutput(run: PreparedRun, result: EngineResult, timing: { el
     lifetimeTaxRealCents: result.lifetimeTaxRealCents,
     lifetimeSpendingRealCents: result.lifetimeSpendingRealCents,
     endingDeferredRealCents: result.endingDeferredRealCents,
+    lifetimeChargesRealCents: result.lifetimeChargesRealCents,
     summary: toSimSummary(result, run.input),
     fan: toFanSeries(result),
     warnings: result.warnings.map((w) => ({ code: w.code, message: w.message })),
