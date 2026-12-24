@@ -134,4 +134,15 @@ describe("rule sets, years and switches (charges.md §5.3, §8)", () => {
     expect(() => law({ state: "AK", startYear: 2026 })).not.toThrow();
     expect(() => law({ state: "AK", startYear: 2026, people, charges: { aca: "off" } })).not.toThrow();
   });
+
+  it("a guideline that falling prices rounded to 0 gives no NaN: the full premium, no credit above it", () => {
+    // 15,960 × 0.5^12 = 3.9 rounds to 0 (nearest 10). Plan 2027 to 2039 at −50% a year.
+    const l = law({ years: 13 });
+    const tab = table(l, -0.5);
+    expect(tab[chargeOffset(12) + CT.FPL_ONE]).toBe(0);
+    const r = charge({ law: l, table: tab, t: 12, ci: BOTH, to: { MAGI_ACA: 5 } });
+    expect(Object.values(r).every(Number.isFinite)).toBe(true);
+    expect([r.PREMIUM, r.CREDIT]).toEqual([24000, 0]);
+    expect(Object.values(charge({ law: l, table: tab, t: 12, ci: {}, to: { MAGI_ACA: 0 } })).every(Number.isFinite)).toBe(true);
+  });
 });

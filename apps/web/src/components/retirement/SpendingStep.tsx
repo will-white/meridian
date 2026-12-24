@@ -1,8 +1,9 @@
 import { money } from "../../lib/format.js";
+import { dollarsInputValue } from "../../lib/retirementFormat.js";
 import { essentialsShareText, spendingEvidence } from "../../lib/retirementForms.js";
-import { addGoal, addPhase, MAX_PHASES, peopleOptions, removePhase, typedProvenance } from "../../lib/retirementProfileForm.js";
+import { addGoal, addMarketplaceQuote, addPhase, marketplacePath, MAX_PHASES, needsMarketplace, parsePriorMagi, peopleOptions, priorMagiYears, removePhase, typedProvenance } from "../../lib/retirementProfileForm.js";
 import { Card } from "../ui.js";
-import { CheckField, IssueAnchor, MoneyField, PercentField, SeedHintText, SelectField, TextField, WholeField } from "./fields.js";
+import { CheckField, InputField, IssueAnchor, MoneyField, PercentField, ProfileMark, SeedHintText, SelectField, TextField, WholeField } from "./fields.js";
 import { useForm } from "./formContext.js";
 import { DOLLAR_OPTIONS } from "./IncomeStep.js";
 
@@ -185,6 +186,94 @@ function Goals() {
   );
 }
 
+/** Each person's own insurance between retirement and Medicare (charges.md §9.1). */
+function Marketplace() {
+  const form = useForm();
+  const { marketplace } = form.doc.spending.healthcare;
+  const people = peopleOptions(form.doc).filter(({ value: id }) => marketplace[id] !== undefined || needsMarketplace(form.doc.people[id]!, form.startYear, form.meta.medicareAge));
+  if (people.length === 0) return null;
+  return (
+    <>
+      <h3>Marketplace insurance before Medicare</h3>
+      <p className="muted small">
+        With a price here the plan works out the premium by age and the tax credit by income. Leave it out for months covered by an employer's plan, a working spouse's included. The amount "Before Medicare" above then means the other health costs only.
+      </p>
+      {people.map(({ value: id, label }) => {
+        const at = marketplacePath(id);
+        const quote = marketplace[id];
+        return (
+          <IssueAnchor key={id} path={at}>
+            <div className="row space wrap">
+              <strong className="small">{label}</strong>
+              {form.readOnly ? (
+                quote === undefined && <span className="muted small">No price entered</span>
+              ) : quote === undefined ? (
+                <button type="button" className="link small" onClick={() => form.update((s) => addMarketplaceQuote(s, id, form.startYear))}>
+                  Add a price for {label}
+                </button>
+              ) : (
+                <button type="button" className="link danger small" onClick={() => form.set(at, undefined)}>
+                  Remove {label}'s price
+                </button>
+              )}
+            </div>
+            <ProfileMark path={at} show={(v) => (typeof v === "object" ? "a price" : "none")} />
+            {quote !== undefined && (
+              <div className="ret-fields">
+                <MoneyField path={`${at}.benchmarkMonthlyCents`} label="Benchmark premium, a month" unit="$" hint="The second-lowest silver plan in your area, before any credit. The marketplace shows it with your quote." />
+                <MoneyField path={`${at}.enrolledMonthlyCents`} label="Premium of the plan you would buy" unit="$" blank="absent" absent="The benchmark" hint="Blank: the benchmark plan." />
+                <WholeField path={`${at}.quotedAtAge`} label="Age in the quote" min={21} max={64} what="an age" />
+              </div>
+            )}
+          </IssueAnchor>
+        );
+      })}
+    </>
+  );
+}
+
+const FILING_OPTIONS = [
+  { value: "single", label: "Single" },
+  { value: "married_joint", label: "Married filing jointly" },
+] as const;
+
+/** When Medicare starts, and the past incomes that set its surcharges (charges.md §9.1). */
+function Medicare() {
+  const form = useForm();
+  const years = priorMagiYears(form.doc, form.startYear, form.meta.medicareAge);
+  const cents = (v: unknown) => (typeof v === "object" && v !== null && "magiCents" in v ? String(v.magiCents) : "0");
+  return (
+    <>
+      <h3>Medicare</h3>
+      <div className="ret-fields">
+        <SelectField
+          path="spending.healthcare.medicare.enrollment"
+          label="Medicare starts"
+          options={[
+            { value: "at_65", label: `At ${form.meta.medicareAge}` },
+            { value: "at_retirement", label: `At retirement, if later than ${form.meta.medicareAge}` },
+          ]}
+          hint="At retirement: for someone still covered by their own employer's plan."
+        />
+        <CheckField path="spending.healthcare.medicare.partD" label="With drug cover (Part D)" hint="Its surcharge is counted too." />
+      </div>
+      {years.length > 0 && (
+        <>
+          <p className="small">
+            Income on past tax returns. <span className="muted">Medicare's surcharge of a year comes from the return two years before. Add the adjusted gross income (Form 1040, line 11a, or line 11 before 2025) and the tax-exempt interest (line 2a).</span>
+          </p>
+          {years.map((year) => (
+            <div key={year} className="ret-fields">
+              <InputField path={`priorMagi.${year}`} label={`Income of ${year}`} unit="$" className="ret-money" inputMode="decimal" absent="Not entered" parse={parsePriorMagi(form.doc, year)} format={(v) => dollarsInputValue(cents(v))} show={(v) => money(cents(v))} />
+              {form.doc.priorMagi[String(year)] !== undefined && <SelectField path={`priorMagi.${year}.filingStatus`} label={`Filed for ${year} as`} options={FILING_OPTIONS} />}
+            </div>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
 function Healthcare() {
   const form = useForm();
   const inBase = form.doc.spending.healthcare.includedInBase;
@@ -202,6 +291,8 @@ function Healthcare() {
           {inBase ? "These amounts are not added to the spending. They set how much an HSA can pay each year without tax." : "These amounts are added to the spending. An HSA pays for them without tax."}
         </p>
       </IssueAnchor>
+      <Marketplace />
+      <Medicare />
       <h3>Long-term care</h3>
       <IssueAnchor path="spending.longTermCare">
         <div className="ret-fields">

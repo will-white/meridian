@@ -12,8 +12,9 @@ import {
 import { money } from "./format.js";
 import { changeLabel, incomeName, type ChangeNames } from "./retirement.js";
 import { returnModelSettingText, strategyParameters } from "./retirementAssumptions.js";
+import { ACA_SETTING_LABELS, conversionText, orderText, returnShiftText, stateTaxText, type SettingNames } from "./retirementChoices.js";
 import { valueAt } from "./retirementForms.js";
-import { countText, strategyLabel } from "./retirementFormat.js";
+import { countText, percentInputValue, strategyLabel } from "./retirementFormat.js";
 import { setValue, type ProfileFormState } from "./retirementProfileForm.js";
 
 /**
@@ -57,15 +58,22 @@ export function pickScenario(items: readonly ScenarioSummary[], id: string | und
 }
 
 /** Run settings in words, one row per choice: what a viewer reads, and what the history compares. */
-export function settingsRows(s: RunSettings, ruleSets: ReadonlyArray<{ id: string; label: string }> = []): Array<{ label: string; value: string }> {
+export function settingsRows(s: RunSettings, ruleSets: ReadonlyArray<{ id: string; label: string }> = [], names: SettingNames = {}): Array<{ label: string; value: string }> {
   const perStartYear = s.returnModel.kind === "historical";
   return [
     { label: "Return model", value: returnModelSettingText(s.returnModel) },
     { label: "Strategy", value: `${strategyLabel(s.strategy.kind)}: ${strategyParameters(s.strategy)}` },
+    { label: "Withdrawal order", value: orderText(s.withdrawalOrder, names) },
     { label: "Cash to keep on hand", value: `${money(s.withdrawalOrder.cashReserveCents)} in today's dollars` },
+    { label: "Roth conversions", value: conversionText(s.conversions, names) },
     { label: "Taxable accounts", value: s.portfolio.taxableRebalance === "full" ? "Rebalanced every year" : "Traded only for the year's flows" },
     { label: "Tax rule set", value: ruleSets.find((r) => r.id === s.taxRuleSet)?.label ?? s.taxRuleSet },
     { label: "Payroll tax", value: s.tax.includePayrollTax ? "Subtracted from wages" : "Not subtracted" },
+    { label: "State tax", value: stateTaxText(s.charges) },
+    { label: "Medicare surcharges (IRMAA)", value: s.charges.irmaa ? "Counted" : "Not counted" },
+    { label: "Marketplace premiums and credit", value: ACA_SETTING_LABELS[s.charges.aca] },
+    { label: "Tax heirs would owe", value: `${percentInputValue(s.wealth.heirTaxBp)}% of pre-tax and HSA money` },
+    { label: "Returns", value: s.returnShift === undefined ? "As the model gives them" : `Shifted: ${returnShiftText(s.returnShift)}` },
     { label: "Paths", value: perStartYear ? "One per historical start year" : countText(s.paths) },
     { label: "Seed", value: String(s.seed) },
   ];
@@ -104,14 +112,14 @@ function overrideLines(doc: RetirementProfileDoc, before: unknown, after: unknow
   return out;
 }
 
-function settingsLines(before: unknown, after: unknown, ruleSets: ReadonlyArray<{ id: string; label: string }>): string[] {
+function settingsLines(before: unknown, after: unknown, ruleSets: ReadonlyArray<{ id: string; label: string }>, names: SettingNames): string[] {
   if (jsonEqual(before, after)) return [];
   let old: Array<{ label: string; value: string }>;
   let now: Array<{ label: string; value: string }>;
   try {
     // An entry holds the settings as they were stored then, so in any version.
-    old = settingsRows(upgradeRunSettings(before), ruleSets);
-    now = settingsRows(upgradeRunSettings(after), ruleSets);
+    old = settingsRows(upgradeRunSettings(before), ruleSets, names);
+    now = settingsRows(upgradeRunSettings(after), ruleSets, names);
   } catch {
     return ["Changed the run settings"];
   }
@@ -120,7 +128,7 @@ function settingsLines(before: unknown, after: unknown, ruleSets: ReadonlyArray<
 }
 
 /** The scenario's audit entries (§5.3 "History") in words, against today's profile. */
-export function scenarioHistoryRows(items: readonly AuditEntryView[], doc: RetirementProfileDoc, names: ChangeNames, ruleSets: ReadonlyArray<{ id: string; label: string }>): ScenarioHistoryRow[] {
+export function scenarioHistoryRows(items: readonly AuditEntryView[], doc: RetirementProfileDoc, names: ChangeNames, ruleSets: ReadonlyArray<{ id: string; label: string }>, settingNames: SettingNames = {}): ScenarioHistoryRow[] {
   return items.map((e) => {
     const row = { id: e.id, at: e.at, username: e.username };
     const { before, after } = e;
@@ -128,7 +136,7 @@ export function scenarioHistoryRows(items: readonly AuditEntryView[], doc: Retir
     const kept: string[] = [];
     if (before["name"] !== after["name"]) kept.push(`Renamed: ${String(before["name"])} → ${String(after["name"])}`);
     if (!jsonEqual(before["notes"], after["notes"])) kept.push("Changed the notes");
-    kept.push(...overrideLines(doc, before["overrides"], after["overrides"], names), ...settingsLines(before["settings"], after["settings"], ruleSets));
+    kept.push(...overrideLines(doc, before["overrides"], after["overrides"], names), ...settingsLines(before["settings"], after["settings"], ruleSets, settingNames));
     if (!jsonEqual(before["overrides"], after["overrides"]) && kept.length === 0) kept.push("Changed values that match today's profile");
     const list = LIST_STATE.flatMap(([key, on, off]) => (before[key] === after[key] ? [] : [after[key] === true ? on : off]));
     if (before["position"] !== after["position"]) list.push("Moved in the list");

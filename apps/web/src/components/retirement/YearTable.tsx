@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { deflateYearTable, type StrategyConfig, type YearTable as YearTableData } from "@meridian/shared";
 import { bucketLabel, BUCKETS } from "../../lib/retirementFormat.js";
 import { yearTableFileName } from "../../lib/retirementScenario.js";
-import { YEAR_GROUPS, yearTableColumns, yearTableCsv, yearTableView, type YearGroupId, type YearTableRequest } from "../../lib/retirementTable.js";
+import { YEAR_GROUPS, yearTableColumns, yearTableCsv, yearTableView, NOT_MODELLED_TEXT, type ChargesModelled, type YearGroupId, type YearTableRequest } from "../../lib/retirementTable.js";
 import { EChart, useChartTheme } from "../charts/EChart.js";
 import { seriesColor } from "../charts/chartOptions.js";
 import { yearAreaOption } from "../charts/retirementOptions.js";
@@ -23,6 +23,8 @@ export interface YearTableProps {
   dollars: "today" | "nominal";
   people: readonly string[] | undefined;
   strategy: StrategyConfig | undefined;
+  /** Which charges the run computed (`SimSummary.charges`). */
+  modelled?: ChargesModelled;
 }
 
 function download(name: string, text: string): void {
@@ -35,7 +37,7 @@ function download(name: string, text: string): void {
 }
 
 /** The selected path year by year (§5.5 item 6): groups that open in place, the year's detail, the CSV. */
-export function YearTable({ table, scenario, percentile, dollars, people, strategy }: YearTableProps) {
+export function YearTable({ table, scenario, percentile, dollars, people, strategy, modelled }: YearTableProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<YearGroupId>>(new Set());
   const [shown, setShown] = useState<"table" | "balances" | "withdrawals">("table");
   const [year, setYear] = useState<number | null>(null);
@@ -47,7 +49,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
     setYear(null);
     setTimeout(() => body.current?.querySelector<HTMLElement>(`button[data-year="${last}"]`)?.focus(), 0);
   };
-  const options = { dollars, ...(people === undefined ? {} : { people }), ...(strategy === undefined ? {} : { strategy }) };
+  const options = { dollars, ...(people === undefined ? {} : { people }), ...(strategy === undefined ? {} : { strategy }), ...(modelled === undefined ? {} : { modelled }) };
   const view = yearTableView(table, { ...options, expanded } satisfies YearTableRequest);
   const inUnit = useMemo(() => (dollars === "today" ? deflateYearTable(table) : table), [table, dollars]);
   const open = year === null ? -1 : inUnit.rows.findIndex((r) => r.year === year);
@@ -127,7 +129,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
                             </button>
                           </th>
                         ) : (
-                          <td key={c.id} className={c.kind === "text" ? "nowrap" : "num"}>
+                          <td key={c.id} className={c.kind === "text" ? "nowrap" : text === NOT_MODELLED_TEXT ? "num muted" : "num"}>
                             {text}
                           </td>
                         );
@@ -159,6 +161,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
           accounts={table.accounts}
           people={people}
           dollars={dollars}
+          modelled={modelled}
           hasPrevious={open > 0}
           hasNext={open < inUnit.rows.length - 1}
           onStep={(by) => setYear(inUnit.rows[open + by]!.year)}

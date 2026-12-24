@@ -18,6 +18,7 @@ import { W, ZERO_YIELDS, ac, afterTrades, fixedModel, runPath, sp, yr } from "./
 import { type PreparedRun, TREATMENT, prepare, validateInput } from "./prepare.js";
 import { decideSpending } from "./strategies/decide.js";
 import { PATH_FLAG, type PathState, createPathState } from "./state.js";
+import { CH_REC, CLIFF_NONE } from "./tax/charges/index.js";
 import { RB_REC, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO } from "./tax/layout.js";
 import { TRADE_FLOWS_ONLY } from "./trades.js";
 import { account, buildSimInput, cashAccount, incomeStream } from "./testing/simInput.js";
@@ -83,7 +84,7 @@ describe("T45 contract guards", () => {
   it("T45 a 25th assess call in one year raises assess_calls; 24 are allowed", () => {
     const calls = (n: number) =>
       hook((v, _d, assess, w) => {
-        const out = { net: 0, tax: 0, otherCharges: 0, taxResult: new Float64Array(32) };
+        const out = { net: 0, tax: 0, otherCharges: 0, cliffRoom: CLIFF_NONE, taxResult: new Float64Array(32), charges: new Float64Array(CH_REC) };
         for (let k = 0; k < n; k++) assess(w, out);
         w[0] = 40000 < v.available[0]! ? 40000 : v.available[0]!;
       });
@@ -378,7 +379,7 @@ function checkPaths(h: number, run: PreparedRun, ps: PathState, detail: PathDeta
         stats.drawdownYears++;
         const sources = y(YR.CASH_INCOME) + y(YR.RMD_TOTAL) + y(YR.WITHDRAWAL_TOTAL);
         const uses =
-          s(SP.FUNDED) + y(YR.TAX) - y(YR.TAX_BASELINE) + y(YR.OTHER_CHARGES) + y(YR.EMPLOYEE) + y(YR.PAYROLL) + s(SP.SURPLUS) + y(YR.PRE_START_CASH);
+          s(SP.FUNDED) + y(YR.TAX) - y(YR.TAX_BASELINE) + y(YR.OTHER_CHARGES) - y(YR.CHARGES_BASELINE) + y(YR.EMPLOYEE) + y(YR.PAYROLL) + s(SP.SURPLUS) + y(YR.PRE_START_CASH);
         if (Math.abs(sources - uses) > 0.01) throw new Error(`${where(t)}: sources ${sources} against uses ${uses}`);
         if (!Number.isNaN(s(SP.GROSS))) stats.gross++;
       }

@@ -5,6 +5,7 @@ import { ApiError } from "./api.js";
 import {
   addConversion,
   addGoal,
+  addMarketplaceQuote,
   addIncome,
   addPhase,
   addSecondPerson,
@@ -23,6 +24,7 @@ import {
   isPathChanged,
   liveContribution,
   mixText,
+  needsMarketplace,
   newProfileForm,
   nextItemId,
   parseExpenseRatio,
@@ -30,10 +32,12 @@ import {
   parseMonth,
   parseOptionalMonth,
   parsePercent,
+  parsePriorMagi,
   parseText,
   parseWhole,
   pathAndParents,
   peopleIncomplete,
+  priorMagiYears,
   removePhase,
   removeSecondPerson,
   requireValue,
@@ -142,6 +146,8 @@ describe("people", () => {
     s = setValue(s, "spending.longTermCare.people", "p2");
     s = setValue(s, "allocation.glidePath", { reference: "p2", points: [{ age: 60, weights: { us_stock: 10000, intl_stock: 0, bonds: 0, cash: 0, real_estate: 0, other: 0 } }] });
     s = setValue(s, "incomes.rent1", { kind: "rental", name: "Flat", annualNetCents: "100", start: { at: "age", personId: "p2", age: 60 }, realGrowthBp: 0 });
+    s = addMarketplaceQuote(addMarketplaceQuote(s, "p1", 2026), "p2", 2026);
+    s = setValue(s, "spending.healthcare.marketplace.p1.benchmarkMonthlyCents", "80000");
     s = typeValue(s, "incomes.pen1.monthlyCents", "x", { ok: false, message: "no" });
     const one = removeSecondPerson(s);
     expect(RetirementProfileDoc.safeParse(one.doc).success).toBe(true);
@@ -152,8 +158,48 @@ describe("people", () => {
     expect(one.doc.accounts[IDS.R]).toEqual({});
     expect(one.doc.accounts[IDS.K]).toEqual({ owner: "p1" });
     expect(one.doc.allocation.glidePath?.reference).toBe("p1");
-    expect(one.doc.spending).toMatchObject({ phaseAnchor: "p1", longTermCare: { people: "each" } });
+    expect(one.doc.spending).toMatchObject({ phaseAnchor: "p1", longTermCare: { people: "each" }, healthcare: { marketplace: { p1: { benchmarkMonthlyCents: "80000", quotedAtAge: 51 } } } });
+    expect(one.doc.spending.healthcare.marketplace.p2).toBeUndefined();
     expect(draftErrors(one)).toEqual([]);
+  });
+});
+
+describe("healthcare before and on Medicare (charges.md §9.1)", () => {
+  // Alex, born 1975-06, and Sam, born 1977-09, in a plan that starts in 2026: 65 in 2040 and 2042.
+  it("a marketplace price is asked of who retires before Medicare, in the plan's years", () => {
+    const p = couple().doc.people.p1;
+    const at = (patch: Partial<typeof p>) => needsMarketplace({ ...p, ...patch }, 2026, 65);
+    expect([at({ retirementAge: 64 }), at({ retirementAge: 65 }), at({ retirementAge: 70, retirementMonth: "2040-05" }), at({ retirementAge: 60, retirementMonth: "2040-06" })]).toEqual([true, false, true, false]);
+    expect(at({ birthYear: 1960, retirementAge: 62 })).toBe(false); // 65 since June 2025, before the plan
+  });
+
+  it("a new price takes the person's age and asks for the premium; the enrolled premium is optional", () => {
+    const s = addMarketplaceQuote(couple(), "p1", 2026);
+    expect(draftErrors(s)).toEqual([{ path: "spending.healthcare.marketplace.p1.benchmarkMonthlyCents", message: "Enter the monthly premium" }]);
+    const done = typed(s, "spending.healthcare.marketplace.p1.benchmarkMonthlyCents", "812.50", parseMoney());
+    expect(done.doc.spending.healthcare.marketplace).toEqual({ p1: { benchmarkMonthlyCents: "81250", quotedAtAge: 51 } });
+    expect(draftErrors(done)).toEqual([]);
+    // A quote is for an adult not yet on Medicare: 21 to 64.
+    expect(addMarketplaceQuote(couple(), "p1", 2050).doc.spending.healthcare.marketplace.p1?.quotedAtAge).toBe(64);
+  });
+
+  it("past incomes: the two returns before the plan when somebody is 65 by then, and what is stored", () => {
+    const { doc } = couple();
+    expect(priorMagiYears(doc, 2026, 65)).toEqual([]);
+    expect(priorMagiYears(doc, 2039, 65)).toEqual([2038]); // Alex is 65 in 2040: the 2038 return
+    expect(priorMagiYears(doc, 2040, 65)).toEqual([2038, 2039]);
+    expect(priorMagiYears({ ...doc, priorMagi: { "2024": { filingStatus: "single", magiCents: "1" } } }, 2026, 65)).toEqual([2024]);
+  });
+
+  it("an income is stored with a filing status and removed when blank", () => {
+    let s = couple();
+    s = typed(s, "priorMagi.2025", "250,000", parsePriorMagi(s.doc, 2025));
+    expect(s.doc.priorMagi).toEqual({ "2025": { filingStatus: "married_joint", magiCents: "25000000" } });
+    s = setValue(s, "priorMagi.2025.filingStatus", "single");
+    s = typed(s, "priorMagi.2025", "240000", parsePriorMagi(s.doc, 2025));
+    expect(s.doc.priorMagi["2025"]).toEqual({ filingStatus: "single", magiCents: "24000000" });
+    expect(draftErrors(typed(s, "priorMagi.2025", "lots", parsePriorMagi(s.doc, 2025))).map((e) => e.path)).toEqual(["priorMagi.2025"]);
+    expect(typed(s, "priorMagi.2025", "", parsePriorMagi(s.doc, 2025)).doc.priorMagi).toEqual({});
   });
 });
 

@@ -1,16 +1,19 @@
 import {
   DEFAULT_ASSET_CLASS_MAP,
   type AssetClass,
+  type ConversionRule,
   type PlanBucket,
   type ReturnModelConfig,
   type SimInput,
   type SimRunView,
   type SimSummary,
   type StrategyConfig,
+  type WithdrawalOrderConfig,
 } from "@meridian/shared";
 import { money, shortDate } from "./format.js";
 import { assetClassLabel, formatPpm } from "./investments.js";
 import { BUCKETS, bucketLabel, countText, durationText, monthText, percentInputValue, percentText, ratioBp, strategyLabel } from "./retirementFormat.js";
+import { ACA_SETTING_LABELS, bracketName, conversionText, stateTaxText, type SettingNames } from "./retirementChoices.js";
 import { modelText } from "./retirementSummary.js";
 
 /**
@@ -35,6 +38,8 @@ export interface AssumptionContext {
   ruleSets?: ReadonlyArray<{ id: string; label: string }>;
   lastPublishedYear?: number;
   notModelled?: ReadonlyArray<{ label: string }>;
+  /** The published ordinary rates, which name a bracket. */
+  rates?: readonly number[] | undefined;
 }
 
 const pct = (bp: number) => `${percentInputValue(bp)}%`;
@@ -103,6 +108,19 @@ function personLine(input: SimInput, i: number): string {
   return `born ${born}, ${retire}, ${life}`;
 }
 
+/** A conversion rule with the limits the engine fills in. */
+function conversionRule(rule: Exclude<ConversionRule, { kind: "schedule" }>, names: SettingNames): string {
+  const defaults = [...(rule.window.fromYear === undefined ? ["starts in the first full year of retirement"] : []), ...(rule.window.lastAge === undefined ? ["ends the year before each person's required withdrawals"] : [])];
+  return [conversionText(rule, names), ...defaults].join("; ");
+}
+
+/** The sources in turn, without penalties, of each withdrawal order (optimizers.md §3.2). */
+const ORDER_SOURCES: Record<WithdrawalOrderConfig["kind"], (bracket: string) => string> = {
+  default: () => "Cash above the reserve, the HSA for healthcare, taxable accounts, pre-tax accounts of owners past 59½, Roth money that leaves without tax",
+  proportional: () => "Cash above the reserve, the HSA for healthcare, then taxable accounts, pre-tax accounts of owners past 59½ and Roth money that leaves without tax together, in proportion to what each holds",
+  bracket_fill: (bracket) => `The HSA for healthcare, pre-tax accounts of owners past 59½ up to the top of ${bracket}, cash above the reserve and taxable accounts, Roth money that leaves without tax, the rest of the pre-tax accounts`,
+};
+
 /**
  * The assumptions of a run, in the groups of §3.13. `run` is the run's view (`SimRunView` or
  * `SimRunDetail`); `context` adds what the page loaded besides (the run's summary and warnings, the
@@ -166,7 +184,12 @@ export function describeAssumptions(input: SimInput, run: Pick<SimRunView, "path
     "Filing status",
     people.length === 2 ? "Married filing jointly; after a first death the survivor files single from the following year" : "Single",
   );
-  add("Household", "State", `${input.household.state} (decides the basis step-up of joint accounts at a death; no state tax is modelled)`);
+  // Only the run's own summary says what it computed: settings can ask for charges an older engine did not know.
+  const charges = context.summary?.charges;
+  const stateTax = charges?.stateTax.modelled === true;
+  add("Household", "State", `${input.household.state} (decides the basis step-up of joint accounts at a death; ${stateTax ? "its income tax is modelled" : "no state tax is modelled"})`);
+  if (input.household.otherMembers > 0) add("Household", "Other household members", `${input.household.otherMembers}, for the poverty line of the marketplace credit`);
+  for (const m of input.household.priorMagi) add("Household", `Income of ${m.year}`, `${money(m.magiCents)}, filed ${m.filingStatus === "single" ? "single" : "jointly"}; sets the Medicare surcharge of ${m.year + 2}`);
 
   // Starting balances
   const byBucket = new Map<PlanBucket, bigint>();
@@ -194,6 +217,10 @@ export function describeAssumptions(input: SimInput, run: Pick<SimRunView, "path
     const name = people.find((p) => p.id === h.personId)?.name ?? h.personId;
     const amounts = `${money(h.preMedicareAnnualCents)} a year before Medicare, ${money(h.medicareAnnualCents)} from ${monthText(h.medicareFrom)}`;
     add("Spending", `Healthcare (${name})`, h.inBase ? `Included in base spending; ${amounts} caps the HSA's tax-free withdrawals` : amounts);
+    if (h.marketplace !== undefined) {
+      const q = h.marketplace;
+      add("Spending", `Marketplace plan (${name})`, `Benchmark ${money(q.benchmarkMonthlyCents)} and own plan ${money(q.enrolledMonthlyCents)} a month, priced at age ${q.quotedAtAge}; the premium follows age${charges === undefined || charges.aca === "off" ? "; not counted in this run" : " and the credit follows income"}`);
+    }
   }
   for (const g of sp.goals) add("Spending", `Goal: ${g.name}`, `${money(g.amountCents)} in ${g.year} (${g.dollars === "today" ? "today's dollars" : "nominal"})`);
   if (people.length === 2) add("Spending", "After a first death", `${percentText(sp.survivorBp)} of the couple's base spending`);
@@ -209,13 +236,15 @@ export function describeAssumptions(input: SimInput, run: Pick<SimRunView, "path
   add(
     "Withdrawals",
     "Order",
-    "Cash above the reserve, the HSA for healthcare, taxable accounts, pre-tax accounts of owners past 59½, Roth money that leaves without tax, the cash reserve; then the penalized sources (pre-tax before 59½, the rest of the Roth, the HSA beyond healthcare)",
+    `${ORDER_SOURCES[s.withdrawalOrder.kind](s.withdrawalOrder.kind === "bracket_fill" ? bracketName(s.withdrawalOrder.bracket, context) : "")}, the cash reserve; then the penalized sources (pre-tax before 59½, the rest of the Roth, the HSA beyond healthcare)`,
   );
   add("Withdrawals", "Cash kept on hand", `${money(s.withdrawalOrder.cashReserveCents)} in today's dollars`);
   add(
     "Withdrawals",
     "Roth conversions",
-    input.rothConversions.length === 0
+    s.conversions.kind !== "schedule"
+      ? conversionRule(s.conversions, context)
+      : input.rothConversions.length === 0
       ? "None"
       : input.rothConversions
           .map((c) => `${c.year}: ${people.find((p) => p.id === c.personId)?.name ?? c.personId} ${money(c.amountCents)}${c.dollars === "today" ? " (today's dollars)" : ""}`)
@@ -234,13 +263,24 @@ export function describeAssumptions(input: SimInput, run: Pick<SimRunView, "path
   add("Taxes", "Payroll tax", s.tax.includePayrollTax ? "Employee Social Security and Medicare tax on wages, shown as its own line" : "Not subtracted");
   if (s.tax.realWageGrowthBp > 0) add("Taxes", "Wage growth", `The wage base and earnings-test amounts grow ${pct(s.tax.realWageGrowthBp)} a year faster than prices`);
   if (BigInt(s.tax.capLossCarryInCents) > 0n) add("Taxes", "Capital loss carried in", money(s.tax.capLossCarryInCents));
-  add("Taxes", "Not modelled", context.notModelled !== undefined && context.notModelled.length > 0 ? context.notModelled.map((n) => n.label).join("; ") : "State tax, IRMAA and ACA subsidies");
+  if (charges !== undefined) {
+    add("Taxes", "State tax", stateTax ? stateTaxText(s.charges) : `Not modelled for ${charges.stateTax.state}`);
+    add("Taxes", "Medicare surcharges (IRMAA)", charges.irmaa ? "From the income of two years before, for each person on Medicare" : "Not counted");
+    add("Taxes", "Marketplace premiums and credit", ACA_SETTING_LABELS[charges.aca]);
+  }
+  const left = [...(charges === undefined ? ["State tax, IRMAA and marketplace premium help (this run was made without them)"] : []), ...(context.notModelled ?? []).map((n) => n.label)];
+  if (left.length > 0) add("Taxes", "Not modelled", left.join("; "));
 
   // Simplifications (strategies §8 and the plan's deviations that change results)
   add("Simplifications", "Before retirement", "Spending and take-home pay are not modelled before the first retirement, so a shortfall before retirement cannot show");
   add("Simplifications", "Timing", "Annual steps: each year's flows happen at its start and returns after them");
   add("Simplifications", "Taxable accounts", "Stocks, bonds and bills with an average cost basis per asset, not tax lots");
-  add("Simplifications", "Ending wealth", "Not reduced for the tax owed on pre-tax balances");
+  const heirs = context.summary?.heirTaxBp;
+  add(
+    "Simplifications",
+    "Ending wealth",
+    `Not reduced for the tax owed on pre-tax balances${heirs === undefined ? "" : `; "after heirs' tax" takes ${pct(heirs)} off pre-tax and HSA money, an assumption, and counts taxable, cash and Roth money in full`}`,
+  );
   add("Simplifications", "Year table", "One simulated path ranked by ending wealth, not the same percentile of every column");
   if (s.strategy.kind === "fixed_percentage" || s.strategy.kind === "vpw") {
     add("Simplifications", "Percentage strategies", "Tax comes out of the rule's withdrawal, so spending is lower than the percentage by the tax on it");

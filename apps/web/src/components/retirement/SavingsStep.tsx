@@ -153,7 +153,7 @@ export function SavingsStep() {
       </Card>
       <Card title="Roth conversions">
         <IssueAnchor path="rothConversions">
-          <p className="muted small">Moves money from pre-tax accounts to a Roth account in the years you choose. Each conversion is taxed as income that year.</p>
+          <p className="muted small">Moves money from pre-tax accounts to a Roth account in the years you choose. Each conversion is taxed as income that year. A rule that fills a tax bracket instead is in the run settings.</p>
           <ul className="ret-items">
             {conversions.map(([id]) => {
               const at = `rothConversions.${id}`;

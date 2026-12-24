@@ -16,8 +16,9 @@
  * - `Assessment`: what `assess(w, out)` writes for a candidate withdrawal vector: the year's cash
  *   left after tax and need (`net`), the tax (`tax`, the tax area's `TO.TOTAL`), the tax area's
  *   output record (`taxResult`, `Float64Array(TAX_OUT)`, which keeps the bracket room Phase 5's
- *   order comparison needs, F11) and `otherCharges`, the seam for Phase 5's IRMAA, ACA and state
- *   tax (F2): 0 in v1, and `net` subtracts it.
+ *   order comparison needs, F11), the charges beside it (`otherCharges`, F2, with its parts in
+ *   `charges`), which `net` subtracts too, and `cliffRoom`, the income left below the limit of the
+ *   marketplace credit.
  *
  * Rules for every hook (engine-and-returns §4.3): pure apart from its `out` argument and (for
  * `decideSpending`) the strategy state; no allocation; no randomness; no access to this year's
@@ -30,6 +31,7 @@ import type { SimInput } from "@meridian/shared";
 import { doubleFields } from "./doubleFields.js";
 import type { StrategyTables } from "./strategies/prepare.js";
 import type { SpendDecision, SpendingView } from "./strategies/types.js";
+import { CH_REC, CLIFF_NONE } from "./tax/charges/index.js";
 import { TAX_OUT } from "./tax/layout.js";
 
 export { TAX_FUNCTIONS } from "./tax/functions.js";
@@ -108,15 +110,19 @@ export interface Assessment {
   net: number;
   /** The tax area's `TO.TOTAL`: income tax, net investment income tax and the additional taxes. */
   tax: number;
-  /** Phase 5's IRMAA, ACA and state tax (seams F2); 0 in v1. */
+  /** IRMAA surcharges, the marketplace premium less its credit, and state tax (seams F2): `CH.TOTAL`. */
   otherCharges: number;
+  /** Dollars of annual MAGI left below the 400% limit of the marketplace credit, negative above it; `CLIFF_NONE` when no credit is at stake. */
+  cliffRoom: number;
   /** The tax area's output record (`TO` slots). */
   readonly taxResult: Float64Array;
+  /** The charges beside the federal tax (`CH` slots). */
+  readonly charges: Float64Array;
 }
 
 export function createAssessment(): Assessment {
-  const a: Assessment = { net: 0, tax: 0, otherCharges: 0, taxResult: new Float64Array(TAX_OUT) };
-  return doubleFields(a, ["net", "tax", "otherCharges"]);
+  const a: Assessment = { net: 0, tax: 0, otherCharges: 0, cliffRoom: CLIFF_NONE, taxResult: new Float64Array(TAX_OUT), charges: new Float64Array(CH_REC) };
+  return doubleFields(a, ["net", "tax", "otherCharges", "cliffRoom"]);
 }
 
 /** `assess(w, out)`: the year's tax and net cash for the candidate withdrawal `w[a]` (dollars per account). */

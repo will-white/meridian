@@ -298,8 +298,11 @@ describe("§5.2 and inputs §5 the profile page", () => {
     expect(stepOfPath("incomes.pen1")).toBe("income");
     expect(stepOfPath("spending.goals.roof")).toBe("spending");
     expect(stepOfPath("rothConversions.conv1")).toBe("savings");
+    expect(stepOfPath("priorMagi.2025")).toBe("spending");
+    expect(stepOfPath("spending.healthcare.marketplace.p1")).toBe("spending");
+    expect(stepOfPath("otherHouseholdMembers")).toBe("people");
     // The run settings are edited on the scenario's page, not in the wizard (resolver and engine issue paths).
-    for (const path of ["settings.taxRuleSet", "settings.paths", "settings.returnModel", "settings.seed"]) expect(stepOfPath(path), path).toBe("run_settings");
+    for (const path of ["settings.taxRuleSet", "settings.paths", "settings.returnModel", "settings.seed", "settings.charges.aca", "settings.charges.stateRuleSet"]) expect(stepOfPath(path), path).toBe("run_settings");
     expect(issueLinks([{ code: "unknown_rule_set", severity: "error", path: "settings.taxRuleSet", message: "x" }])).toEqual([
       { code: "unknown_rule_set", severity: "error", message: "x", step: "run_settings", path: "settings.taxRuleSet", fieldId: "field-settings-taxRuleSet" },
     ]);

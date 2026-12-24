@@ -172,5 +172,34 @@ describe("the rules page", () => {
     expect(t).toContain("State income tax Taxes are understated.");
     expect(t).toContain("Full retirement age Checked in a second source");
     expect(html).not.toContain("javascript:"); // only https sources are links
+    expect(t).not.toContain("IRMAA"); // an engine without the charges' data shows no empty tables
+  });
+
+  it("IRMAA, the marketplace credit and the state's rates, each with its mark", () => {
+    // CMS's 2027 surcharges and thresholds, the 2027 poverty line and Colorado's schedule, as packages/retirement/data/tax/ has them.
+    const charges: RetirementRulesView["charges"] = {
+      year: 2027,
+      irmaa: { standardPartB: 209.4, thresholds: { single: [112000, 141000, 177000, 212000, 500000], mfj: [224000, 282000, 354000, 424000, 750000] }, partB: [83.7, 209.4, 335, 460.6, 502.4], partD: [15.4, 39.7, 64, 88.3, 96.4] },
+      aca: {
+        povertyGuideline: { one: 15960, each: 5680 },
+        ruleSets: [
+          { id: "current_law", label: "Current law", illustrative: false, cliffRatioBp: 40000, bands: [{ fromBp: 0, toBp: 13300, startBp: 215, endBp: 215 }, { fromBp: 30000, toBp: 40000, startBp: 1022, endBp: 1022 }] },
+          { id: "enhanced_restored", label: "Enhanced credit", illustrative: true, cliffRatioBp: null, bands: [{ fromBp: 15000, toBp: 20000, startBp: 0, endBp: 200 }, { fromBp: 40000, toBp: null, startBp: 850, endBp: 850 }] },
+        ],
+      },
+      states: [{ code: "CO", name: "Colorado", ruleSets: [{ id: "current_law", label: "Graduated rates", disputed: true, brackets: [{ from: 0, rateBp: 370 }, { from: 25000, rateBp: 420 }] }] }],
+      figures: [{ id: "x", label: "Thresholds after 2027", status: "secondary", source: "Social Security Act" }],
+    };
+    expect(RetirementRulesView.safeParse({ ...rules, charges }).success).toBe(true);
+    const t = text(open("/retirement/rules", { rules: { ...rules, charges } }));
+    expect(t).toContain("The standard Part B premium is $209.40 a month");
+    expect(t).toContain("1 above $112,000 above $224,000 $83.70 $15.40");
+    expect(t).toContain("5 from $500,000 from $750,000 $502.40 $96.40");
+    expect(t).toContain("$15,960 for one person and $5,680 for each further one");
+    expect(t).toContain("No credit above 400% of the poverty line. Share of income paid before the credit Income over the poverty line Share 0% to 133% 2.15% 300% to 400% 10.22%");
+    expect(t).toContain("Enhanced credit illustrative No income limit.");
+    expect(t).toContain("150% to 200% 0% to 2% 400% and above 8.5%");
+    expect(t).toContain("Colorado: Graduated rates challenged in court Rate on state taxable income above Rate Income 3.7% $0 4.2% $25,000");
+    expect(t).toContain("Thresholds after 2027 Social Security Act Checked in a second source");
   });
 });
