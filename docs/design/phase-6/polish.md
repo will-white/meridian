@@ -300,11 +300,13 @@ The tree is a `Map<string, Node[]>` per aggregate, never a plain object, so an e
 
 Refused files: a request (`SIGNONMSGSRQV1`), which can hold a password, with `ofx_request` and without storing it; a file with no statement, `no_statement`. `STATUS` with `SEVERITY` `ERROR` in a statement is reported with its sanitized message.
 
+**A file cut short** (changed by the review). A tree may hide that the file ends early: a cut position is missing, a cut amount `-277.57` reads as `-277.5`. So the reader keeps the names of the aggregates still open at the end. A statement that is one of them is refused (`cut_short`), in the preview and by the commit. An investment statement is also refused when the file ends early and its list of securities is missing or cut. A file cut after its last whole statement is read, with a warning.
+
 ### 2.4 Values
 
 **Dates.** `YYYYMMDD[HHMMSS[.XXX]][[offset:TZ]]`. Take the first eight digits as written. Converting to UTC would move `20261001230000[-7:MST]` to October 2; the bank's own calendar date is October 1. The time is kept nowhere. Invalid or outside 1900 to 2199: row error.
 
-**Amounts.** `^[+-]?(\d{1,15})?([.,]\d{1,8})?$` with at least one digit. A comma is a decimal separator. More than two decimals are accepted when the rest is zeros (`-277.5700` is −27757); otherwise row error `sub_cent`, except in `UNITS` and `UNITPRICE`, which are `parseFixed8`. The cap is `MAX_INPUT_CENTS`. `1,234.56` does not match and is a row error, not a guess.
+**Amounts.** `^[+-]?(\d{1,15})?([.,]\d{1,8})?$` with at least one digit. A comma is a decimal separator, except before exactly three final digits: `1,500` can be fifteen hundred or one and a half, so it is a row error (changed by the review; the same for units and prices). More than two decimals are accepted when the rest is zeros (`-277.5700` is −27757); otherwise row error `sub_cent`, except in `UNITS` and `UNITPRICE`, which are `parseFixed8`. The cap is `MAX_INPUT_CENTS`. `1,234.56` does not match and is a row error, not a guess.
 
 **Currency.** `CURDEF` other than USD refuses the statement (`currency`); a row with a `CURRENCY` aggregate whose `CURSYM` is not USD is a row error. `ORIGCURRENCY` is shown as a note.
 
@@ -332,13 +334,18 @@ A FITID is unique within one account at one institution, not beyond. `transactio
 - **Missing or repeated FITID.** The same FITID twice with the same date, amount and name is one row. The same FITID with different content: each such row, and each without a FITID, gets `ofx0:<sha256 of date|amount|name|memo|ordinal>`, with a warning.
 - **Banks that renumber.** Some banks give new FITIDs in a later download. A new `ofx:` row is a *suspect* when the ledger has a row in the same account with the same date, amount and normalized description, whose `ofx:` id is not in this file although its date lies within `DTSTART` to `DTEND`. The file claims to be complete for that range, so the old id was replaced. Match one to one; suspects are recorded as aliases, not imported. The preview lists them with "import anyway".
 - **A CSV file with other days** (added at the gate). Between file formats `findSameTransactions` asks for the same day. A row of a CSV file whose day the statement covers, and that no row of the statement is by its day, is there under another one: a new row of the same amount, a strongly similar text and at most 5 days away is a suspect too.
+- **Another day is never proof** (changed by the review; it replaces the point above and the feed's 5 days for these files). An alias is given only for the same day, the feed's purchase or posting day. Another day, at most 5 away, makes a suspect, one to one and nearest first, among the ledger's rows inside the statement's range that no row of the file is by its day. For a ledger row outside the range the pair is a suspect only if both are alone: no other row of that amount and text within 5 days, in the ledger or in the file. A pending feed row that the statement has with a tip is a suspect. A CSV file after a statement follows the same rules against the statement's rows, with the same "import anyway".
+- **Ids used again** (added by the review). Some banks number each file from 1. A row under a known id is the bank's correction when its day is at most 5 days off and at most one of day, amount and text changed; it updates the row, the preview counts it as changed, and undo puts it back. Anything else is another purchase: it gets `ofx0:<sha256 of id|date|amount|text>` and a warning. Two limits: the same amount and text within 5 days under a used id reads as a correction of the date; and a deleted row leaves nothing to compare, so its id stays known and the row stays out.
 - **Corrections.** Rows with `CORRECTFITID` are listed under "Corrections", with the ledger row they name, and are not imported. The household edits the row. A `CORRECTACTION` without `CORRECTFITID` is an ordinary row; real banks send it.
 
 Cases (one account):
 
 | Ledger | File | Result |
 | --- | --- | --- |
-| feed −4500 on 10-12 AMAZON | FITID A1, −45.00, 10-13, AMAZON | alias, 0 new |
+| feed −4500 on 10-12 AMAZON | FITID A1, −45.00, 10-13, AMAZON | suspect, 0 new |
+| feed coffee −450 on 10-01 to 10-05 | range 10-04..10-08, coffee −4.50 on each day | 2 aliases, 3 new |
+| `ofx:1` coffee −450 on 09-01 | FITID 1, −77.00, 10-01, SHOES | new under an `ofx0:` id, warning |
+| `ofx:1` taphouse −4000 on 10-01 | FITID 1, −48.00, 10-01, TAPHOUSE | changed to −4800 |
 | `ofx:F1` coffee −450 on 10-01 | F1 and F2, both −4.50 on 10-01, COFFEE | F1 known, F2 new: F1 is in the file |
 | `ofx:F1` coffee −450 on 10-01 | range 09-15..10-15, only F9, −4.50, 10-01, COFFEE | F9 suspect, 0 new |
 | `ofx:F1` coffee −450 on 10-01 | range 10-02..10-15, F9 dated 10-02 | new: another date |
@@ -378,6 +385,8 @@ Cases (one account):
 
 Case (the sample statement in the `ofxtools` tests, attributed there to the specification): `UNITS` 100, `UNITPRICE` 50.00, `COMMISSION` 25.00, `TOTAL` −5025.00 gives buy, 100 shares, fee 2500, amount −502500; check 100 × 5000 + 2500 = 502500. A `REINVEST` of 2 units at 10.00, `TOTAL` −20.00 gives dividend +2000 and reinvest −2000, quantity 2.
 
+**A security the file does not name** (added by the review). Without its `SECLIST` entry a trade has only a number. A stored trade keeps its security and text; a new one takes the security of a stored trade of the same file with the same number, if there is one.
+
 **The same trade from another source.** `investment_txn` is unique by external id only. An account imported by CSV and then by OFX would hold every buy twice, which doubles its lots. Add `findSameTrades` to `investmentTxns.ts`, used by `upsertInvestmentTxns` for both kinds of file: a new row is the same as an existing row of *another id scheme* (or a manual row) with equal account, date, type, security, quantity and |amount|, one to one. It is skipped and counted as `alreadyThere`. Case: CSV has two equal buys on one day and OFX has three: two match, one is new.
 
 ### 2.8 Service, routes, undo
@@ -387,7 +396,7 @@ Case (the sample statement in the `ofxtools` tests, attributed there to the spec
 - `POST /api/import/ofx/commit` `{ fileBase64, statementIndex, accountId, flipSigns, importSuspects, setBalance, cashChoice, acceptIncomplete, choices }`. One statement per call; each has its own log row and its own undo.
 - **Account suggestion.** `stats.ofxKey` = sha256 of kind, `BANKID` or `BROKERID`, and `ACCTID`. The latest log row with this key that was not undone gives the account. Choosing another account needs a confirmation in the page. Bank statements go to non-investment types and investment statements to investment types; otherwise 400 `wrong_account_type`.
 - Commit follows the CSV pattern: `import_log` first (`rawPayload = { fileBase64, statementIndex, accountId, … }`), one transaction, error recorded on failure, `recurring.detect` queued. The two kinds of content of an investment statement (trades, positions) commit together.
-- **Undo.** Rename `undoCsvImport` to `undoImport` and dispatch by kind. Bank rows of kind `ofx`: the existing code. Trades: delete the rows with this `import_log_id`, their derived ledger rows (`ownedLedgerTwin`), and rebuild the account's lots once. If any row was edited by hand, 409 `edited_rows` with the count, unless `force: true`. Positions: before `replaceHoldingSnapshot`, store the rows and balance it replaces in `rawPayload.before`; undo restores them. If a later import changed the same date, 409 `superseded`. This gives CSV positions and trades an undo too, which they lack. Everything is audited.
+- **Undo.** Rename `undoCsvImport` to `undoImport` and dispatch by kind. Bank rows of kind `ofx`: the existing code. Trades: delete the rows with this `import_log_id`, their derived ledger rows (`ownedLedgerTwin`), and rebuild the account's lots once. If any row was edited by hand, 409 `edited_rows` with the count, unless `force: true`. Positions: before `replaceHoldingSnapshot`, store the rows and balance it replaces in `rawPayload.before`; undo restores them. If a later import changed the same date, 409 `superseded`. This gives CSV positions and trades an undo too, which they lack. Everything is audited. Undo also puts back the bank rows and trades the import changed, unless something changed them since (added by the review; the former values are in `rawPayload.before`). Split lines and lot picks that a change had dropped do not come back.
 - Pages: `ImportPage` gets an "OFX / QFX" tab (`components/import/OfxImport.tsx`), and the navigation entry "Import CSV" becomes "Import".
 
 `postMessage`, `eval` and HTML rendering are not involved: all file text is displayed as text after `sanitizeText`.

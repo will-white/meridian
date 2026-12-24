@@ -205,3 +205,39 @@ One section per lane; each lane writes only in its own.
 - The results did not change: a fingerprint of 52,873 paths over 47 plans is the same before and after, and the T41 digests are untouched. A repeat of the last tax evaluation is answered from memory, the tax tables copy their unindexed part, and withdrawal tiers are built only in a year that needs money.
 - `RETIREMENT_THREADS=auto` ignored a container's CPU quota, which Node does not report: under `--cpus=1` three threads took 9.9 s against 5.6 on one. It now takes the cgroup limit, rounded up, as a ceiling (`apps/worker/src/env.ts`, outside the lane's list). Run in containers on a cgroup v1 host; version 2 is covered by fixture files only. The Phase 4 gate still lists this as not tested.
 - Seen, there before, not changed: the grid does not scroll a focused cell out from under the sticky name column (moving left through 24 months, 9 to 23 of 23 steps end covered), and in compact the "⋯" buttons show through that column. Both are in `PlanPage.css`.
+
+## 7. Review and fix round
+
+Two reviews on 2026-12-24 by agents who built none of the phase, one of the reports and the OFX import, one of the deployment and the installed app: 13 findings, 2 high, 6 medium, 5 low. Each was reproduced on the branch first. **All 13 were real and are fixed**; none was rejected.
+
+| Finding | What was wrong | Now |
+| --- | --- | --- |
+| OFX-1, high | An investment file cut before its list of securities moved known trades to a nameless security, and undo left them there | The file is refused. A whole file without the list keeps the stored securities. Undo puts back the rows and trades an import changed |
+| OFX-2, high | A cut bank file imported its half-written last row with a wrong amount | Refused (`cut_short`), in the preview and by the commit. A test cuts the file at every position |
+| OFX-3 | A cut file replaced the day's positions and lowered the balance | Refused |
+| OFX-4 | A bank that numbers each file from 1 overwrote older purchases, shown as "already imported" | Another purchase under a used id is a row of its own, with a warning. A correction under an id still updates, but the preview counts it and undo reverts it |
+| OFX-5 | Equal purchases on other days counted as duplicates of the feed's: 1 of 3 new coffees imported | Another day is only ever a suspect, which "import anyway" adds: 3 of 3 |
+| OFX-6 | A CSV after a statement added a purchase again when the two date it differently | A suspect, with the same checkbox on the CSV tab |
+| OFX-7, low | `-1,500` was read as −1.50 | A row error |
+| OFX-8, low | 20,000 rows of one amount against 20,000 feed rows blocked the API for 217 s | 1.6 to 2.0 s, longest block 0.18 s. See below for the worst case |
+| REP-1, low | Charts of small amounts repeated the labels $1 and $0 | Labels a dollar apart at least; an empty period says so |
+| deploy-01 | With packets dropped, the installed app showed "Loading…" for 4.5 minutes | "Can't reach Meridian" after 8 s (8.3 s measured in Chromium), and it recovers by itself. Other reads stop after 30 s; changes and imports have no limit |
+| deploy-02 | A restore check that Postgres stopped was reported as a damaged file | The status holds Postgres's own first error |
+| deploy-03, low | After `BACKUP_COPY_CMD` was removed the app said "Failed" until the next backup | Cleared when the nightly loop starts |
+| deploy-04, low | Security headers came twice through Caddy, two with different values | The app alone sets them. Checked in the built stack behind Caddy: each comes once |
+
+The rules for ids and days are in the design, §2.3, §2.4, §2.6, §2.7 and §2.8, each marked as changed by the review. One expected value changed, with its derivation in the test: the feed's AMAZON of 10-12 against the statement's 10-13 was a duplicate and is a suspect. Nothing is added in either case.
+
+Of the gate's open items:
+
+- *A CSV row dated before the statement begins* is now a suspect if it and the file's row are alone: no other row of that amount and text within 5 days. Where there are several, all are imported; a purchase too many can be seen and deleted, one too few cannot.
+- *Undo of changed rows* works, as above. Still not undone: securities the import added, split lines and lot picks that a change had dropped, positions CSVs imported before this release, imports made before this fix (they stored no former values).
+- *Simulation speed*: measured again, still missed. See the gate document.
+- Left alone: two scratch databases on the build machine, `meridian_test_175d372f7369` and `meridian_test_b8b45d2f336d`, whose owner is not known.
+
+Known limits of the new rules:
+
+- The same amount and text within 5 days under a used id reads as a correction of the date, and the older purchase is moved. The preview marks it "will be changed".
+- A deleted row's id stays known, so a different purchase that a bank gives the same id stays out.
+- The worst case left for OFX-8 is thousands of different texts with one amount in one month: 20,000 against 20,000 took 6.5 s with one block of 4.5 s.
+- Importing 20,000 rows takes about 21 s here; the API answers other requests meanwhile (longest block 0.18 s).
