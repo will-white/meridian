@@ -297,7 +297,7 @@ async function acceptedRowExists(db: DbOrTx, accountId: string, date: IsoDate): 
  * `validation`), the chain's valuation (and what `auto` cash inference would have done for an
  * account that has it off), per-row statuses, the totals and the balance block.
  */
-export async function previewReconciliation(db: DbOrTx, input: ReconcilePreviewInput, opts: { today: IsoDate; now: Date }): Promise<ReconcilePreviewRecord> {
+export async function previewReconciliation(db: DbOrTx, input: ReconcilePreviewInput, opts: { today: IsoDate; now: Date; priceFeed?: boolean }): Promise<ReconcilePreviewRecord> {
   const acct = await loadInvestmentAccount(db, input.accountId);
   if (acct.closed) throw new PlanError(400, "validation", `${acct.name} is closed`);
   if (input.date > opts.today) throw new PlanError(400, "future_date", `${input.date} is after today`);
@@ -306,7 +306,7 @@ export async function previewReconciliation(db: DbOrTx, input: ReconcilePreviewI
   const statementRows = await resolveRows(db, input.rows);
   const statementTotalCents = input.statementTotalCents ?? statementRows.reduce((acc, r) => acc + r.valueCents, 0n);
 
-  const valuationInput = await loadValuationInput(db, { accountIds: [input.accountId], from: input.date, to: input.date, now: opts.now });
+  const valuationInput = await loadValuationInput(db, { accountIds: [input.accountId], from: input.date, to: input.date, now: opts.now, ...(opts.priceFeed === false ? { priceFeed: false } : {}) });
   const app = valueAccountOn(valuationInput, input.accountId, input.date);
   let cashInferenceHint: CashInferenceHintRecord | null = null;
   if (app.cashInference === "off") {
@@ -422,6 +422,8 @@ export interface ReconcileCommitOptions {
   now: Date;
   /** `PRICE_PROVIDER !== 'none'`: queue a fetch for newly referenced provider securities. */
   queuePriceRefresh?: boolean;
+  /** Whether a price provider is configured (`ValuationInput.priceFeed`); absent = true. */
+  priceFeed?: boolean;
 }
 
 /** Bigint twin of `ReconcileCommitResponse`. */
@@ -450,7 +452,7 @@ export interface ReconcileCommitRecord {
 export async function commitReconciliation(db: Db, input: ReconcileCommitInput, ctx: AuditContext & ReconcileCommitOptions): Promise<ReconcileCommitRecord> {
   const accept = input.accept ?? true;
   return db.transaction(async (tx) => {
-    const preview = await previewReconciliation(tx, input, { today: ctx.today, now: ctx.now });
+    const preview = await previewReconciliation(tx, input, { today: ctx.today, now: ctx.now, ...(ctx.priceFeed === false ? { priceFeed: false } : {}) });
     if (accept) {
       const unknown = preview.statementRows.filter((r) => r.unknown);
       if (unknown.length > 0) throw new PlanError(400, "unknown_ticker", `Unknown securities: ${unknown.map((r) => r.ticker ?? r.name ?? "?").join(", ")}. Create them first.`);
@@ -541,7 +543,7 @@ export async function commitReconciliation(db: Db, input: ReconcileCommitInput, 
           if (provider.length > 0) await requestPriceRefresh(tx, { reason: "reconcile", securityIds: provider.map((p) => p.id), now: ctx.now });
         }
       }
-      const post = await loadValuationInput(tx, { accountIds: [input.accountId], from: input.date, to: input.date, now: ctx.now });
+      const post = await loadValuationInput(tx, { accountIds: [input.accountId], from: input.date, to: input.date, now: ctx.now, ...(ctx.priceFeed === false ? { priceFeed: false } : {}) });
       app = valueAccountOn(post, input.accountId, input.date);
     } else {
       await writeAudit(tx, {
