@@ -12,14 +12,14 @@ import { localToday } from "../../lib/plan.js";
 
 const scenario = exampleComparison().scenarios[0]!.scenario;
 
-function open(url: string, studies: StudyDetail[], o: { role?: "owner" | "viewer"; issues?: PlanIssue[]; none?: boolean; other?: StudyDetail } = {}): string {
+function open(url: string, studies: StudyDetail[], o: { role?: "owner" | "viewer"; issues?: PlanIssue[]; none?: boolean; other?: StudyDetail; solo?: boolean } = {}): string {
   const today = localToday();
   const qc = signedIn(o.role ?? "owner");
   const profile = savedProfile();
   qc.setQueryData(metaKey, META);
   qc.setQueryData(profileKey(today), profile);
   qc.setQueryData(scenariosKey, { items: o.none ? [] : [scenario] });
-  qc.setQueryData(scenarioKey(scenario.id, today), ScenarioView.parse({ ...scenario, overrides: {}, doc: profile.doc, settings: META.defaultSettings, changes: [], issues: o.issues ?? [], effective: null, inputHash: null, profileRevision: 3 }));
+  qc.setQueryData(scenarioKey(scenario.id, today), ScenarioView.parse({ ...scenario, overrides: {}, doc: o.solo ? { ...profile.doc, people: { p1: profile.doc!.people.p1 } } : profile.doc, settings: META.defaultSettings, changes: [], issues: o.issues ?? [], effective: null, inputHash: null, profileRevision: 3 }));
   qc.setQueryData(scenarioStudiesKey(scenario.id), { items: studies });
   qc.setQueryData(newestStudyKey, { items: o.other ? [o.other] : studies.slice(0, 1) });
   for (const s of studies) qc.setQueryData(studyKey(s.id), s);
@@ -59,6 +59,12 @@ describe("the Decisions page (optimizers.md §12)", () => {
     const t = text(open("/retirement/decisions", [study(rothResult(), { id: "e0000000-0000-4000-8000-000000000009", status: "failed", errorCode: "timeout", result: null }), study(rothResult(), { current: false })]));
     expect(t).toContain("beats not converting. 10/14/26 · Most left after tax Your plan changed since this ran. See the answer");
     expect(t).toContain("longer than its time limit");
+  });
+
+  it("the person to ask about comes from the scenario: a plan for one offers no choice, though the profile has two and the last study asked about the other", () => {
+    const asked = study(retirementResult(), { question: { kind: "earliest_retirement", params: { who: "p2", targetBp: 9000 } } });
+    expect(text(open("/retirement/decisions", [asked]))).toContain("Both, by the same number of years");
+    expect(text(open("/retirement/decisions", [asked], { solo: true }))).not.toContain("Both, by the same number of years");
   });
 
   it("while one runs its card shows it and the others wait, for another scenario's study too", () => {

@@ -224,6 +224,14 @@ export function useStudy(id: string): UseQueryResult<StudyDetail> {
   });
 }
 
+/** After a study was deleted: every view but the study's own, which would only answer 404; coming back to it asks again. */
+export function forgetStudy(qc: QueryClient, id: string): void {
+  const [area, view, params] = studyKey(id);
+  const own = (key: readonly unknown[]) => key[0] === area && key[1] === view && (key[2] as { id?: string } | undefined)?.id === (params as { id: string }).id;
+  void qc.invalidateQueries({ queryKey: studyKey(id), refetchType: "none" });
+  void qc.invalidateQueries({ queryKey: ["retirement"], predicate: (q) => !own(q.queryKey) });
+}
+
 /** Route 25. */
 export function useRequestStudy(scenarioId: string, today: string) {
   const qc = useQueryClient();

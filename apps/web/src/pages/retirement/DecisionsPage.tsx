@@ -10,7 +10,7 @@ import { Empty, ErrorText, LoadErrors } from "../../components/ui.js";
 import { parseSignedPercent, percentInputValue } from "../../lib/retirementFormat.js";
 import { pickScenario } from "../../lib/retirementScenario.js";
 import { baselineChangeLines } from "../../lib/retirementStates.js";
-import { answerLine, defaultQuestion, isActiveStudy, OBJECTIVE_LABELS, planErrorLink, questionText, STALE_TEXT, studyBlocked, studyCards, studyDate, type StudyCard, type StudyNames } from "../../lib/retirementStudies.js";
+import { answerLine, isActiveStudy, OBJECTIVE_LABELS, planErrorLink, questionText, STALE_TEXT, startQuestion, studyBlocked, studyCards, studyDate, type StudyCard, type StudyNames, type StudyPeople } from "../../lib/retirementStudies.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
 
 /** Six questions about one scenario, each with its latest answer (optimizers.md §12). */
@@ -38,6 +38,9 @@ export function DecisionsPage() {
       </Empty>
     );
   }
+  // A scenario can add or leave out a person of the profile: its own plan says who can be asked about.
+  const planned = scenario.data?.doc?.people;
+  const people = planned && { p1: planned.p1.name, p2: planned.p2?.name };
   const broken = planErrorLink(scenario.data?.issues ?? [], chosen.id);
   return (
     <>
@@ -62,7 +65,7 @@ export function DecisionsPage() {
       ) : (
         <div className="ret-decisions">
           {studyCards(studies.data.items).map((card) => (
-            <DecisionCard key={`${chosen.id}-${card.kind}`} card={card} scenarioId={chosen.id} active={active} issues={scenario.data?.issues} names={names} isViewer={isViewer} today={today} />
+            <DecisionCard key={`${chosen.id}-${card.kind}`} card={card} scenarioId={chosen.id} active={active} issues={scenario.data?.issues} names={names} people={people} isViewer={isViewer} today={today} />
           ))}
         </div>
       )}
@@ -70,12 +73,12 @@ export function DecisionsPage() {
   );
 }
 
-function DecisionCard({ card, scenarioId, active, issues, names, isViewer, today }: { card: StudyCard; scenarioId: string; active: StudyView | null; issues: readonly PlanIssue[] | undefined; names: StudyNames; isViewer: boolean; today: string }) {
+function DecisionCard({ card, scenarioId, active, issues, names, people, isViewer, today }: { card: StudyCard; scenarioId: string; active: StudyView | null; issues: readonly PlanIssue[] | undefined; names: StudyNames; people: StudyPeople | undefined; isViewer: boolean; today: string }) {
   const [asked, setAsked] = useState<StudyQuestion | null>(null);
   const [targetOk, setTargetOk] = useState(true);
   const request = useRequestStudy(scenarioId, today);
   // The options start as the latest study had them.
-  const question = asked ?? card.latest?.question ?? defaultQuestion(card.kind);
+  const question = startQuestion(card.kind, asked, card.latest?.question, people);
   const blocked = studyBlocked({ active, issues, pending: request.isPending });
   const { latest } = card;
   const reused = request.data?.reused === true && request.data.study.status === "done" ? request.data.study : null;
@@ -117,7 +120,7 @@ function DecisionCard({ card, scenarioId, active, issues, names, isViewer, today
                 if (blocked === null && targetOk) request.mutate(question);
               }}
             >
-              <QuestionOptions question={question} names={names} onChange={setAsked} onTarget={setTargetOk} />
+              <QuestionOptions question={question} people={people} onChange={setAsked} onTarget={setTargetOk} />
               <div className="row wrap">
                 <button type="submit" disabled={blocked !== null || !targetOk} aria-label={`${latest === null ? "Run" : "Run again"}: ${card.question}`}>
                   {latest === null ? "Run" : "Run again"}
@@ -162,7 +165,7 @@ function DecisionCard({ card, scenarioId, active, issues, names, isViewer, today
   );
 }
 
-function QuestionOptions({ question: q, names, onChange, onTarget }: { question: StudyQuestion; names: StudyNames; onChange: (q: StudyQuestion) => void; onTarget: (ok: boolean) => void }) {
+function QuestionOptions({ question: q, people, onChange, onTarget }: { question: StudyQuestion; people: StudyPeople | undefined; onChange: (q: StudyQuestion) => void; onTarget: (ok: boolean) => void }) {
   switch (q.kind) {
     case "withdrawal_order":
     case "sensitivity":
@@ -198,13 +201,13 @@ function QuestionOptions({ question: q, names, onChange, onTarget }: { question:
     case "earliest_retirement":
       return (
         <>
-          {names.people !== undefined && (
+          {people?.p2 !== undefined && (
             <label>
               Who retires earlier
               <select value={q.params.who} onChange={(e) => onChange({ kind: q.kind, params: { ...q.params, who: e.target.value as typeof q.params.who } })}>
                 <option value="together">Both, by the same number of years</option>
-                <option value="p1">{names.people.p1 ?? "Person 1"}</option>
-                <option value="p2">{names.people.p2 ?? "Person 2"}</option>
+                <option value="p1">{people.p1}</option>
+                <option value="p2">{people.p2}</option>
               </select>
             </label>
           )}

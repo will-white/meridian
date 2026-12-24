@@ -73,6 +73,23 @@ export const defaultQuestion = (kind: StudyKind): StudyQuestion => {
   }
 };
 
+/** The household's people in one plan: the profile's, or a scenario's own. */
+export interface StudyPeople {
+  p1: string;
+  p2?: string | undefined;
+}
+
+/**
+ * The options a card starts with: those just chosen, else the latest study's, else the defaults. A
+ * question about someone who is not in this plan, or about one of two people in a plan for one,
+ * starts from everybody.
+ */
+export function startQuestion(kind: StudyKind, asked: StudyQuestion | null, latest: StudyQuestion | undefined, people: StudyPeople | undefined): StudyQuestion {
+  const q = asked ?? latest ?? defaultQuestion(kind);
+  if (q.kind !== "earliest_retirement" || q.params.who === "together" || people === undefined || people.p2 !== undefined) return q;
+  return { kind: q.kind, params: { ...q.params, who: "together" } };
+}
+
 const personName = (id: PersonId, names: StudyNames): string => names.people?.[id] ?? (id === "p1" ? "Person 1" : "Person 2");
 
 /** The options a study ran with, in words; null for a question without options. */
@@ -526,7 +543,7 @@ export interface StudyCard {
   about: string;
   /** The study being worked on. */
   active: StudyView | null;
-  /** The newest answer, and older ones that are still kept. */
+  /** The newest answer that still holds, else the newest; and the others that are still kept. */
   latest: StudyView | null;
   earlier: StudyView[];
   /** The newest attempt, when it ended without an answer after the latest one. */
@@ -540,7 +557,9 @@ export function studyCards(studies: readonly StudyView[]): StudyCard[] {
     const done = own.filter((s) => s.status === "done");
     const last = own.find((s) => !isActiveStudy(s));
     const ended = last?.status === "failed" ? studyFailureText(last.errorCode, last.errorMessage) : last?.status === "cancelled" ? "The last study was cancelled." : null;
-    return { ...k, active: own.find(isActiveStudy) ?? null, latest: done[0] ?? null, earlier: done.slice(1), ended: ended === null || last === undefined ? null : { study: last, text: ended } };
+    // An edit that was undone makes an older answer the one that holds.
+    const latest = done.find((s) => s.current) ?? done[0] ?? null;
+    return { ...k, active: own.find(isActiveStudy) ?? null, latest, earlier: done.filter((s) => s !== latest), ended: ended === null || last === undefined ? null : { study: last, text: ended } };
   });
 }
 

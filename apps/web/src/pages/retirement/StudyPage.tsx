@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import type { StudyDetail, StudyResult } from "@meridian/shared";
 import { useIsViewer } from "../../components/investments/queries.js";
-import { invalidateRetirement, useNewestStudy, useRequestStudy, useScenario, useStudy } from "../../components/retirement/queries.js";
+import { forgetStudy, useNewestStudy, useRequestStudy, useScenario, useStudy } from "../../components/retirement/queries.js";
 import { useRefreshWhenDone } from "../../components/retirement/runActions.js";
 import { RetirementAnswer, SensitivityResult, SpendingAnswer } from "../../components/retirement/StudyAnswers.js";
 import { ChoiceTable, ClaimingChoices, FreshCheck, TaxesCard } from "../../components/retirement/StudyComparison.js";
@@ -187,7 +187,7 @@ function DeleteStudy({ study, back }: { study: StudyDetail; back: string }) {
     mutationFn: () => api(`/retirement/studies/${study.id}`, { method: "DELETE" }),
     onSuccess: async () => {
       await navigate(back);
-      invalidateRetirement(qc);
+      forgetStudy(qc, study.id);
     },
   });
   return (

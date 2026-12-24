@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimingResult, pair, retirementResult, rothResult, sensitivityResult, spendingResult, study, activeStudy } from "../components/retirement/studyFixtures.js";
-import { aboutDollars, answerLine, breakEvenText, choiceText, doingText, planErrorLink, saveOptions, scenarioNameFor, studyBlocked, studyCards, studyPageState, studyProgressView, verdictText, type StudyNames } from "./retirementStudies.js";
+import { aboutDollars, answerLine, breakEvenText, choiceText, doingText, planErrorLink, saveOptions, scenarioNameFor, startQuestion, studyBlocked, studyCards, studyPageState, studyProgressView, verdictText, type StudyNames } from "./retirementStudies.js";
 import { ageRows, checkRows, choiceRows, claimingDisagreement, claimingGrid, claimingShortList, conversionFacts, heirRateRows, pointsText, probeRows, sensitivityRows, spendingCurve, taxesView } from "./retirementStudyViews.js";
 
 const RATES = [0.1, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37];
@@ -210,6 +210,25 @@ describe("states", () => {
     const roth = cards.find((c) => c.kind === "roth_conversion")!;
     expect([cards.length, roth.latest!.id, roth.earlier.length, roth.ended!.text.includes("time limit"), roth.active]).toEqual([6, study(rothResult()).id, 1, true, null]);
     expect(cards.find((c) => c.kind === "claiming")).toMatchObject({ latest: null, active: { status: "running" } });
+  });
+
+  it("the answer that still holds goes on the card, though a newer one is out of date (an edit was undone)", () => {
+    const newer = study(rothResult(), { current: false });
+    const held = study(rothResult(), { id: "e0000000-0000-4000-8000-000000000002" });
+    const card = studyCards([newer, held]).find((c) => c.kind === "roth_conversion")!;
+    expect([card.latest!.id, card.earlier.map((s) => s.id)]).toEqual([held.id, [newer.id]]);
+    // Without one that holds, the newest.
+    const stale = studyCards([newer, { ...held, current: false }]).find((c) => c.kind === "roth_conversion")!;
+    expect(stale.latest!.id).toBe(newer.id);
+  });
+
+  it("a question starts from the people of the plan", () => {
+    const about = (who: "p1" | "p2" | "together") => ({ kind: "earliest_retirement" as const, params: { who, targetBp: 8000 } });
+    expect(startQuestion("earliest_retirement", null, about("p2"), { p1: "Alex", p2: "Sam" })).toEqual(about("p2"));
+    expect(startQuestion("earliest_retirement", null, about("p2"), { p1: "Alex" })).toEqual(about("together"));
+    expect(startQuestion("earliest_retirement", about("p2"), about("p1"), { p1: "Alex" })).toEqual(about("together"));
+    expect(startQuestion("earliest_retirement", null, about("p2"), undefined)).toEqual(about("p2"));
+    expect(startQuestion("claiming", null, undefined, { p1: "Alex" })).toEqual({ kind: "claiming", params: { objective: "success" } });
   });
 
   it("one line per answer", () => {
