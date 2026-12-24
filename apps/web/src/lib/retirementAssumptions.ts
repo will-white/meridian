@@ -2,6 +2,7 @@ import {
   DEFAULT_ASSET_CLASS_MAP,
   type AssetClass,
   type PlanBucket,
+  type ReturnModelConfig,
   type SimInput,
   type SimRunView,
   type SimSummary,
@@ -63,6 +64,11 @@ export function strategyParameters(strategy: StrategyConfig): string {
 function returnModel(input: SimInput, summary: SimSummary | null | undefined): string {
   const m = input.settings.returnModel;
   if (summary !== undefined && summary !== null && m.kind !== "parametric") return modelText(summary.model);
+  return returnModelSettingText(m);
+}
+
+/** A return model as set, with its parameters, before any run says what it used. */
+export function returnModelSettingText(m: ReturnModelConfig): string {
   switch (m.kind) {
     case "historical":
       return `Historical sequences (${m.cohorts === "auto" ? "complete stretches of history when every life is a fixed age and at least 30 stretches exist, else wrap-around" : m.cohorts === "complete" ? "complete stretches of history only" : "every start year, wrapping around"})`;

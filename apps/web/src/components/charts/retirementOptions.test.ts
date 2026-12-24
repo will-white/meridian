@@ -79,6 +79,8 @@ describe("fanChartOption (strategies-outputs-web §5.7)", () => {
     const markLine = series[5]!.markLine as { data: Array<Record<string, unknown>> };
     expect(markLine.data).toEqual([{ xAxis: 2, name: "Retirement", label: { formatter: "Retirement" } }]);
     for (const i of [0, 1, 2, 3, 4]) expect(series[i]!.markLine).toBeUndefined();
+    const two = fanChartOption(ch2Input({ markers: [{ index: 1, label: "1" }, { index: 2, label: "2" }] })).series as Series;
+    expect((two[5]!.markLine as { data: Array<{ label: { distance?: number } }> }).data.map((m) => m.label.distance)).toEqual([undefined, 18]);
     expect((option.yAxis as { min: number }).min).toBe(0);
     // A marker outside the categories is dropped rather than drawn off the chart.
     const outside = fanChartOption(ch2Input({ markers: [{ index: 3, label: "Medicare" }] }));

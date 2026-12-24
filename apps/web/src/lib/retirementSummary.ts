@@ -1,4 +1,4 @@
-import { roundDivHalfAway, STORED_PERCENTILES, successBp, type PathStory, type RunPathResponse, type SimRunView, type SimSummary, type StrategyKind } from "@meridian/shared";
+import { rankIndex, roundDivHalfAway, STORED_PERCENTILES, successBp, type PathStory, type RunPathResponse, type SimRunView, type SimSummary, type StrategyKind } from "@meridian/shared";
 import type { FanChartInput } from "../components/charts/retirementOptions.js";
 import { money, shortDate } from "./format.js";
 import { successTone, type SuccessTone } from "./retirement.js";
@@ -103,7 +103,8 @@ export function summaryView(summary: SimSummary, people?: readonly SummaryPerson
     ],
   };
   const ci = summary.successCi95Bp;
-  if (ci !== undefined) view.intervalText = `between ${boundText(ci[0])} and ${boundText(ci[1])} with this many paths`;
+  // Bounds that read the same (every path funded, in a large run) say nothing.
+  if (ci !== undefined && boundText(ci[0]) !== boundText(ci[1])) view.intervalText = `between ${boundText(ci[0])} and ${boundText(ci[1])} with this many paths`;
   if (summary.strategy !== "constant_dollar" && paths > 0) {
     view.tiles.push({ label: "Never below plan", value: percentText(successBp(summary.fullPlanPaths, paths), 0) });
   }
@@ -161,13 +162,19 @@ export function typicalShortfallPercentile(failures: number, paths: number): num
   return Math.max(1, Number(roundDivHalfAway(BigInt(100 * failures), BigInt(2 * paths))));
 }
 
-/** The chips 5 to 95 (stored), and the shortcuts Worst (1), Best (99) and, when paths failed, Typical shortfall. */
+/**
+ * The chips 5 to 95 (stored), and the shortcuts Worst (1), Best (99) and, when paths failed, Typical
+ * shortfall. With so few failures that the lowest percentile already ranks above them, no
+ * percentile shows a path that fell short, and the shortcut is left out.
+ */
 export function percentileChoices(summary: Pick<SimSummary, "paths" | "failure">, selected: number): { chips: PercentileChoice[]; shortcuts: PercentileChoice[] } {
   const stored = new Set<number>(STORED_PERCENTILES);
   const choice = (label: string, percentile: number): PercentileChoice => ({ label, percentile, selected: percentile === selected, stored: stored.has(percentile) });
   const chips = STORED_PERCENTILES.map((p) => choice(String(p), p));
   const shortcuts = [choice("Worst", 1), choice("Best", 99)];
-  if (summary.failure.paths > 0) shortcuts.push(choice("Typical shortfall", typicalShortfallPercentile(summary.failure.paths, summary.paths)));
+  const failures = summary.failure.paths;
+  const typical = typicalShortfallPercentile(failures, summary.paths);
+  if (failures > 0 && rankIndex(typical, summary.paths) < failures) shortcuts.push(choice("Typical shortfall", typical));
   return { chips, shortcuts };
 }
 
@@ -244,7 +251,7 @@ export function pathStoryText(story: PathStory, strategy?: StrategyKind | string
   if (strategy === "guardrails" && e.cuts + e.raises + e.freezes > 0) {
     const bits: string[] = [];
     if (e.cuts > 0) bits.push(`cut spending ${times(e.cuts)}`);
-    if (e.raises > 0) bits.push(`raised it ${times(e.raises)}`);
+    if (e.raises > 0) bits.push(`raised ${e.cuts > 0 ? "it" : "spending"} ${times(e.raises)}`);
     if (e.freezes > 0) bits.push(`skipped the inflation raise ${times(e.freezes)}`);
     out.push(`The guardrails ${andList(bits)}.`);
   }

@@ -60,6 +60,11 @@ describe("summaryView (strategies-outputs-web §5.5 item 2)", () => {
     expect(view.coarseNote).toBe("Percentiles from 10 paths are coarse");
   });
 
+  it("bounds that round to the same figure are left out: 10,000 of 10,000 has a Wilson interval of 99.96% to 100%", () => {
+    expect(summaryView({ ...exampleSimSummary(), paths: 10000, successPaths: 10000, successCi95Bp: [9996, 10000] }).intervalText).toBeUndefined();
+    expect(summaryView({ ...exampleSimSummary(), successCi95Bp: [9981, 10000] }).intervalText).toBe("between 99.8% and 100.0% with this many paths");
+  });
+
   it("the historical model: start years instead of futures, no interval, no coarse note, the cohort mode stated (plan decision 7)", () => {
     const view = summaryView(r3Like(), [{ birthYear: 1962 }]);
     // 64 × 10000 ÷ 69 = 9275.36 → 9275 bp (OUT-2) → "92%".
@@ -133,6 +138,10 @@ describe("the percentile picker (§5.5 item 4)", () => {
       { label: "Typical shortfall", percentile: 10, selected: false, stored: true },
     ]);
     expect(percentileChoices({ paths: 10, failure: { paths: 0, byYear: [] } }, 50).shortcuts.map((s) => s.label)).toEqual(["Worst", "Best"]);
+    // The 1st percentile of 10,000 paths is the 100th worst: 99 failures are all below it, 100 reach it.
+    const of10000 = (failures: number) => percentileChoices({ paths: 10000, failure: { paths: failures, byYear: [] } }, 50).shortcuts.map((s) => s.label);
+    expect(of10000(99)).toEqual(["Worst", "Best"]);
+    expect(of10000(100)).toEqual(["Worst", "Best", "Typical shortfall"]);
   });
 
   it("typical shortfall: max(1, round(100 × failures ÷ 2 ÷ paths))", () => {
@@ -187,6 +196,7 @@ describe("the path story in sentences (§3.12, §5.5 item 5)", () => {
       "Spending was below the plan in 7 years.",
       "The largest federal tax bill was $23,456, in 2041.",
     ]);
+    expect(pathStoryText({ ...story, events: { ...story.events, cuts: 0, freezes: 0 } }, "guardrails")).toContain("The guardrails raised spending once.");
   });
 
   it("R1 through the shared pathStory (OUT-11): funded; cash empty in 2027 and taxable in 2031; no year below plan", () => {

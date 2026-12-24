@@ -29,7 +29,11 @@ import { ReconcilePage } from "./pages/investments/ReconcilePage.js";
 import { SecuritiesPage } from "./pages/investments/SecuritiesPage.js";
 import { PlannerRulesPage } from "./pages/retirement/PlannerRulesPage.js";
 import { ProfilePage } from "./pages/retirement/ProfilePage.js";
+import { ResultsPage } from "./pages/retirement/ResultsPage.js";
 import { RetirementLayout } from "./pages/retirement/RetirementLayout.js";
+import { RunsPage } from "./pages/retirement/RunsPage.js";
+import { ScenarioEditorPage } from "./pages/retirement/ScenarioEditorPage.js";
+import { ScenariosPage } from "./pages/retirement/ScenariosPage.js";
 
 /**
  * The auth status decides the screen. Once a status was loaded it is what renders, also while a
@@ -93,10 +97,14 @@ export function App() {
         </Route>
         {/* Phase 4: the Retirement shell (strategies-outputs-web §5.1). */}
         <Route path="/retirement" element={<RetirementLayout />}>
-          <Route index element={<Navigate to="/retirement/profile" replace />} />
+          <Route index element={<ResultsPage />} />
+          <Route path="runs/:id" element={<ResultsPage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="scenarios" element={<ScenariosPage />} />
+          <Route path="scenarios/:id" element={<ScenarioEditorPage />} />
+          <Route path="history" element={<RunsPage />} />
           <Route path="rules" element={<PlannerRulesPage />} />
-          <Route path="*" element={<Navigate to="/retirement/profile" replace />} />
+          <Route path="*" element={<Navigate to="/retirement" replace />} />
         </Route>
         <Route path="/prices" element={<Navigate to="/investments/prices" replace />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

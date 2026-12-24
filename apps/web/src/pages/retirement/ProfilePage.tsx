@@ -110,7 +110,7 @@ function ProfileEditor({ page, profile, meta, today }: { page: Extract<ProfilePa
       ))}
       <ProfileForm
         form={form}
-        settingsHref={profile.defaultScenarioId === null ? undefined : `/retirement/scenarios/${profile.defaultScenarioId}`}
+        settingsHref={profile.defaultScenarioId === null ? undefined : `/retirement/scenarios/${profile.defaultScenarioId}?tab=settings`}
         footer={
           page.readOnly
             ? undefined

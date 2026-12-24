@@ -2,7 +2,7 @@
 
 Scope: the Phase 2 Plan page (grid, cells, summary strip, cell menu, category manager, drag to recategorize), the Goals page and the Dashboard page, with the contract, service and view fields they read (`PlanResponse.startMonth`, `DashboardView.sync.attention[].syncPaused`).
 
-Twelve findings were judged real and fixed; one (b7-plan-ui-06) belongs to Phase 4 and is deferred. The decisions are recorded in `docs/phase-2-plan.md`, "Decisions made during the audit", A18 to A26. The grid design (`docs/design/phase-2/grid-and-api.md`: Web, Plan, Dashboard, persistence and edge cases) points to them where its text changed.
+Twelve findings were judged real and fixed; one (b7-plan-ui-06) belonged to Phase 4 and was built there (step 30). The decisions are recorded in `docs/phase-2-plan.md`, "Decisions made during the audit", A18 to A26. The grid design (`docs/design/phase-2/grid-and-api.md`: Web, Plan, Dashboard, persistence and edge cases) points to them where its text changed.
 
 Checks: `pnpm typecheck` and `pnpm lint` pass. The suites of every package touched pass with `TEST_DATABASE_URL` set: shared, db, api, web, and worker (which builds on the changed shared package). `pnpm build` passes. The built app (the API serving `apps/web/dist`) was checked in headless Chromium on ports 3491 (the grid-and-api seed moved one month later, today 2026-11-13, plus two connections that need attention) and 3492 (an empty database). The scripts and their output are in the lane's scratch directory, `laneB/b7`: `check-b7.cjs` (46 checks), `check-b7-fresh.cjs` (10 checks), `check-b7-narrow.cjs` (the layout at a 760 px window), `before-browser.txt` (the auditor's probes before and after the fix) and the screenshots `after-*.png`.
 
@@ -87,7 +87,11 @@ Tests:
 
 ## b7-plan-ui-06 (low): no retirement card on the dashboard
 
-Status: deferred to Phase 4. The card's data is built (Phase 4 step 26): `DashboardView.retirement` is `RetirementCard.nullable()`, filled by `packages/db`'s `retirementCard` (the newest finished run of the default scenario, with its staleness; null until a profile exists), tested in `packages/db/src/services/retirementCard.test.ts` (inputs-and-data case 31). The card component is Phase 4 step 30's.
+Status: fixed in Phase 4 (deferred until then). Step 26 built the data: `DashboardView.retirement` is `RetirementCard.nullable()`, filled by `packages/db`'s `retirementCard` (the newest finished run of the default scenario, with its staleness; null until a profile exists), tested in `packages/db/src/services/retirementCard.test.ts` (inputs-and-data case 31). Step 30 built the card: `apps/web/src/components/dashboard/RetirementCard.tsx`, after the investments card, in every state of §5.8.
+
+Tests: `apps/web/src/components/dashboard/RetirementCard.test.tsx` (no profile for owner and viewer, no run, ready, stale, running with and without a previous run, failed) and `apps/web/src/lib/retirement.test.ts` (the texts). Browser: see step 30, part 2, in `docs/phase-4-plan.md`.
+
+Why it was deferred:
 
 The spec's card shows "retirement success rate from the latest saved run", and saved runs are the Phase 4 planner's. The Phase 4 design owns this card: `docs/design/phase-4/strategies-outputs-web.md` §5.8 defines `RetirementCard`, placed after the investments card, with every state including `retirement` null ("Plan your retirement" with a link to the profile for the owner, nothing for a viewer), and `inputs-and-data.md` §4.9 fills `DashboardView.retirement`. A placeholder now would link to a page that does not exist yet and would be replaced by that work. The grid design's `retirement: null // reserved for Phase 4` is the current contract. Recorded under "Deferred" in `docs/phase-2-plan.md`.
 

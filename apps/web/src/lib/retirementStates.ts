@@ -59,6 +59,8 @@ export interface ResultsQuery {
   percentile: number;
   dollars: "today" | "nominal";
   view: "portfolio" | "spending";
+  /** The fan's x axis by calendar year; by age when absent. */
+  axis?: "year" | undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,6 +75,7 @@ export function parseResultsQuery(search: string | URLSearchParams): ResultsQuer
     view: params.get("view") === "spending" ? "spending" : "portfolio",
   };
   if (scenario !== null && UUID.test(scenario)) out.scenario = scenario;
+  if (params.get("axis") === "year") out.axis = "year";
   return out;
 }
 
@@ -83,6 +86,7 @@ export function resultsSearch(q: ResultsQuery): string {
   if (q.percentile !== 50) params.set("p", String(q.percentile));
   if (q.dollars !== "today") params.set("dollars", q.dollars);
   if (q.view !== "portfolio") params.set("view", q.view);
+  if (q.axis !== undefined) params.set("axis", q.axis);
   const text = params.toString();
   return text === "" ? "" : `?${text}`;
 }
@@ -150,6 +154,10 @@ export function runProgressView(run: Pick<SimRunView, "status" | "progressBp" | 
 
 const FAILURE_TEXT: Record<string, string> = {
   timeout: "The run took longer than its time limit and was stopped.",
+  worker_crashed: "The worker stopped while it was simulating this plan (it was restarted, or ran out of memory). Try again, with fewer paths if it keeps happening.",
+  data_version_changed: "The planner's data was updated between the request and the run; run the plan again.",
+  bad_input: "The run's stored input could not be read; run the plan again.",
+  result_invalid: "The simulation finished, but its result failed a check and was not saved.",
   worker_error: "A simulation thread stopped unexpectedly. Running the plan again usually works.",
   engine_error: "The engine hit an internal error. The run's input is kept so the problem can be reproduced.",
   not_reproducible: "A stored path could not be reproduced from the run's input; run the plan again.",
@@ -190,11 +198,12 @@ export interface RunButtonState {
 }
 
 /** The Run button (§5.4): owner only; disabled with the first error issue, or while a run of the scenario is active. */
-export function runButtonState(s: { isViewer: boolean; issues: readonly PlanIssue[]; activeRunId: string | null; pending?: boolean }): RunButtonState {
+export function runButtonState(s: { isViewer: boolean; issues: readonly PlanIssue[]; activeRunId: string | null; pending?: boolean; unsaved?: boolean }): RunButtonState {
   if (s.isViewer) return { visible: false, disabled: true };
   const firstError = s.issues.find((i) => i.severity === "error");
   if (firstError !== undefined) return { visible: true, disabled: true, reason: firstError.message };
   if (s.activeRunId !== null) return { visible: true, disabled: true, reason: "A run of this scenario is in progress" };
+  if (s.unsaved === true) return { visible: true, disabled: true, reason: "Save your changes first" };
   if (s.pending === true) return { visible: true, disabled: true, reason: "Starting the run…" };
   return { visible: true, disabled: false };
 }
@@ -214,14 +223,14 @@ export type ResultsState =
   | { kind: "no_profile"; text: string; link?: NavItem }
   | { kind: "no_run"; text: string; link?: NavItem }
   | { kind: "active"; runId: string; progress: RunProgressView; previousRunId?: string; previousLabel?: string }
-  | { kind: "failed"; runId: string; text: string; canRunAgain: boolean }
-  | { kind: "cancelled"; runId: string; text: string; canRunAgain: boolean }
+  | { kind: "failed"; runId: string; text: string; canRunAgain: boolean; previousRunId?: string; previousLabel?: string }
+  | { kind: "cancelled"; runId: string; text: string; canRunAgain: boolean; previousRunId?: string; previousLabel?: string }
   | { kind: "ready"; runId: string };
 
 /**
  * The Results page's state (§5.5's table): `run` is the run to show (by id, or the newest of the
- * scenario; null when there is none), `previousDone` the scenario's newest finished run while one
- * is active, whose result stays visible underneath marked "Previous run".
+ * scenario; null when there is none), `previousDone` the scenario's newest finished run besides it:
+ * while `run` is active, failed or cancelled, its result stays visible underneath marked "Previous run".
  */
 export function resultsPageState(s: {
   isViewer: boolean;
@@ -246,20 +255,15 @@ export function resultsPageState(s: {
     return state;
   }
   const canRunAgain = !s.isViewer;
+  const previous = s.previousDone ? { previousRunId: s.previousDone.id, previousLabel: "Previous run" } : {};
   switch (run.status) {
     case "queued":
-    case "running": {
-      const state: ResultsState = { kind: "active", runId: run.id, progress: runProgressView(run, s.nowMs, s.isViewer) };
-      if (s.previousDone) {
-        state.previousRunId = s.previousDone.id;
-        state.previousLabel = "Previous run";
-      }
-      return state;
-    }
+    case "running":
+      return { kind: "active", runId: run.id, progress: runProgressView(run, s.nowMs, s.isViewer), ...previous };
     case "failed":
-      return { kind: "failed", runId: run.id, text: runFailureText(run.errorCode, run.errorMessage), canRunAgain };
+      return { kind: "failed", runId: run.id, text: runFailureText(run.errorCode, run.errorMessage), canRunAgain, ...previous };
     case "cancelled":
-      return { kind: "cancelled", runId: run.id, text: "This run was cancelled", canRunAgain };
+      return { kind: "cancelled", runId: run.id, text: "This run was cancelled", canRunAgain, ...previous };
     case "done":
       return { kind: "ready", runId: run.id };
   }
@@ -486,10 +490,11 @@ export interface ScenarioRow {
   changesText: string;
   latestRunText: string;
   activeText?: string;
-  actions: Array<"open" | "duplicate" | "rename" | "make_default" | "archive" | "delete">;
+  archived: boolean;
+  actions: Array<"open" | "duplicate" | "rename" | "make_default" | "archive" | "restore" | "delete">;
 }
 
-/** The scenario list (§5.3): name, default badge, the number of changes, the latest run's rate, an active run; owner actions (never Delete or Archive for the default). */
+/** The scenario list (§5.3): name, default badge, the number of changes, the latest run's rate, an active run; owner actions (never Delete or Archive for the default, Restore for an archived one). */
 export function scenarioRows(items: readonly ScenarioSummary[], isViewer: boolean): ScenarioRow[] {
   return items.map((s) => {
     const run = s.latestRun;
@@ -497,10 +502,11 @@ export function scenarioRows(items: readonly ScenarioSummary[], isViewer: boolea
       id: s.id,
       name: s.name,
       isDefault: s.isDefault,
+      archived: s.archived,
       changesText: s.changeCount === 0 ? "No changes" : `${countText(s.changeCount)} ${s.changeCount === 1 ? "change" : "changes"}`,
       latestRunText:
         run === null ? "No run yet" : run.successBp === null ? `${run.status === "failed" ? "Failed" : run.status === "cancelled" ? "Cancelled" : "In progress"} · ${shortDate(run.createdAt)}` : `${successText(run.successBp)} · run ${shortDate(run.finishedAt ?? run.createdAt)}`,
-      actions: isViewer ? ["open"] : s.isDefault ? ["open", "duplicate", "rename"] : ["open", "duplicate", "rename", "make_default", "archive", "delete"],
+      actions: isViewer ? ["open"] : s.isDefault ? ["open", "duplicate", "rename"] : s.archived ? ["open", "duplicate", "restore", "delete"] : ["open", "duplicate", "rename", "make_default", "archive", "delete"],
     };
     if (s.activeRunId !== null) row.activeText = run !== null && run.id === s.activeRunId ? `Simulating: ${percentText(run.progressBp, 0)}` : "Simulating";
     return row;

@@ -88,7 +88,7 @@ Spending plan, goals and dashboard in the web app (findings b7-plan-ui-01 to -13
 - **A25. The dashboard words a sync problem as the Connections page does** (b7-12). `con.auth` (`auth_required`) reads "needs re-authentication at the Bridge", the remedy the SimpleFIN rules give, not a new token. `DashboardView.sync.attention` rows carry `syncPaused`, listed whatever their status, and the card adds "scheduled syncs paused".
 - **A26. A typed amount stays inside the API's bound** (b7-13). The grid and the goal form refuse an amount past 9,999,999,999,999.99 (the 15-digit cents of every request) inline with "Too large" instead of sending it and showing the request's validation text.
 
-Deferred: the dashboard's retirement card (b7-06) belongs to Phase 4. The spec's card shows the success rate of the latest saved run, a Phase 4 artefact; the Phase 4 design (`strategies-outputs-web.md` §5.8) owns `RetirementCard`, including its state before any profile exists (`retirement: null`).
+Deferred, then built in Phase 4 step 30: the dashboard's retirement card (b7-06) belongs to Phase 4. The spec's card shows the success rate of the latest saved run, a Phase 4 artefact; the Phase 4 design (`strategies-outputs-web.md` §5.8) owns `RetirementCard`, including its state before any profile exists (`retirement: null`).
 
 The web app's shell, layout and PWA (audit batch b8-web-layout; record in `docs/audit/phases-1-3/b8-web-layout.md`):
 

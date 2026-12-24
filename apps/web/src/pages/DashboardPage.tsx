@@ -3,10 +3,12 @@ import type { DashboardView } from "@meridian/shared";
 import { api, query } from "../lib/api.js";
 import { shortDate } from "../lib/format.js";
 import { useLocalToday } from "../lib/useLocalToday.js";
+import { useIsViewer } from "../components/investments/queries.js";
 import { ErrorText } from "../components/ui.js";
 import { BillsDueCard } from "../components/dashboard/BillsDueCard.js";
 import { CashFlowCard } from "../components/dashboard/CashFlowCard.js";
 import { InvestmentsCard } from "../components/dashboard/InvestmentsCard.js";
+import { RetirementCard } from "../components/dashboard/RetirementCard.js";
 import { NetWorthCard } from "../components/dashboard/NetWorthCard.js";
 import { PlanCard } from "../components/dashboard/PlanCard.js";
 import { ReviewCard } from "../components/dashboard/ReviewCard.js";
@@ -22,11 +24,14 @@ import "./DashboardPage.css";
 export function DashboardPage() {
   // The local date at this moment: a page left open past midnight (or woken from sleep) asks for the new day.
   const today = useLocalToday();
+  const isViewer = useIsViewer();
   const dash = useQuery({
     queryKey: ["dashboard", { today }],
     queryFn: () => api<DashboardView>(`/dashboard${query({ today })}`),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+    // A simulation in progress moves; everything else waits for the next look.
+    refetchInterval: (q) => (q.state.data?.retirement?.state === "running" ? 5_000 : false),
   });
   const d = dash.data;
   return (
@@ -47,6 +52,7 @@ export function DashboardPage() {
           <PlanCard plan={d.plan} />
           <NetWorthCard netWorth={d.netWorth} />
           {d.investments && <InvestmentsCard investments={d.investments} />}
+          <RetirementCard retirement={d.retirement} isViewer={isViewer} />
           <div className="wide">
             <CashFlowCard cashFlow={d.cashFlow} />
           </div>

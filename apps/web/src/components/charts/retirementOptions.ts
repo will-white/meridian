@@ -126,7 +126,8 @@ export function fanChartOption(input: FanChartInput): EChartOption {
         symbol: "none",
         lineStyle: { color: theme.muted, type: "dashed" as const, width: 1 },
         label: { show: true, position: "end" as const, color: theme.muted },
-        data: markers.map((m) => ({ xAxis: m.index, name: chartText(m.label), label: { formatter: chartText(m.label) } })),
+        // Every other label sits higher, so those of neighbouring years do not meet.
+        data: markers.map((m, i) => ({ xAxis: m.index, name: chartText(m.label), label: { formatter: chartText(m.label), ...(i % 2 === 1 ? { distance: 18 } : {}) } })),
       },
     },
   ];
@@ -146,7 +147,7 @@ export function fanChartOption(input: FanChartInput): EChartOption {
   return {
     animation: false,
     textStyle: { color: theme.ink },
-    grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
+    grid: { left: 8, right: 16, top: markers.length > 1 ? 44 : 28, bottom: 8, containLabel: true },
     tooltip: {
       trigger: "axis",
       backgroundColor: theme.panel,

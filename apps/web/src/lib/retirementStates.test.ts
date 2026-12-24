@@ -95,6 +95,9 @@ describe("§5.1 the shell and the Results page's URL state", () => {
     expect(q).toEqual({ scenario: SCENARIO_ID, percentile: 10, dollars: "nominal", view: "spending" });
     expect(resultsSearch(q)).toBe(`?scenario=${SCENARIO_ID}&p=10&dollars=nominal&view=spending`);
     expect(resultsSearch(parseResultsQuery("?p=100&dollars=euro&view=x&scenario=not-a-uuid"))).toBe("");
+    expect(parseResultsQuery("?axis=year").axis).toBe("year");
+    expect(resultsSearch(parseResultsQuery("?axis=year"))).toBe("?axis=year");
+    expect(resultsSearch(parseResultsQuery("?axis=month"))).toBe("");
     expect(retirementKey("run", { id: "x" })).toEqual(["retirement", "run", { id: "x" }]);
     expect(retirementKey("meta")).toEqual(["retirement", "meta"]);
   });
@@ -160,6 +163,21 @@ describe("§5.5 the Results page's states", () => {
     expect(resultsPageState({ ...base, isViewer: true, run: run({ status: "failed", errorCode: "timeout" }) })).toMatchObject({ canRunAgain: false });
   });
 
+  it("failed or cancelled: the last finished run stays underneath too", () => {
+    const previousDone = run({ id: "d0000000-0000-4000-8000-000000000009" });
+    const kept = { previousRunId: previousDone.id, previousLabel: "Previous run" };
+    expect(resultsPageState({ ...base, run: run({ status: "failed", errorCode: "timeout" }), previousDone })).toMatchObject({ kind: "failed", ...kept });
+    expect(resultsPageState({ ...base, run: run({ status: "cancelled" }), previousDone })).toMatchObject({ kind: "cancelled", ...kept });
+  });
+
+  it("every failure the worker itself records has a plain sentence, without its code", () => {
+    for (const code of ["worker_crashed", "worker_error", "data_version_changed", "bad_input", "result_invalid", "timeout"]) {
+      const text = runFailureText(code, "internal detail");
+      expect(text).toMatch(/^[A-Z].*\.$/);
+      expect(text).not.toMatch(/internal detail|_/);
+    }
+  });
+
   it("cancelled, and ready", () => {
     expect(resultsPageState({ ...base, run: run({ status: "cancelled" }) })).toEqual({ kind: "cancelled", runId: "d0000000-0000-4000-8000-000000000001", text: "This run was cancelled", canRunAgain: true });
     expect(resultsPageState({ ...base, run: run() })).toEqual({ kind: "ready", runId: "d0000000-0000-4000-8000-000000000001" });
@@ -181,6 +199,7 @@ describe("§5.4 the Run button and its response", () => {
     expect(runButtonState({ isViewer: false, issues: [warning, error], activeRunId: null })).toEqual({ visible: true, disabled: true, reason: "No account is included in the plan" });
     expect(runButtonState({ isViewer: false, issues: [warning], activeRunId: "x" })).toEqual({ visible: true, disabled: true, reason: "A run of this scenario is in progress" });
     expect(runButtonState({ isViewer: false, issues: [warning], activeRunId: null })).toEqual({ visible: true, disabled: false });
+    expect(runButtonState({ isViewer: false, issues: [], activeRunId: null, unsaved: true })).toEqual({ visible: true, disabled: true, reason: "Save your changes first" });
   });
 
   it("a reused run reads 'identical inputs, showing the run from 11/08/26'; the baseline changes are listed", () => {
@@ -393,6 +412,7 @@ describe("§5.3 scenarios", () => {
     expect(rows[0]!.actions).toEqual(["open", "duplicate", "rename"]);
     expect(rows[1]!.actions).toEqual(["open", "duplicate", "rename", "make_default", "archive", "delete"]);
     expect(scenarioRows([summaryRow()], true)[0]!.actions).toEqual(["open"]);
+    expect(scenarioRows([summaryRow({ isDefault: false, archived: true })], false)[0]).toMatchObject({ archived: true, actions: ["open", "duplicate", "restore", "delete"] });
   });
 
   it("with only the default scenario, the explaining line; the delete confirmation names the runs", () => {

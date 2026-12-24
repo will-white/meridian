@@ -10,7 +10,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 2 Spending plan | Built. Gate suite passes. |
 | 3 Investments | Built. Gate suite passes on a synthetic brokerage account. |
 | 1 to 3 audit fixes | Two rounds done, except the items under W1. |
-| 4 Retirement planner v1 | Engine, schema, services, worker job, API routes and web helpers built (steps 1 to 29). Pages, gate and review are not (steps 30, 31). |
+| 4 Retirement planner v1 | Engine, schema, services, worker job, API routes and web pages built (steps 1 to 30). Gate and review are not (step 31). |
 | 5 Retirement planner v2 | Not started. v1 left hooks F1 to F13 (`docs/design/phase-4/seams.md` §7). |
 | 6 Polish | Not started, except the PWA shell and a restore check that is run by hand. |
 

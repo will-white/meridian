@@ -188,6 +188,15 @@ export function fanMarkers(input: SimInput, table?: YearTable): YearMarker[] {
   return out.sort((a, b) => a.year - b.year);
 }
 
+/**
+ * The markers as the chart can hold them: one number a year, with the words in a list below it
+ * (their labels lie over each other on the chart when several events fall within a few years).
+ */
+export function numberMarkers(markers: readonly YearMarker[]): Array<{ year: number; label: string; text: string }> {
+  const years = [...new Set(markers.map((m) => m.year))].sort((a, b) => a - b);
+  return years.map((year, i) => ({ year, label: String(i + 1), text: `${markers.filter((m) => m.year === year).map((m) => m.label).join(", ")} (${year})` }));
+}
+
 // ---- Strategy hints (§5.4) ----
 
 /** What the run-settings hints read from `GET /scenarios/:id/input` (§5.4; seams C47). */

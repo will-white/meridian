@@ -1,7 +1,7 @@
 import { RetirementCard, SimInput, type EffectiveInputsView } from "@meridian/shared";
 import { fixtureSimInput } from "@meridian/shared/src/retirement/testFixtures.js";
 import { describe, expect, it } from "vitest";
-import { changeLabel, fanMarkers, hintInputs, strategyHints, successTone } from "./retirement.js";
+import { changeLabel, fanMarkers, hintInputs, numberMarkers, strategyHints, successTone } from "./retirement.js";
 import { retirementCardView, retirementStaleText, successText } from "./retirementCard.js";
 import { R1_YEAR_TABLE } from "./retirementFixtures.js";
 
@@ -45,6 +45,21 @@ describe("changeLabel (§5.3 ChangeChips)", () => {
     expect(changeLabel("accounts.k.include", undefined, false, names)).toBe("Leaves out Acme 401(k)");
     expect(changeLabel("spending.survivorBp", 10000, 8000)).toBe("Spending after a death: 80% instead of 100%");
     expect(changeLabel("people.p1.retirementMonth", undefined, "2034-06")).toBe("Retire in June 2034");
+  });
+});
+
+describe("numberMarkers", () => {
+  it("one number a year in order, with everything that happens in it", () => {
+    expect(
+      numberMarkers([
+        { year: 2042, label: "Sam: Social Security" },
+        { year: 2035, label: "Alex retires" },
+        { year: 2042, label: "Alex: Medicare" },
+      ]),
+    ).toEqual([
+      { year: 2035, label: "1", text: "Alex retires (2035)" },
+      { year: 2042, label: "2", text: "Sam: Social Security, Alex: Medicare (2042)" },
+    ]);
   });
 });
 
