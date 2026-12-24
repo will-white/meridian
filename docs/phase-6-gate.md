@@ -2,7 +2,7 @@
 
 The spec sets no gate for this phase. The seven conditions are our proposal (`docs/phase-6-plan.md` §4). Checked on 2026-12-24 on synthetic data.
 
-**Result: not passed.** Six of the seven conditions hold. Condition 6 does not: every speed budget is met except the simulation's. On the build machine a run of 10,000 paths on three threads took 2.07 to 2.96 s against 2 s. The features, the review and its fixes are done; what is left is to run the bench on your server, or to accept a slower budget.
+**Result: passed on the build machine.** All seven conditions hold. Condition 6, the simulation's speed, was the last one open: a run of 10,000 paths over 60 years on three threads took 2.07 to 2.96 s against a budget of 2 s. The engine was then made faster without changing a result, and the same run now takes 1.1 to 1.5 s. The budget, the workload and the checks are the same as before.
 
 Not claimed: an import of a real bank's file, an install on a real phone, or a real Tailscale certificate. See [What only you can check](#what-only-you-can-check).
 
@@ -17,7 +17,7 @@ Conditions 1 to 5 run in `apps/api/src/polishGate.test.ts`, through the HTTP API
 | 3 | OFX after CSV adds nothing, undo restores | Met, after a fix | A bank and a brokerage account. After an undo the ledger, trades, lots, positions, prices and balance are what they were. See [below](#what-the-gate-found) |
 | 4 | Scheduled restore check | Met | The nightly loop made an encrypted backup of the ten years, restored it and passed; Settings' data shows it. A wrong passphrase shows as failed; 40 days without a passed check as overdue. The clock is simulated |
 | 5 | Installs in Chromium, no financial data cached | Met | Chromium lists no install error for the built app. After every page was opened, the service worker's cache, IndexedDB, local and session storage and the browser's profile on disk held no API response, account name or payee |
-| 6 | Speed | **Not met** for the simulation | [Measurements](#measurements) |
+| 6 | Speed | Met, after the engine was made faster | [Measurements](#measurements) |
 | 7 | Review and fixes | Met | Two reviews by agents who built none of it, 13 findings, all fixed: `docs/phase-6-plan.md` §7. Afterwards every suite of every package and the gate suites of all phases passed on the merged branch, the long Phase 5 gate included |
 
 The ledger is 65,049 generated transactions over ten years, plus 4,000 rows of the odd kinds: split lines without a category, hidden categories, goals with a linked account, reversals, rows without a payee.
@@ -35,7 +35,7 @@ Also done by hand, not part of the suite:
 
 ## Measurements
 
-A 4-processor virtual machine with no other builder at work, Node 22, Postgres 16; load average 0.7 to 1.1 before the database runs and 0.7 to 3.3 before the simulation runs, which follow each other. The speed of the host varies by up to about 2×. The database and simulation figures were taken again after the fix round, at a load of 1.2 to 1.6, and are in the last paragraph below the table.
+A 4-processor virtual machine with no other builder at work, Node 22, Postgres 16; load average 0.7 to 1.1 before the database runs and 0.7 to 3.3 before the simulation runs, which follow each other. The speed of the host varies by up to about 2×. The database figures were taken again after the fix round, at a load of 1.2 to 1.6, and are below the table. The simulation figures are from the final code.
 
 | What | Budget | Measured | |
 | --- | --- | --- | --- |
@@ -48,10 +48,27 @@ A 4-processor virtual machine with no other builder at work, Node 22, Postgres 1
 | Grid, first paint after the data | 500 ms | at most 146 ms | met |
 | Grid, longest task while scrolling | 50 ms | 45 ms | met, narrowly |
 | Grid, edit to new totals | 600 ms | at most 334 ms | met |
-| Simulation, one thread, per path-year | 5 µs | 4.10 and 4.05 µs in the bench; one of six `PERF=1` rows missed, at 6.40 | not reliably |
-| Simulation, three threads | 2 s | 2.09 to 2.77 s in six `PERF=1` rows; 2.07 and 2.44 s in the bench | **missed** |
+| Simulation, one thread, per path-year | 5 µs | 2.58 to 4.49 µs | met |
+| Simulation, three threads | 2 s | 1.11 to 1.49 s | met |
 
-A second simulation on threads that already run took 1.5 and 1.7 s. Starting the threads is therefore part of the miss. After the fix round the bench gave 6.59 and 5.66 µs, 2.96 and 2.83 s, and 2.05 and 1.94 s on running threads; in `PERF=1` 4 of 9 checks failed, all four of them times (6.63 and 5.98 µs, 2.79 and 2.38 s). The engine did not change in between. Every database budget was met again: plan page 257 and 253 ms, dashboard 428 ms, reports at most 69 ms over 12 months and 393 ms over 120, one cell 5 ms, import of 5,000 rows 6.3 s. Whether your server meets the budget is open: run the bench there.
+**The simulation.** The two rows are from the last eight of 24 `PERF=1` runs in a row on the final code (commit `55c3763`, load average 0.8 to 3.3). Every check passed in all 24. The figures of the first 16 were not kept, only that they passed: the test runner hides the output of passing tests.
+
+| Run | Parametric, µs | Parametric, 3 threads | Bootstrap, µs | Bootstrap, 3 threads | Load average before |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 3.47 | 1,404 ms | 2.58 | 1,266 ms | 2.62 |
+| 2 | 4.44 | 1,365 ms | 4.49 | 1,109 ms | 3.14 |
+| 3 | 2.98 | 1,217 ms | 2.79 | 1,121 ms | 2.55 |
+| 4 | 2.94 | 1,211 ms | 2.83 | 1,129 ms | 2.83 |
+| 5 | 3.20 | 1,494 ms | 3.33 | 1,209 ms | 2.93 |
+| 6 | 3.30 | 1,337 ms | 2.98 | 1,222 ms | 3.23 |
+| 7 | 3.34 | 1,336 ms | 2.72 | 1,324 ms | 2.95 |
+| 8 | 4.05 | 1,388 ms | 2.75 | 1,311 ms | 2.60 |
+
+The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 24 did.
+
+Before this work the same checks gave 4.05 to 6.63 µs and 2.07 to 2.96 s, and four of nine failed in the last run. What changed is in `docs/phase-6-plan.md`, "Condition 6".
+
+**The database.** After the fix round every budget was met again: plan page 257 and 253 ms, dashboard 428 ms, reports at most 69 ms over 12 months and 393 ms over 120, one cell 5 ms, import of 5,000 rows 6.3 s.
 
 The grid was measured in headless Chromium at 1280 and 390 px, normal and compact, 100 categories by 24 months, 24 page loads.
 
@@ -63,7 +80,7 @@ export TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_te
 pnpm --filter @meridian/api exec vitest run src/polishGate.test.ts
 pnpm --filter @meridian/db bench
 pnpm --filter @meridian/retirement bench
-PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts
+PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts --reporter=default
 ```
 
 Condition 5 needs a browser and is skipped without `PLAYWRIGHT=<folder of the playwright package>`. Condition 4 is skipped where `pg_dump`, `psql`, `openssl` or `gzip` is missing.
@@ -72,7 +89,7 @@ Condition 5 needs a browser and is skipped without `PLAYWRIGHT=<folder of the pl
 
 - **A real OFX or QFX file from each institution.** All files here are written by hand from the design. The signs of a sale's units and a buy's total rest on few sources (`docs/phase-6-plan.md` §5). Look at the preview before the first import.
 - **The install on your phone,** where the certificate must be trusted, and the Tailscale certificate in Caddy.
-- **The simulation's speed** on your server.
+- **The simulation's speed** on your server. The budget is met here; a slower processor can still miss it.
 
 ## Known limits
 

@@ -232,7 +232,7 @@ Of the gate's open items:
 
 - *A CSV row dated before the statement begins* is now a suspect if it and the file's row are alone: no other row of that amount and text within 5 days. Where there are several, all are imported; a purchase too many can be seen and deleted, one too few cannot.
 - *Undo of changed rows* works, as above. Still not undone: securities the import added, split lines and lot picks that a change had dropped, positions CSVs imported before this release, imports made before this fix (they stored no former values).
-- *Simulation speed*: measured again, still missed. See the gate document.
+- *Simulation speed*: measured again and missed at that time. Met since: see "Condition 6" below.
 - Left alone: two scratch databases on the build machine, `meridian_test_175d372f7369` and `meridian_test_b8b45d2f336d`, whose owner is not known.
 
 Known limits of the new rules:
@@ -254,3 +254,29 @@ Findings on the app as a new owner meets it, each reproduced and fixed with a te
 - **Deleting a transaction** no longer asks the API for its transfer candidates.
 - **Payees.** A `*` after an unknown processor keeps the merchant's name.
 - **Setup.** The README says how devices find the server, to create the owner at once, and how to make and check a first backup. `restore.sh` refuses a value in `.env` whose `$` Docker Compose expands.
+
+## 9. Condition 6: the simulation's speed (2026-12-24)
+
+The budget (5 µs per path-year on one thread, 2 s on three threads with their start and the aggregation) was missed at 5.66 to 6.63 µs and 2.38 to 2.96 s. It is met now; the runs are in the gate document. In alternating runs of the bundled engine, old and new, medians:
+
+| | Old | New |
+| --- | --- | --- |
+| One thread, parametric | 5.45 µs | 3.18 µs |
+| One thread, bootstrap | 5.81 µs | 3.09 µs |
+| Three threads, parametric | 2,356 ms | 1,294 ms |
+| Three threads, bootstrap | 2,215 ms | 1,186 ms |
+
+**No result changed.** The fingerprint of 52,873 paths over 47 plans is the same after every step (`9c2d8246…`; it differs from I5's because engine 2.0.2 changed results on purpose between the two). The T41 digests, R1 to R5 and the Phase 5 gate's digests pass untouched, that gate with `GATE=full`.
+
+What the profiles showed, and what was done:
+
+- **Constants in the bundle.** The bundler turns a module's `const` into `var`, so V8 loaded every record's slot number at run time instead of folding it in. `scripts/topLevelConst.mjs` puts the `const` back where nothing reassigns the variable. It applies to every bundle of the app. Unbundled, V8 does not fold an imported constant either, so the hot modules name their own (`const TI = TI_`).
+- **Transferred results.** Moving a chunk's arrays to the main thread, instead of copying them, made V8 drop all compiled code of that thread that reads typed arrays, and compile it again to slower code. The arrays are copied now; `pool.test.ts` guards it. This deviates from `docs/design/phase-4/engine-and-returns.md` §2.5 and §3.13.
+- **Preparation in each thread.** Every thread validated and compiled the plan again, about 70 ms. The main thread now sends the prepared tables.
+- **Aggregation.** The yearly percentiles are picked by rank (`orderStatistics.ts`) and not by sorting every year: about 65 ms instead of 140.
+- **Work nobody needs.** Only the tax table of the status filed in a year is indexed. The federal tax of a full year no longer divides and multiplies by 1. Social Security is not evaluated before anyone can be paid, nor contributions in years without any, nor conversions in a plan without any. A repeated evaluation becomes the year's record and is not copied. Sales and purchases are listed for taxable accounts and recorded paths only.
+- **Memory.** `findStep` in `withdrawals/plan.ts` allocated about 1 KB a path until V8 optimized it, late in a run. The test that mostly ends it is now asked by its caller. Over the 2,000 paths of the check the engine allocates about 0.4 MB instead of 2.
+
+Tried and left out: longer functions. Compiling a whole year as one function would save about another 15%, but would be hard to maintain and slower to start.
+
+What is left is spread evenly: no line of the year loop takes more than about 1.3% of the time.
