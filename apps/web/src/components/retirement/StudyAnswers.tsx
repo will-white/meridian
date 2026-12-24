@@ -15,7 +15,7 @@ function ChartOrTable({ title, chart, table }: { title: string; chart: ReactNode
       title={title}
       actions={
         chart === null ? undefined : (
-          <button type="button" className="secondary" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
+          <button type="button" className="secondary ret-nowrap" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
             {asTable ? "Show as chart" : "Show as table"}
           </button>
         )

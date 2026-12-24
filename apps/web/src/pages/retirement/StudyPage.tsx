@@ -25,7 +25,14 @@ export function StudyPage() {
   useRefreshWhenDone(s && { id: s.id, active: isActiveStudy(s) });
   const page = studyPageState(s, study.error);
   if (page.kind === "loading") return <p className="muted">Loading…</p>;
-  if (s === undefined) return <ErrorText error={page.kind === "error" ? page.error : null} />;
+  if (s === undefined) {
+    return (
+      <>
+        <ErrorText error={page.kind === "error" ? page.error : null} />
+        <Link to="/retirement/decisions">All decisions</Link>
+      </>
+    );
+  }
   const options = questionText(s.question, names);
   const back = `/retirement/decisions?scenario=${s.scenarioId}`;
   return (
