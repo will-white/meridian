@@ -44,7 +44,6 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 
 ## Open
 
-- **Past net worth of a brokerage whose trades are imported after its first balance.** The Performance page values the account back to its first trade, the net worth report and the dashboard's year-ago figure count it as 0 before that first balance. Imported the other way round, the past is there. The correction is known and small, but it changes decision 9 of `docs/phase-3-plan.md` and the tests that hold it, so it waits for a decision.
 - What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan.
 
 ## Working rules for every builder

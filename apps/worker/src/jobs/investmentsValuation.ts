@@ -17,7 +17,9 @@ import type { JobContext } from "./context.js";
  * `investments.valuation` (plan decision 9; seams decision 8): write `balance_snapshot` rows
  * with `source = 'computed'` from the valuation chain for every open investment account (or
  * the payload's one), on the dates after its last reported row through the expected price
- * date. The window also reaches back to the earliest computed row the account already carries:
+ * date. For an account with its full trade history the window begins at the first trade when that is
+ * before the first reported row, whichever was imported first. It also reaches back to the earliest
+ * computed row the account already carries:
  * a reconcile commit or a backdated statement makes a later date reported, and the computed
  * rows before it must still follow a corrected close (the overlap re-fetch, a manual price) or
  * a backdated import. `ON CONFLICT … WHERE source = 'computed'` never overwrites a reported
@@ -77,12 +79,14 @@ export async function runInvestmentsValuationJob(ctx: JobContext, job: JobRow): 
   const ids = open.map((a) => a.id);
 
   // Where each account's computed rows start: the day after its last reported row, else its first data
-  // date, and never after the earliest computed row it already carries (those rows are this job's to
+  // date, never after a full trade history's first trade when no reported row is as old, and never after
+  // the earliest computed row it already carries (those rows are this job's to
   // refresh or remove whatever reported rows arrived after them).
   const bounds = await ctx.db
     .select({
       accountId: balanceSnapshot.accountId,
       lastReported: sql<string | null>`(max(${balanceSnapshot.date}) filter (where ${balanceSnapshot.source} <> 'computed'))::text`,
+      firstReported: sql<string | null>`(min(${balanceSnapshot.date}) filter (where ${balanceSnapshot.source} <> 'computed'))::text`,
       firstComputed: sql<string | null>`(min(${balanceSnapshot.date}) filter (where ${balanceSnapshot.source} = 'computed'))::text`,
     })
     .from(balanceSnapshot)
@@ -99,6 +103,10 @@ export async function runInvestmentsValuationJob(ctx: JobContext, job: JobRow): 
     const first = firsts.get(id) ?? null;
     let from = reported ? addDays(reported, 1) : first;
     if (firstComputed !== null && (from === null || firstComputed < from)) from = firstComputed;
+    // A trade history that begins before the first reported balance was imported after it (a feed or a
+    // statement came first): its past belongs in net worth just as when the trades come first.
+    const firstReported = boundsBy.get(id)?.firstReported ?? null;
+    if (from !== null && first !== null && firstReported !== null && first < firstReported && fidelities.get(id)?.fidelity === "full_history" && first < from) from = first;
     if (from === null) {
       outcome.skipped.push({ accountId: id, reason: "no_data" });
       continue;
