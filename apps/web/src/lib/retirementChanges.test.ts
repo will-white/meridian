@@ -41,7 +41,7 @@ function walk(schema: Schema, path: string, out: Array<{ path: string; value: un
       for (const option of def.options!) value = walk(option, path, out);
       return value;
     case "ZodRecord": {
-      const id = { accounts: IDS.K, contributions: IDS.K, incomes: "pen1", rothConversions: "conv1", "spending.goals": "roof", "spending.excludedCategoryIds": "none" }[path];
+      const id = { accounts: IDS.K, contributions: IDS.K, incomes: "pen1", rothConversions: "conv1", priorMagi: "2025", "spending.goals": "roof", "spending.excludedCategoryIds": "none" }[path];
       if (id === undefined) throw new Error(`no sample id for ${path}`);
       value = { [id]: walk(def.valueType!, `${path}.${id}`, out) };
       return value;
@@ -108,6 +108,11 @@ describe("changes by hand", () => {
     expect(says("allocation.unclassified.bonds", 2000, 4000)).toBe("Mix for unclassified accounts, Bonds: 40% instead of 20%");
     expect(says("allocation.unclassified", undefined, { us_stock: 6000, intl_stock: 0, bonds: 4000, cash: 0, real_estate: 0, other: 0 })).toBe("Mix for unclassified accounts: US stock 60%, Bonds 40%");
     expect(says("spending.healthcare.preMedicareAnnualCents", "0", "900000")).toBe("Healthcare a year before Medicare, each person: $9,000.00 instead of $0.00");
+    expect(says("spending.healthcare.marketplace.p2.benchmarkMonthlyCents", "90000", "110000")).toBe("Sam, marketplace benchmark premium a month: $1,100.00 instead of $900.00");
+    expect(says("spending.healthcare.medicare.enrollment", "at_65", "at_retirement")).toBe("Medicare starts: at retirement, if later than 65 instead of at 65");
+    expect(says("priorMagi.2025", undefined, { filingStatus: "married_joint", magiCents: "25000000" })).toBe("2025, tax return: tax return filed as married filing jointly, income on the tax return $250,000.00");
+    expect(says("priorMagi.2025.magiCents", "25000000", "21000000")).toBe("2025, income on the tax return: $210,000.00 instead of $250,000.00");
+    expect(says("otherHouseholdMembers", 0, 2)).toBe("Other household members: 2 instead of 0");
     expect(says("spending.goals.roof.amountCents", "1800000", "2500000")).toBe("Roof, amount: $25,000.00 instead of $18,000.00");
     expect(says("rothConversions.conv1.toYear", 2036, 2040)).toBe("Roth conversion, last year: 2040 instead of 2036");
     expect(says("people.p1.birthMonth", 6, 7)).toBe("Alex, birth month: July instead of June");

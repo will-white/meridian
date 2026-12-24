@@ -769,12 +769,9 @@ describe.skipIf(!TEST_DATABASE_URL)("documents stored by Phase 4, in version 1 (
     await requestRun(s.t.db, { ...q, scenarioId: s.base, refresh: false }, ctx());
     runId = (await drainFakeRuns(s.t.db))[0]!.runId;
     // The rows as Phase 4 left them: the profile without the version 2 fields, and the other documents from the files.
-    const doc = structuredClone(RetirementProfileDoc.parse(s.doc)) as Record<string, any>;
-    delete doc["priorMagi"];
-    delete doc["otherHouseholdMembers"];
-    delete doc["spending"].healthcare.marketplace;
-    delete doc["spending"].healthcare.medicare;
-    await s.t.db.update(planProfile).set({ schemaVersion: 1, doc: { ...doc, schemaVersion: 1 } as never });
+    const { priorMagi: _p, otherHouseholdMembers: _o, spending, ...rest } = RetirementProfileDoc.parse(s.doc);
+    const { marketplace: _q, medicare: _m, ...healthcare } = spending.healthcare;
+    await s.t.db.update(planProfile).set({ schemaVersion: 1, doc: { ...rest, schemaVersion: 1, spending: { ...spending, healthcare } } as never });
     await s.t.db.update(scenario).set({ settings: v1("settings") as never, overrides: { people: { p1: { retirementAge: 58 } } } });
     await s.t.db.update(simRun).set({ input: v1("input") as never, summary: v1("summary") as never }).where(eq(simRun.id, runId));
     await s.t.db.update(simRunPath).set({ yearTable: v1("yearTable") as never }).where(eq(simRunPath.runId, runId));

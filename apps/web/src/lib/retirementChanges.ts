@@ -41,6 +41,11 @@ const FIELDS: Readonly<Record<string, string>> = {
   "people.*.longevity.adjustYears": "years healthier than the mortality table",
   "people.*.longevity.maxAge": "highest age",
   state: "state",
+  priorMagi: "past tax returns",
+  "priorMagi.*": "tax return",
+  "priorMagi.*.filingStatus": "tax return filed as",
+  "priorMagi.*.magiCents": "income on the tax return",
+  otherHouseholdMembers: "other household members",
   "accounts.*": "settings",
   "accounts.*.include": "in the plan",
   "accounts.*.owner": "owner",
@@ -120,6 +125,14 @@ const FIELDS: Readonly<Record<string, string>> = {
   "spending.healthcare.preMedicareAnnualCents": "healthcare a year before Medicare, each person",
   "spending.healthcare.medicareAnnualCents": "healthcare a year on Medicare, each person",
   "spending.healthcare.realGrowthBp": "healthcare growth above inflation",
+  "spending.healthcare.marketplace": "marketplace plans",
+  "spending.healthcare.marketplace.*": "marketplace plan",
+  "spending.healthcare.marketplace.*.benchmarkMonthlyCents": "marketplace benchmark premium a month",
+  "spending.healthcare.marketplace.*.enrolledMonthlyCents": "marketplace premium a month",
+  "spending.healthcare.marketplace.*.quotedAtAge": "marketplace price quoted at age",
+  "spending.healthcare.medicare": "Medicare",
+  "spending.healthcare.medicare.enrollment": "Medicare starts",
+  "spending.healthcare.medicare.partD": "Medicare drug plan (Part D)",
   "spending.longTermCare": "long-term care",
   "spending.longTermCare.reserveCents": "long-term care reserve",
   "spending.longTermCare.lastYears": "long-term care, last years of life",
@@ -152,6 +165,8 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "socialSecurity.*.mode": { none: "none", estimate: "from an estimate", receiving: "already received" },
   "spending.base.mode": { live: "from live data", manual: "typed" },
   "spending.essential.mode": { live: "from live data", manual: "typed" },
+  "spending.healthcare.medicare.enrollment": { at_65: "at 65", at_retirement: "at retirement, if later than 65" },
+  "priorMagi.*.filingStatus": { single: "single", married_joint: "married filing jointly" },
   "contributions.*.employee.mode": { live: "from live data", none: "none", annual: "a yearly amount", pct_salary: "a share of pay" },
   "contributions.*.employer.mode": { live: "from live data", none: "none", annual: "a yearly amount", formula: "a match" },
 };
@@ -159,8 +174,9 @@ const DOLLARS: Readonly<Record<string, string>> = { today: "today's dollars", no
 
 /** Maps whose keys are ids, and how many parts of the path they take. */
 function patternOf(parts: readonly string[]): string {
-  const at = parts[0] === "spending" && (parts[1] === "goals" || parts[1] === "excludedCategoryIds") ? 2 : 1;
-  const byId = ["people", "accounts", "incomes", "contributions", "rothConversions"].includes(parts[0]!) || at === 2 || (parts[0] === "socialSecurity" && (parts[1] === "p1" || parts[1] === "p2"));
+  const spendingAt = parts[1] === "goals" || parts[1] === "excludedCategoryIds" ? 2 : parts[1] === "healthcare" && parts[2] === "marketplace" ? 3 : 1;
+  const at = parts[0] === "spending" ? spendingAt : 1;
+  const byId = ["people", "accounts", "incomes", "contributions", "rothConversions", "priorMagi"].includes(parts[0]!) || at > 1 || (parts[0] === "socialSecurity" && (parts[1] === "p1" || parts[1] === "p2"));
   return parts.map((p, i) => (byId && i === at ? "*" : p)).join(".");
 }
 
@@ -273,7 +289,10 @@ function subjectOf(parts: readonly string[], names: ChangeNames | undefined): st
       return names?.income?.(id) ?? "An income";
     case "rothConversions":
       return "Roth conversion";
+    case "priorMagi":
+      return parts[1];
     case "spending":
+      if (parts[2] === "marketplace") return parts[3] === undefined ? undefined : (names?.people?.[parts[3] as PersonId] ?? (parts[3] === "p2" ? "Person 2" : undefined));
       if (parts[1] === "goals") return names?.goal?.(parts[2] ?? "") ?? "A goal";
       if (parts[1] === "excludedCategoryIds") return parts[2] === undefined ? undefined : (names?.category?.(parts[2]) ?? "A category");
       return undefined;
