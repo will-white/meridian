@@ -24,6 +24,7 @@ export * from "./input.js";
 export * from "./results.js";
 export * from "./studies.js";
 export * from "./studyChanges.js";
+export * from "./studyHash.js";
 export * from "./mergePatch.js";
 export * from "./freeze.js";
 export * from "./contributions.js";

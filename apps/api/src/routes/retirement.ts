@@ -1,22 +1,30 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import {
+  applyStudy,
+  compareScenarios,
   createScenario,
   deleteRun,
   deleteScenario,
+  deleteStudy,
   freezeScenarioInput,
   getProfile,
   getRun,
   getRunInput,
   getRunPath,
   getScenario,
+  getStudy,
   listRuns,
   listScenarios,
+  listStudies,
   previewBaseline,
   putProfile,
   refreshBaseline,
   requestCancel,
+  requestComparisonRuns,
   requestRun,
+  requestStudy,
+  requestStudyCancel,
   revertProfile,
   revertScenario,
   setRunFlags,
@@ -26,6 +34,10 @@ import {
 import {
   BaselinePreviewResponse,
   BaselineRefreshResponse,
+  CompareQuery,
+  CompareRunsBody,
+  CompareRunsResponse,
+  ComparisonResponse,
   CreateScenarioBody,
   FederalTaxPreviewRequest,
   FederalTaxPreviewResponse,
@@ -52,6 +64,13 @@ import {
   SimRunView,
   SocialSecurityPreviewRequest,
   SocialSecurityPreviewResponse,
+  StudyApplyBody,
+  StudyDetail,
+  StudyListQuery,
+  StudyListResponse,
+  StudyRequestBody,
+  StudyRequestResponse,
+  StudyView,
   TodayQuery,
   UpdateRunBody,
   UpdateScenarioBody,
@@ -63,8 +82,8 @@ import { auditContext, resolveToday, usePlanErrors } from "./plan.js";
 
 /**
  * The retirement planner's routes, registered under `/api/retirement` (app.ts): routes 1 to 21 of
- * docs/design/phase-4/inputs-and-data.md §4.7 and routes 22 to 24 of tax-rmd-ss §4.4 (seams C42),
- * in the designs' numbering, with the contracts of shared `retirement/api.ts` (`RETIREMENT_ROUTES`
+ * docs/design/phase-4/inputs-and-data.md §4.7, routes 22 to 24 of tax-rmd-ss §4.4 (seams C42) and
+ * routes 25 to 32 of docs/design/phase-5/optimizers.md §8, in the designs' numbering, with the contracts of shared `retirement/api.ts` (`RETIREMENT_ROUTES`
  * names the same schemas; retirementRoutes.test.ts checks the two agree).
  *
  * Every handler calls one planner service of packages/db with the request's `today` (the client's
@@ -212,4 +231,48 @@ export async function retirementRoutes(app: FastifyInstance): Promise<void> {
     { config: readOnly, schema: { body: SocialSecurityPreviewRequest, response: { 200: SocialSecurityPreviewResponse } } },
     async (request) => preview(() => app.planner.socialSecurityPreview(request.body)),
   );
+
+  // 25: 202 with a new study, 200 when an existing one asks the same; `409 study_in_progress` while another goes.
+  r.post(
+    "/scenarios/:id/studies",
+    { schema: { params: UuidParams, body: StudyRequestBody, response: { 200: StudyRequestResponse, 202: StudyRequestResponse } } },
+    async (request, reply) => {
+      const { today, refresh, force, ...question } = request.body;
+      const result = await requestStudy(app.db, { ...(await planner(today)), scenarioId: request.params.id, question, refresh, force }, auditContext(request));
+      return reply.status(result.created ? 202 : 200).send(result);
+    },
+  );
+
+  // 26: newest first, without results.
+  r.get("/studies", { schema: { querystring: StudyListQuery, response: { 200: StudyListResponse } } }, async (request) => listStudies(app.db, { ...(await planner(undefined)), ...request.query }));
+
+  // 27
+  r.get("/studies/:id", { schema: { params: UuidParams, response: { 200: StudyDetail } } }, async (request) => getStudy(app.db, request.params.id, await planner(undefined)));
+
+  // 28
+  r.post("/studies/:id/cancel", { schema: { params: UuidParams, response: { 200: StudyView } } }, async (request) => requestStudyCancel(app.db, request.params.id, await planner(undefined)));
+
+  // 29: `409 study_active` while queued or running.
+  r.delete("/studies/:id", { schema: { params: UuidParams, response: { 200: OkResponse } } }, async (request) => {
+    await deleteStudy(app.db, request.params.id, auditContext(request));
+    return { ok: true as const };
+  });
+
+  // 30: a choice of a finished study as a new scenario; the study's own scenario is never edited.
+  r.post("/studies/:id/apply", { schema: { params: UuidParams, body: StudyApplyBody, response: { 201: ScenarioView } } }, async (request, reply) => {
+    const view = await applyStudy(app.db, request.params.id, request.body, await planner(undefined), auditContext(request));
+    return reply.status(201).send(view);
+  });
+
+  // 31
+  r.get("/compare", { schema: { querystring: CompareQuery, response: { 200: ComparisonResponse } } }, async (request) =>
+    compareScenarios(app.db, { ...(await planner(request.query.today)), scenarioIds: request.query.scenarios }),
+  );
+
+  // 32: a run of each scenario on one fresh set of balances, all or none.
+  r.post("/compare/runs", { schema: { body: CompareRunsBody, response: { 202: CompareRunsResponse } } }, async (request, reply) => {
+    const q = await planner(request.body.today);
+    const result = await requestComparisonRuns(app.db, { ...q, scenarioIds: request.body.scenarioIds }, auditContext(request));
+    return reply.status(202).send(result);
+  });
 }

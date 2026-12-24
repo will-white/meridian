@@ -2,10 +2,10 @@ import type { PersonId } from "../enums.js";
 import type { MonthKey } from "../months.js";
 import { ageMonth } from "./clock.js";
 import { diffPatch, effectiveProfileDoc, mergePatch } from "./mergePatch.js";
-import type { Person } from "./profile.js";
+import type { Person, RetirementProfileDoc } from "./profile.js";
 import { resolvePlan, type PlannerEnv, type ResolveResult } from "./resolve.js";
 import type { RunSettings } from "./settings.js";
-import type { CandidateLabel, RetirementAgeOption, StudySource } from "./studies.js";
+import type { CandidateLabel, RetirementAgeOption, StudyResult, StudySource } from "./studies.js";
 
 /**
  * What a study's choice changes in a plan (Phase 5 optimizers.md §5, §7): a merge patch over the
@@ -51,6 +51,28 @@ export function retirementPatch(
 /** A typed base spending with its essential part (both a year, in cents). */
 export function spendingPatch(annualCents: string, essentialAnnualCents: string): Record<string, unknown> {
   return { spending: { base: { mode: "manual", annualCents }, essential: { mode: "manual", annualCents: essentialAnnualCents } } };
+}
+
+/** The key of a safe-spending study's answer (route 30): that study has no list of candidates. */
+export const SAFE_SPENDING_KEY = "answer";
+
+/**
+ * What the choice `key` of a finished study changes in a plan: a scored candidate, a scored
+ * retirement age, or the safe amount. Undefined when the study has no such choice.
+ */
+export function chosenChange(result: StudyResult, key: string, plan: { doc: RetirementProfileDoc; settings: RunSettings; startMonth: MonthKey }): StudyChange | undefined {
+  const { doc, settings, startMonth } = plan;
+  const { answer } = result;
+  if (answer?.kind === "safe_spending") {
+    if (key !== SAFE_SPENDING_KEY || answer.annualCents === undefined || answer.essentialAnnualCents === undefined) return undefined;
+    return { patch: spendingPatch(answer.annualCents, answer.essentialAnnualCents), settings };
+  }
+  if (answer?.kind === "earliest_retirement") {
+    const option = answer.options.find((o) => o.key === key && o.status === "scored");
+    return option === undefined ? undefined : { patch: retirementPatch(option, doc.people, startMonth), settings };
+  }
+  const candidate = result.candidates.find((c) => c.key === key && c.status === "scored");
+  return candidate === undefined ? undefined : candidateChange(candidate.label, settings);
 }
 
 /**

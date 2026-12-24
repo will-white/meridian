@@ -1,8 +1,9 @@
-import type { EngineIssue, FanSeries, PlannerEnv, SimInput, SimSummary, YearTable } from "@meridian/shared";
+import type { EngineIssue, FanSeries, PlannerEnv, SimInput, SimSummary, StudyKind, StudyResult, StudyScore, YearTable } from "@meridian/shared";
 import { exampleFanSeries, exampleSimSummary, exampleYearRow } from "@meridian/shared/src/retirement/testFixtures.js";
 import type { Db } from "../index.js";
 import { claimNextJob, completeJob } from "../services/jobs.js";
 import { beginSimRun, completeSimRun, reportSimProgress, storedPercentilePaths, type PlannerPathEngine, type SimRunResult } from "../services/retirementRuns.js";
+import { beginStudy, completeStudy, reportStudyProgress } from "../services/retirementStudies.js";
 
 /**
  * The fake engine of the planner's lifecycle cases (docs/design/phase-4/inputs-and-data.md §7.0):
@@ -131,4 +132,86 @@ export async function drainFakeRuns(db: Db, o: { keep?: number } = {}): Promise<
     }
     await completeJob(db, job.id);
   }
+}
+
+// ---- Studies (Phase 5) ----
+
+const studyScore: StudyScore = {
+  paths: 10,
+  successPaths: 8,
+  afterTaxReal: { p10: "0", p50: "300", mean: "400" },
+  freeMean: "200",
+  deferredMean: "235",
+  lifetimeIncomeMean: "900",
+  federalTaxMean: "40",
+  chargesMean: "3",
+  irmaaMean: "1",
+  socialSecurityMean: "100",
+};
+/** The choice each fake result offers to `applyStudy`; sensitivity has none. */
+export const FAKE_STUDY_CHOICE: Readonly<Record<Exclude<StudyKind, "sensitivity">, string>> = {
+  withdrawal_order: "fill-1",
+  roth_conversion: "convert-1",
+  claiming: "late",
+  safe_spending: "answer",
+  earliest_retirement: "a58",
+};
+
+/** A small finished answer of each kind: what the services store and `applyStudy` reads, not what an engine would find. */
+export function fakeStudyResult(kind: StudyKind): StudyResult {
+  const shared = { schemaVersion: 1 as const, kind, heirTaxBp: 2200, digest: "0123abcd", candidates: [], reasons: [], notes: [] };
+  const scored = { status: "scored" as const, stage: "final" as const, score: studyScore, eligible: true, tied: false };
+  const compared = (naive: StudyResult["candidates"][number]["label"], key: string, label: StudyResult["candidates"][number]["label"]): StudyResult => ({
+    ...shared,
+    candidates: [
+      { key: "naive", label: naive, ...scored },
+      { key, label, ...scored },
+      { key: "refused", label, status: "invalid", eligible: false, tied: false },
+    ],
+    winnerKey: key,
+    naiveKey: "naive",
+    verdict: "beats_naive",
+  });
+  switch (kind) {
+    case "withdrawal_order":
+      return compared({ type: "order", order: { kind: "default", cashReserveCents: "0" } }, FAKE_STUDY_CHOICE[kind], { type: "order", order: { kind: "bracket_fill", bracket: 1, cashReserveCents: "0" } });
+    case "roth_conversion":
+      return compared({ type: "no_conversions" }, FAKE_STUDY_CHOICE[kind], { type: "conversions", rule: { kind: "fill", bracket: 1, underAcaLimit: false, shareBp: 10000, window: {} } });
+    case "claiming":
+      return compared({ type: "claiming", ages: [{ personId: "p1", years: 67, months: 0 }] }, FAKE_STUDY_CHOICE[kind], { type: "claiming", ages: [{ personId: "p1", years: 70, months: 0 }] });
+    case "safe_spending":
+      return {
+        ...shared,
+        answer: { kind, outcome: "found", targetBp: 9000, needPaths: 9, planAnnualCents: "8000000", annualCents: "8430000", essentialAnnualCents: "5000000", probes: [], nonMonotone: false },
+      };
+    case "earliest_retirement":
+      return {
+        ...shared,
+        answer: {
+          kind,
+          outcome: "age",
+          who: "p1",
+          targetBp: 9000,
+          answerKey: FAKE_STUDY_CHOICE[kind],
+          options: [{ key: FAKE_STUDY_CHOICE[kind], now: false, ages: [{ personId: "p1", age: 58 }], status: "scored", paths: 10, successPaths: 9, tooClose: false }],
+          nonMonotone: false,
+        },
+      };
+    case "sensitivity":
+      return { ...shared, answer: { kind, rows: [{ change: "plan", status: "scored", paths: 10, successPaths: 8 }] } };
+  }
+}
+
+/** Claims the next job, which must be the study's, and finishes the study with `result` as the worker would. */
+export async function finishFakeStudy(db: Db, studyId: string, result: StudyResult, o: { engineVersion?: string } = {}): Promise<boolean> {
+  const job = await claimNextJob(db, "fake-worker");
+  if (job?.payload["studyId"] !== studyId) throw new Error(`the next job is not study ${studyId}`);
+  const begun = await beginStudy(db, studyId, { engineVersion: o.engineVersion ?? FAKE_ENGINE_VERSION });
+  let written = false;
+  if (!begun.skipped) {
+    await reportStudyProgress(db, studyId, { donePaths: 20, totalPaths: 20, stage: "final" });
+    written = await completeStudy(db, studyId, result, { paths: 20, elapsedMs: 1234 });
+  }
+  await completeJob(db, job.id);
+  return written;
 }

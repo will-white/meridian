@@ -45,7 +45,7 @@ import { decodeI16le, decodeI64le, type SimInput } from "@meridian/shared";
 import type { WorkerConfig } from "../env.js";
 import { drainQueue, startRunner, STOP_WAIT_MS, sweepStaleJobs } from "../runner.js";
 import type { JobContext, SimEngine } from "./context.js";
-import { PROGRESS_INTERVAL_MS } from "./retirementSimulate.js";
+import { PROGRESS_INTERVAL_MS } from "./retirementWork.js";
 
 /**
  * Inputs-and-data §7 worker case 38: the `retirement.simulate` job through the runner's
@@ -477,12 +477,12 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate with a fake engine (inp
       await db.update(job).set({ status: "running", attempts: 2, startedAt: sql`now() - interval '31 minutes'`, lockedBy: "dead-worker" }).where(eq(job.id, jobId));
       await db.update(simRun).set({ status: "running", startedAt: sql`now() - interval '31 minutes'`, progressAt: sql`now() - interval '30 minutes'` }).where(eq(simRun.id, runId));
       logs.length = 0;
-      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 1, orphanedRuns: 1 });
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 1, orphanedRuns: 1, orphanedStudies: 0 });
       expect((await jobRow(jobId)).status).toBe("failed");
       expect(await runRow(runId)).toMatchObject({ status: "failed", errorCode: "worker_crashed" });
       expect(logs.some((l) => l.includes(`retirement run(s) failed: their job failed while they were active (${runId})`))).toBe(true);
       // Nothing is left for a second sweep, and a run whose job is only requeued is left alone.
-      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0 });
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0, orphanedStudies: 0 });
       expect(await requeueStaleJobs(db, 30)).toEqual({ requeued: 0, failed: 0 });
     });
 
@@ -497,9 +497,9 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate with a fake engine (inp
       };
       // Still writing progress 110 seconds ago: left alone.
       await silentFor(110);
-      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0 });
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 0, orphanedRuns: 0, orphanedStudies: 0 });
       await silentFor(121);
-      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 1, failed: 0, orphanedRuns: 0 });
+      expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 1, failed: 0, orphanedRuns: 0, orphanedStudies: 0 });
       expect(await jobRow(jobId)).toMatchObject({ status: "queued", attempts: 1, lockedBy: null });
       expect(await drain(ctxOf(fakeSim()))).toMatchObject([{ runId, outcome: "done" }]);
       expect(await jobRow(jobId)).toMatchObject({ status: "done", attempts: 2 });
@@ -513,7 +513,7 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate with a fake engine (inp
         if (cancelled) await requestCancel(db, runId, q);
         await db.update(job).set({ attempts: 2, startedAt: sql`now() - interval '3 minutes'` }).where(eq(job.id, jobId));
         await db.update(simRun).set({ progressAt: sql`now() - interval '3 minutes'` }).where(eq(simRun.id, runId));
-        expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 1, orphanedRuns: cancelled ? 0 : 1 });
+        expect(await sweepStaleJobs(ctxOf(fakeSim()))).toEqual({ requeued: 0, failed: 1, orphanedRuns: cancelled ? 0 : 1, orphanedStudies: 0 });
         expect(await jobRow(jobId)).toMatchObject({ status: "failed" });
         expect(await runRow(runId)).toMatchObject(cancelled ? { status: "cancelled", errorCode: null } : { status: "failed", errorCode: "worker_crashed" });
       }

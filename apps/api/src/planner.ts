@@ -1,20 +1,16 @@
 import {
   CONSERVATIVE_GEOMETRIC_MEANS_BP,
-  DATA_VERSION,
-  ENGINE_VERSION,
-  TAX_DATA_FIRST_YEAR,
   US_SERIES,
   buildRulesView,
-  contributionLimit,
   detExp,
   estimateLogMoments,
   federalTaxPreview,
   fullRetirementAgeTable,
   listTaxRuleSets,
   ratioToBp,
+  realPlannerEnv,
   simulatePath,
   socialSecurityPreviewView,
-  validateInput,
   type ReturnSeries,
 } from "@meridian/retirement";
 import type { PlannerPathEngine } from "@meridian/db";
@@ -57,18 +53,6 @@ declare module "fastify" {
   interface FastifyInstance {
     planner: Planner;
   }
-}
-
-/** The real environment from the engine (the one plannerEnv.test.ts in the engine runs the fixture through). */
-export function realPlannerEnv(): PlannerEnv {
-  return {
-    engineVersion: ENGINE_VERSION,
-    dataVersion: DATA_VERSION,
-    ruleSets: listTaxRuleSets().map((r) => r.id),
-    minStartYear: TAX_DATA_FIRST_YEAR,
-    contributionLimit: (year, age, kind) => contributionLimit(year, age, kind),
-    validateInput,
-  };
 }
 
 /** The labels strategies-outputs-web §5.4 gives the two parametric presets. */

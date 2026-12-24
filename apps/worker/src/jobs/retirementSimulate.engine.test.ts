@@ -127,13 +127,13 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate on the real engine (sea
     expect(ran.status, ran.stderr).toBe(0);
     expect(JSON.parse(ran.stdout)).toEqual({
       entry: threadEntry.href,
-      config: { threads: 2, threadEntry: threadEntry.href, runMaxMs: 900_000, keepRuns: 20 },
+      config: { threads: 2, threadEntry: threadEntry.href, runMaxMs: 900_000, studyMaxMs: 900_000, keepRuns: 20 },
       notes: [],
-      line: `retirement simulations run on 2 threads from ${threadEntry.href}, stop after 900000 ms, keep 20 finished runs per scenario`,
+      line: `retirement simulations run on 2 threads from ${threadEntry.href}, stop after 900000 ms (a study after 900000 ms), keep 20 finished runs per scenario`,
     });
   });
 
-  it("one run of the fixture inline through the job: 10,000 paths, the five series, the seven stored tables checked against them", async () => {
+  it("one run of the fixture inline through the job: 10,000 paths, the six series, the seven stored tables checked against them", async () => {
     // No `sim` and no thread entry in the config: the real engine, inline.
     const { runId, outcome } = await runThroughJob({ db, config, client: {}, now: () => new Date(), log });
     expect(outcome).toMatchObject({ runId, outcome: "done", paths: 10_000, threads: 0 });
@@ -144,7 +144,7 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate on the real engine (sea
 
     const endings = decodeI64le(inline.series.get("ending_real_cents")!);
     const depletion = decodeI16le(inline.series.get("depletion_year")!);
-    expect([...inline.series.keys()].sort()).toEqual(["depletion_year", "ending_deferred_real_cents", "ending_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
+    expect([...inline.series.keys()].sort()).toEqual(["depletion_year", "ending_deferred_real_cents", "ending_real_cents", "lifetime_charges_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
     for (const data of inline.series.values()) expect(data.byteLength).toBeGreaterThanOrEqual(20_000);
     expect(endings).toHaveLength(10_000);
     expect(depletion).toHaveLength(10_000);
@@ -173,7 +173,7 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.simulate on the real engine (sea
   it("the same run on 2 threads from the bundled thread entry stores the same series, summary, fan and tables as inline", async () => {
     expect(inline, "the inline run ran first").toBeDefined();
     const settings = loadRetirementConfig({ RETIREMENT_THREADS: "2" }, { threadEntry });
-    expect(settings).toEqual({ config: { threads: 2, threadEntry, runMaxMs: 900_000, keepRuns: 20 }, notes: [] });
+    expect(settings).toEqual({ config: { threads: 2, threadEntry, runMaxMs: 900_000, studyMaxMs: 900_000, keepRuns: 20 }, notes: [] });
     const { runId, outcome } = await runThroughJob({ db, config: { ...config, retirement: settings.config }, client: {}, now: () => new Date(), log });
     expect(outcome).toMatchObject({ runId, outcome: "done", paths: 10_000, threads: 2 });
     const threaded = await stored(runId);

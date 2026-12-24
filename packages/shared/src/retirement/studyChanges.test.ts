@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { hashableInput } from "./freeze.js";
 import { resolvePlan } from "./resolve.js";
 import { defaultRunSettings } from "./settings.js";
-import type { CandidateLabel } from "./studies.js";
-import { candidateChange, createStudyResolver, retirementPatch, spendingPatch } from "./studyChanges.js";
+import type { CandidateLabel, StudyResult } from "./studies.js";
+import { candidateChange, chosenChange, createStudyResolver, retirementPatch, SAFE_SPENDING_KEY, spendingPatch } from "./studyChanges.js";
 import { fixtureResolveArgs, fixtureResolveContext } from "./testFixtures.js";
 
 // The fixture: plan from 2026-10; Alex (p1) born June 1975, retires at 60; Sam (p2) born September 1977, at 62.
@@ -78,5 +78,36 @@ describe("what a study's choice changes", () => {
     const { input, issues } = createStudyResolver(source({ people: { p1: { retirementAge: "soon" } } }), env)({ state: "TX" });
     expect(input).toBeUndefined();
     expect(issues.map((i) => i.code)).toEqual(["override_invalid"]);
+  });
+});
+
+describe("chosenChange: what route 30 saves", () => {
+  const { doc, settings } = fixtureResolveArgs();
+  const plan = { doc: doc as never, settings, startMonth: "2026-10" };
+  const result = (r: object) => ({ schemaVersion: 1, heirTaxBp: 2200, digest: "0", candidates: [], reasons: [], notes: [], ...r }) as unknown as StudyResult;
+
+  it("a scored candidate's change; an invalid candidate, or a key the study lacks, is no choice", () => {
+    const candidates = [
+      { key: "late", label: { type: "claiming", ages: [{ personId: "p1", years: 70, months: 0 }] }, status: "scored" },
+      { key: "bad", label: { type: "schedule" }, status: "invalid" },
+    ];
+    const r = result({ kind: "claiming", candidates });
+    expect(chosenChange(r, "late", plan)).toEqual({ patch: { socialSecurity: { p1: { claimAge: { years: 70, months: 0 } } } }, settings });
+    expect(chosenChange(r, "bad", plan)).toBeUndefined();
+    expect(chosenChange(r, SAFE_SPENDING_KEY, plan)).toBeUndefined();
+  });
+
+  it("the safe amount under its own key, when one was found", () => {
+    const answer = { kind: "safe_spending", outcome: "found", annualCents: "8430000", essentialAnnualCents: "5000000" };
+    expect(chosenChange(result({ kind: "safe_spending", answer }), SAFE_SPENDING_KEY, plan)).toEqual({ patch: spendingPatch("8430000", "5000000"), settings });
+    expect(chosenChange(result({ kind: "safe_spending", answer }), "other", plan)).toBeUndefined();
+    expect(chosenChange(result({ kind: "safe_spending", answer: { kind: "safe_spending", outcome: "none" } }), SAFE_SPENDING_KEY, plan)).toBeUndefined();
+  });
+
+  it("a scored retirement age", () => {
+    const options = [{ key: "a58", status: "scored", now: false, ages: [{ personId: "p1", age: 58 }] }, { key: "a57", status: "invalid", now: false, ages: [{ personId: "p1", age: 57 }] }];
+    const r = result({ kind: "earliest_retirement", answer: { kind: "earliest_retirement", options } });
+    expect(chosenChange(r, "a58", plan)).toEqual({ patch: { people: { p1: { retirementAge: 58, retirementMonth: null } } }, settings });
+    expect(chosenChange(r, "a57", plan)).toBeUndefined();
   });
 });

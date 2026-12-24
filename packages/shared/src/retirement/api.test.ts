@@ -5,6 +5,8 @@ import { z } from "zod";
 import { looseWireFields } from "../wire.js";
 import * as apiContracts from "./api.js";
 import {
+  CompareQuery,
+  CompareRunsBody,
   CreateScenarioBody,
   ProfileResponse,
   PutProfileBody,
@@ -17,6 +19,8 @@ import {
   RunRequestBody,
   ScenarioInputResponse,
   SimRunDetail,
+  StudyListQuery,
+  StudyRequestBody,
   UpdateRunBody,
   UpdateScenarioBody,
 } from "./api.js";
@@ -63,17 +67,27 @@ const runView = {
 };
 
 describe("the planner's routes (inputs-and-data §4.7, tax-rmd-ss §4.4, seams C42)", () => {
-  it("24 routes in the designs' numbering under /api/retirement", () => {
+  it("32 routes in the designs' numbering under /api/retirement", () => {
     expect(RETIREMENT_API_PREFIX).toBe("/api/retirement");
-    expect(RETIREMENT_ROUTES.map((r) => r.n)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    expect(RETIREMENT_ROUTES.map((r) => r.n)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
     const keys = RETIREMENT_ROUTES.map((r) => `${r.method} ${r.path}`);
-    expect(new Set(keys).size).toBe(24);
-    expect(keys.slice(21)).toEqual(["GET /rules", "POST /tax-preview", "POST /social-security-preview"]);
+    expect(new Set(keys).size).toBe(32);
+    expect(keys.slice(21, 24)).toEqual(["GET /rules", "POST /tax-preview", "POST /social-security-preview"]);
+    expect(keys.slice(24)).toEqual([
+      "POST /scenarios/:id/studies",
+      "GET /studies",
+      "GET /studies/:id",
+      "POST /studies/:id/cancel",
+      "DELETE /studies/:id",
+      "POST /studies/:id/apply",
+      "GET /compare",
+      "POST /compare/runs",
+    ]);
   });
 
   it("the viewer matrix: reads and the two previews are open to viewers, every other mutation is owner-only", () => {
     const owner = RETIREMENT_ROUTES.filter((r) => r.role === "owner").map((r) => r.n);
-    expect(owner).toEqual([3, 4, 6, 8, 10, 11, 12, 14, 19, 20, 21]);
+    expect(owner).toEqual([3, 4, 6, 8, 10, 11, 12, 14, 19, 20, 21, 25, 28, 29, 30, 32]);
     for (const route of RETIREMENT_ROUTES) {
       if (route.method === "GET") expect(route.role, `${route.n}`).toBe("any");
     }
@@ -109,8 +123,8 @@ describe("the planner's routes (inputs-and-data §4.7, tax-rmd-ss §4.4, seams C
       if (!used.has(value)) offenders.push(`${name}: not in RETIREMENT_ROUTES`);
     }
     expect(offenders).toEqual([]);
-    // 11 in api.ts (routes 2 to 21) and the two preview requests in tax.ts.
-    expect(count).toBe(13);
+    // 11 in api.ts for routes 2 to 21, 5 for routes 25 to 32, and the two preview requests in tax.ts.
+    expect(count).toBe(18);
   });
 
   it("strict request bodies: a valid body with one unknown key is refused", () => {
@@ -125,6 +139,9 @@ describe("the planner's routes (inputs-and-data §4.7, tax-rmd-ss §4.4, seams C
       20: {},
       23: { year: 2026, filingStatus: "single", ages: [40] },
       24: { people: [{ birthYear: 1975, birthMonth: 6, monthlyAtFraCents: "280000", asOfYear: 2026, claimAgeMonths: 804 }], startYear: 2026 },
+      25: { kind: "claiming", params: {} },
+      30: { candidateKey: "answer", name: "Safe spending" },
+      32: { scenarioIds: [RUN, IDS.scenario] },
     };
     const withBody = RETIREMENT_ROUTES.filter((r) => r.body !== undefined);
     expect(withBody.map((r) => r.n)).toEqual(Object.keys(valid).map(Number));
@@ -137,6 +154,32 @@ describe("the planner's routes (inputs-and-data §4.7, tax-rmd-ss §4.4, seams C
 });
 
 describe("request contracts", () => {
+  it("route 25: a question of any kind with its own options and defaults, and no other kind's", () => {
+    expect(StudyRequestBody.parse({ kind: "claiming", params: {} })).toEqual({ kind: "claiming", params: { objective: "success" }, refresh: true, force: false });
+    expect(StudyRequestBody.parse({ kind: "earliest_retirement", params: { who: "p2", targetBp: 8000 }, force: true, today: "2026-10-14" })).toEqual({
+      kind: "earliest_retirement",
+      params: { who: "p2", targetBp: 8000 },
+      refresh: true,
+      force: true,
+      today: "2026-10-14",
+    });
+    expect(ok(StudyRequestBody, { kind: "withdrawal_order", params: { targetBp: 9000 } })).toBe(false);
+    expect(ok(StudyRequestBody, { kind: "safe_spending", params: { targetBp: 9901 } })).toBe(false);
+    expect(ok(StudyRequestBody, { kind: "luck", params: {} })).toBe(false);
+  });
+
+  it("route 26: at most 50; routes 31 and 32: two to four scenarios", () => {
+    expect(StudyListQuery.parse({})).toEqual({ limit: 20 });
+    expect(ok(StudyListQuery, { limit: "51" })).toBe(false);
+    const ids = [1, 2, 3, 4, 5].map((n) => `d0000000-0000-4000-8000-00000000000${n}`);
+    expect(CompareQuery.parse({ scenarios: ids.slice(0, 2).join(",") })).toEqual({ scenarios: ids.slice(0, 2) });
+    for (const scenarios of [ids.slice(0, 1), ids]) {
+      expect(ok(CompareQuery, { scenarios: scenarios.join(",") })).toBe(false);
+      expect(ok(CompareRunsBody, { scenarioIds: scenarios })).toBe(false);
+    }
+    expect(ok(CompareQuery, { scenarios: `${ids[0]},x` })).toBe(false);
+  });
+
   it("route 3: the fixture document with expectedRevision 0 creates the profile", () => {
     const body = PutProfileBody.parse({ doc: fixtureProfileDoc(), expectedRevision: 0, today: "2026-10-14" });
     expect(body.expectedRevision).toBe(0);
