@@ -317,6 +317,81 @@ describe.skipIf(!TEST_DATABASE_URL)("studies (optimizers.md §6 to §8)", () => 
       await t.db.delete(planStudy);
       await t.db.delete(scenario).where(inArray(scenario.id, [from.id, saved.id]));
     });
+
+    it("notes, a new name and an edit that was undone leave a study's choice free to save; a moved balance is not an edit", async () => {
+      const from = await createScenario(t.db, { name: "Renamed later" }, q, ctx());
+      const studyId = await finished(CLAIMING, { scenarioId: from.id });
+      const made: string[] = [from.id];
+      const save = async (name: string) => {
+        const { id } = await applyStudy(t.db, studyId, { candidateKey: "late", name }, q, ctx());
+        made.push(id);
+      };
+      const edit = async (change: Parameters<typeof updateScenario>[2]) => updateScenario(t.db, from.id, change, q, ctx());
+      const revision = async () => (await loadScenario(t.db, from.id)).revision;
+      await edit({ expectedRevision: await revision(), notes: "Only a note" });
+      await save("After the note");
+      await edit({ expectedRevision: await revision(), name: "Renamed" });
+      await save("After the rename");
+      await edit({ expectedRevision: await revision(), settings: { ...defaultRunSettings(), seed: 5 } });
+      await expect(save("Edited")).rejects.toMatchObject({ code: "study_stale" });
+      await edit({ expectedRevision: await revision(), settings: defaultRunSettings() });
+      expect((await getStudy(t.db, studyId, q)).current).toBe(true);
+      await save("After the undo");
+      // The profile saved again with another value and back: its revision moves, its content does not.
+      const profile = async (over: Partial<RetirementProfileDoc>) =>
+        putProfile(t.db, { ...q, doc: { ...doc, ...over }, expectedRevision: (await requireProfile(t.db)).row.revision }, ctx());
+      await profile({ state: doc.state === "CO" ? "TX" : "CO" });
+      await expect(save("Moved house")).rejects.toMatchObject({ code: "study_stale" });
+      await profile({});
+      await save("Back home");
+      // One more dollar in Savings: the study is out of date, but nobody edited the plan.
+      await t.db.update(balanceSnapshot).set({ balanceCents: 2000100n }).where(eq(balanceSnapshot.accountId, seed.accounts.S));
+      const asked = await requestStudy(t.db, { ...q, scenarioId: from.id, question: CLAIMING }, ctx());
+      await cancelStudy(t.db, asked.study.id);
+      expect((await getStudy(t.db, studyId, q)).current).toBe(false);
+      await save("A dollar later");
+      await t.db.update(balanceSnapshot).set({ balanceCents: 2000000n }).where(eq(balanceSnapshot.accountId, seed.accounts.S));
+      const back = await requestStudy(t.db, { ...q, scenarioId: from.id, question: CLAIMING }, ctx());
+      if (back.created) await cancelStudy(t.db, back.study.id);
+      await t.db.delete(planStudy);
+      await t.db.delete(scenario).where(inArray(scenario.id, made));
+    });
+
+    it("a choice about someone who left the plan, or who claims already, is refused in words, accepted as stale or not", async () => {
+      const couple = structuredClone(doc);
+      couple.people.p2 = { ...structuredClone(doc.people.p1), name: "Sam" };
+      const solo = structuredClone(doc);
+      delete solo.people.p2;
+      delete solo.socialSecurity.p2;
+      couple.socialSecurity.p2 = structuredClone(doc.socialSecurity.p1);
+      const from = await createScenario(t.db, { name: "Couple", doc: couple, profileRevision: (await requireProfile(t.db)).row.revision }, q, ctx());
+      const claimBoth = fakeStudyResult("claiming");
+      for (const c of claimBoth.candidates) if (c.label.type === "claiming") c.label.ages = [...c.label.ages, { personId: "p2", years: 70, months: 0 }];
+      const claiming = (await ask(CLAIMING, { scenarioId: from.id, force: true })).study.id;
+      expect(await finishFakeStudy(t.db, claiming, claimBoth)).toBe(true);
+      const retireBoth = fakeStudyResult("earliest_retirement");
+      if (retireBoth.answer?.kind !== "earliest_retirement") throw new Error("not a retirement answer");
+      for (const o of retireBoth.answer.options) o.ages = [...o.ages, { personId: "p2", age: 60 }];
+      const retiring = (await ask(QUESTIONS.earliest_retirement, { scenarioId: from.id, force: true })).study.id;
+      expect(await finishFakeStudy(t.db, retiring, retireBoth)).toBe(true);
+
+      const refused = async (id: string, candidateKey: string, message: string) => {
+        for (const acceptStale of [false, true]) {
+          await expect(applyStudy(t.db, id, { candidateKey, name: "Never", acceptStale }, q, ctx())).rejects.toMatchObject({ status: 409, code: "choice_not_applicable", message });
+        }
+      };
+      const receiving = structuredClone(couple);
+      receiving.socialSecurity.p2 = { mode: "receiving", monthlyCents: "200000", asOfYear: 2026, startedMonth: "2025-01" };
+      const set = async (next: RetirementProfileDoc) =>
+        updateScenario(t.db, from.id, { expectedRevision: (await loadScenario(t.db, from.id)).revision, doc: next, profileRevision: (await requireProfile(t.db)).row.revision }, q, ctx());
+      await set(receiving);
+      await refused(claiming, FAKE_STUDY_CHOICE.claiming, "Sam has no claiming age to choose in this plan any more; run the study again");
+      await set(solo);
+      await refused(claiming, FAKE_STUDY_CHOICE.claiming, "Sam is no longer in this plan; run the study again");
+      await refused(retiring, FAKE_STUDY_CHOICE.earliest_retirement, "Sam is no longer in this plan; run the study again");
+      await t.db.delete(planStudy);
+      await t.db.delete(scenario).where(eq(scenario.id, from.id));
+    });
   });
 
   describe("requestComparisonRuns (route 32)", () => {

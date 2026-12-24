@@ -75,6 +75,22 @@ export function chosenChange(result: StudyResult, key: string, plan: { doc: Reti
   return candidate === undefined ? undefined : candidateChange(candidate.label, settings);
 }
 
+/** A person a choice speaks of whom it no longer fits: gone from the plan, or without a claiming age to choose. */
+export interface ChoiceConflict {
+  readonly personId: PersonId;
+  readonly reason: "no_person" | "no_claim_age";
+}
+
+/** The first person the choice `key` cannot be applied to in the plan's effective document `doc`; undefined when it fits. Ask it before `chosenChange`. */
+export function choiceConflict(result: StudyResult, key: string, doc: Pick<RetirementProfileDoc, "people" | "socialSecurity">): ChoiceConflict | undefined {
+  const label = result.candidates.find((c) => c.key === key)?.label;
+  const claims = label?.type === "claiming" ? label.ages : [];
+  const retires = result.answer?.kind === "earliest_retirement" ? (result.answer.options.find((o) => o.key === key)?.ages ?? []) : [];
+  for (const { personId } of [...claims, ...retires]) if (doc.people[personId] === undefined) return { personId, reason: "no_person" };
+  for (const { personId } of claims) if (doc.socialSecurity[personId]?.mode !== "estimate") return { personId, reason: "no_claim_age" };
+  return undefined;
+}
+
 /**
  * Resolves the study's scenario again with a change on top (F7). The change goes over the
  * scenario's effective document, and what comes out is stated as overrides of the profile: the same

@@ -3,7 +3,7 @@ import { hashableInput } from "./freeze.js";
 import { resolvePlan } from "./resolve.js";
 import { defaultRunSettings } from "./settings.js";
 import type { CandidateLabel, StudyResult } from "./studies.js";
-import { candidateChange, chosenChange, createStudyResolver, retirementPatch, SAFE_SPENDING_KEY, spendingPatch } from "./studyChanges.js";
+import { candidateChange, choiceConflict, chosenChange, createStudyResolver, retirementPatch, SAFE_SPENDING_KEY, spendingPatch } from "./studyChanges.js";
 import { fixtureResolveArgs, fixtureResolveContext } from "./testFixtures.js";
 
 // The fixture: plan from 2026-10; Alex (p1) born June 1975, retires at 60; Sam (p2) born September 1977, at 62.
@@ -109,5 +109,22 @@ describe("chosenChange: what route 30 saves", () => {
     const r = result({ kind: "earliest_retirement", answer: { kind: "earliest_retirement", options } });
     expect(chosenChange(r, "a58", plan)).toEqual({ patch: { people: { p1: { retirementAge: 58, retirementMonth: null } } }, settings });
     expect(chosenChange(r, "a57", plan)).toBeUndefined();
+  });
+
+  it("a choice about someone who is gone, or has no claiming age to choose, is named before it is made", () => {
+    const ages = [{ personId: "p1", years: 70, months: 0 }, { personId: "p2", years: 67, months: 0 }];
+    const claiming = result({ kind: "claiming", candidates: [{ key: "late", label: { type: "claiming", ages }, status: "scored" }] });
+    const options = [{ key: "a58", status: "scored", now: false, ages: [{ personId: "p1", age: 58 }, { personId: "p2", age: 56 }] }];
+    const retiring = result({ kind: "earliest_retirement", answer: { kind: "earliest_retirement", options } });
+    const estimate = { mode: "estimate", monthlyAtFraCents: "200000", asOfYear: 2026, claimAge: { years: 67, months: 0 } };
+    const people = (doc as { people: { p1: unknown; p2: unknown } }).people;
+    const both = { people, socialSecurity: { p1: estimate, p2: estimate } } as never;
+    const alone = { people: { p1: people.p1 }, socialSecurity: { p1: estimate } } as never;
+    const claimed = { people, socialSecurity: { p1: estimate, p2: { mode: "receiving", monthlyCents: "150000", asOfYear: 2026, startedMonth: "2025-01" } } } as never;
+    expect([choiceConflict(claiming, "late", both), choiceConflict(retiring, "a58", both), choiceConflict(retiring, "a58", claimed)]).toEqual([undefined, undefined, undefined]);
+    expect(choiceConflict(claiming, "late", alone)).toEqual({ personId: "p2", reason: "no_person" });
+    expect(choiceConflict(retiring, "a58", alone)).toEqual({ personId: "p2", reason: "no_person" });
+    expect(choiceConflict(claiming, "late", claimed)).toEqual({ personId: "p2", reason: "no_claim_age" });
+    expect(choiceConflict(claiming, "unknown", alone)).toBeUndefined();
   });
 });

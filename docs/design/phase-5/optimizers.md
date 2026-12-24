@@ -162,7 +162,7 @@ RMDs have left before the tiers in every policy.
 h(x) = top − TO.ORD_TAXABLE + TO.UNUSED_DEDUCTION    with x dollars from the pre-tax accounts and nothing else
 ```
 
-`h(0) ≤ 0`: `X = 0`. Otherwise start at `x = h(0)` and take at most three secant steps (slope below 0.2 is taken as 1; `x` clamped to the tier), stopping at `|h| ≤ 1`. The slope is above 1 only where more income makes more of the benefits taxable. These calls count in the planner's `p.calls`, so the solver keeps the rest of the 24. Later taxable sales can make a little more of the benefits taxable, so the bracket can be passed slightly; the bracket is a target of the order, not a promise. `ASSESS_MAX_CALLS` stays 24 (built: 48, see `docs/phase-5-plan.md` §7, A4; most seen in the prototype: 10 for `default`, 3 more for `bracket_fill`; with the cliff search see charges.md §7.2 for when to raise it).
+`h(0) ≤ 0`: `X = 0`. Otherwise start at `x = h(0)` and take at most three secant steps (slope below 0.2 is taken as 1; `x` clamped to the tier), stopping at `|h| ≤ 1`. The slope is above 1 only where more income makes more of the benefits taxable. These calls count in the planner's `p.calls`, so the solver keeps the rest of the 24. Later taxable sales can make a little more of the benefits taxable, so the bracket can be passed slightly; the bracket is a target of the order, not a promise. `ASSESS_MAX_CALLS` stays 24 (built: 48, since the fix round 100, see `docs/phase-5-plan.md` §7; most seen in the prototype: 10 for `default`, 3 more for `bracket_fill`; with the cliff search see charges.md §7.2 for when to raise it).
 
 Both policies reuse `planWithdrawalsWith` and so the cliff search and the boolean return of charges.md §7.
 
@@ -402,7 +402,7 @@ The runner is serial, so a sync waits while a study runs. That is accepted for r
 
 A new attempt after a crash starts from the beginning. No partial results are kept.
 
-`applyStudy(studyId, candidateKey, name)`: only for a scored candidate of a `done` study. It creates a scenario with `createScenario`: the study scenario's **current** effective document and settings with the candidate's change on top (settings for orders and conversions; `claimAge`, `retirementAge` or a manual `spending.base` for the others), audited as a scenario creation with the study id in the notes line. If the scenario's revision has changed since the study: `409 study_stale` unless `acceptStale: true`.
+`applyStudy(studyId, candidateKey, name)`: only for a scored candidate of a `done` study. It creates a scenario with `createScenario`: the study scenario's **current** effective document and settings with the candidate's change on top (settings for orders and conversions; `claimAge`, `retirementAge` or a manual `spending.base` for the others), audited as a scenario creation with the study id in the notes line. If the scenario's revision has changed since the study: `409 study_stale` unless `acceptStale: true`. (Built: by content, not revision, so a note, a new name or an edit that was undone does not count; and `409 choice_not_applicable`, `acceptStale` or not, when the choice names a person who left the plan or has no claiming age any more.)
 
 ## 8. API
 

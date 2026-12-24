@@ -1,7 +1,10 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
+  canonicalJson,
+  choiceConflict,
   chosenChange,
   effectiveProfileDoc,
+  freezeInput,
   mergePatch,
   sanitizeText,
   StudyInput,
@@ -425,9 +428,29 @@ export interface ApplyStudyInput {
 }
 
 /**
+ * Whether the plan was edited since the study in a way its answer can depend on: the scenario's
+ * document or settings differ, and with the study's own balances the same question would no longer
+ * hash the same. Notes, names, an edit that was undone and balances that moved are no such edit.
+ */
+async function editedSince(study: { studyHash: string }, input: StudyInput, profile: StoredProfile, sc: ScenarioRow, q: PlannerQuery): Promise<boolean> {
+  const { source } = input;
+  const now = { doc: profile.doc, overrides: scenarioOverrides(sc), settings: scenarioSettings(sc) };
+  const content = (s: Pick<StudyInput["source"], "doc" | "overrides" | "settings">) => {
+    const effective = effectiveProfileDoc(s.doc, s.overrides);
+    return effective.ok ? canonicalJson({ doc: effective.doc, settings: s.settings }) : null;
+  };
+  const before = content(source);
+  if (before !== null && before === content(now)) return false;
+  const { engineVersion: _engineVersion, ...facts } = q.env;
+  const { baseline, today, meta } = source;
+  const frozen = await freezeInput({ ...now, baseline }, { ...facts, today, meta });
+  return frozen.input === undefined || (await studyHash({ ...input, base: frozen.input, source: { ...source, ...now } })) !== study.studyHash;
+}
+
+/**
  * Route 30: a new scenario from the study's scenario as it is now with the choice on top, made of
  * the same change the study scored (`chosenChange`). Balances that moved since do not count as an
- * edit: every plan moves with them.
+ * edit: every plan moves with them. A choice about a person it no longer fits is refused in any case.
  */
 export async function applyStudy(db: DbOrTx, studyId: string, input: ApplyStudyInput, q: PlannerQuery, audit: AuditContext): Promise<ScenarioView> {
   checkToday(q.today);
@@ -437,13 +460,22 @@ export async function applyStudy(db: DbOrTx, studyId: string, input: ApplyStudyI
     if (study === undefined) throw notFound();
     if (study.status !== "done") throw new PlanError(409, "study_not_done", `That study is ${study.status}; its answer exists once it is done`);
     const sc = await loadScenario(tx, study.scenarioId, { lock: true });
-    if (!input.acceptStale && (sc.revision !== study.scenarioRevision || profile.row.revision !== study.profileRevision)) {
-      throw new PlanError(409, "study_stale", "The plan was edited since this study ran; run it again, or apply its answer to the plan as it is now");
-    }
     const effective = effectiveProfileDoc(profile.doc, scenarioOverrides(sc));
     if (!effective.ok) throw new PlanError(409, "plan_incomplete", `The scenario's changes no longer fit the profile at ${effective.path}: ${effective.message}`);
-    const { base } = StudyInput.parse(study.input);
-    const change = chosenChange(StudyResult.parse(study.result), input.candidateKey, { doc: effective.doc, settings: scenarioSettings(sc), startMonth: base.plan.startMonth });
+    const asked = StudyInput.parse(study.input);
+    const { base, source } = asked;
+    const result = StudyResult.parse(study.result);
+    const conflict = choiceConflict(result, input.candidateKey, effective.doc);
+    if (conflict !== undefined) {
+      const studied = effectiveProfileDoc(source.doc, source.overrides);
+      const people = { ...(studied.ok ? studied.doc.people : {}), ...effective.doc.people };
+      const name = people[conflict.personId]?.name ?? "Someone in that choice";
+      throw new PlanError(409, "choice_not_applicable", conflict.reason === "no_person" ? `${name} is no longer in this plan; run the study again` : `${name} has no claiming age to choose in this plan any more; run the study again`);
+    }
+    if (!input.acceptStale && (await editedSince(study, asked, profile, sc, q))) {
+      throw new PlanError(409, "study_stale", "The plan was edited since this study ran; run it again, or apply its answer to the plan as it is now");
+    }
+    const change = chosenChange(result, input.candidateKey, { doc: effective.doc, settings: scenarioSettings(sc), startMonth: base.plan.startMonth });
     if (change === undefined) throw new PlanError(409, "candidate_not_scored", "That study has no such choice to save");
     return createScenario(
       tx,
