@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type {
   AuditList,
+  BaselineChange,
   BaselinePreviewResponse,
   ComparisonResponse,
   ProfileResponse,
@@ -13,10 +14,14 @@ import type {
   SimInput,
   SimRunDetail,
   SimRunView,
+  StudyDetail,
+  StudyQuestion,
+  StudyView,
 } from "@meridian/shared";
 import { MIN_COMPARED_SCENARIOS } from "@meridian/shared";
 import { api, query } from "../../lib/api.js";
 import { retirementKey } from "../../lib/retirementStates.js";
+import { isActiveStudy } from "../../lib/retirementStudies.js";
 
 /**
  * Query conventions of the retirement pages (strategies-outputs-web §5.1): keys live under
@@ -173,5 +178,66 @@ export function useRunPath(id: string, percentile: number): UseQueryResult<RunPa
     queryFn: () => api<RunPathResponse>(`/retirement/runs/${id}/paths/${percentile}`),
     staleTime: Infinity,
     placeholderData: (previous, previousQuery) => ((previousQuery?.queryKey[2] as { id?: string } | undefined)?.id === id ? previous : undefined),
+  });
+}
+
+// ---- Studies (optimizers.md §8) ----
+
+export interface StudyListResponse {
+  items: StudyView[];
+}
+export interface StudyRequestResponse {
+  study: StudyView;
+  created: boolean;
+  reused: boolean;
+  baselineChanges: BaselineChange[];
+}
+
+/** An active study is read again this often (§12). */
+const STUDY_POLL_MS = 2000;
+/** One page holds every study retention keeps of a scenario: 5 finished and 2 others of each of the 6 kinds. */
+const SCENARIO_STUDIES = 50;
+
+export const scenarioStudiesKey = (scenarioId: string) => retirementKey("studies", { scenarioId });
+export const newestStudyKey = retirementKey("studies", { limit: 1 });
+export const studyKey = (id: string) => retirementKey("study", { id });
+
+/** Route 26 for one scenario: every study it still has, newest first. */
+export function useScenarioStudies(scenarioId: string | undefined): UseQueryResult<StudyListResponse> {
+  return useQuery({
+    queryKey: scenarioStudiesKey(scenarioId ?? ""),
+    queryFn: () => api<StudyListResponse>(`/retirement/studies${query({ scenarioId, limit: SCENARIO_STUDIES })}`),
+    enabled: scenarioId !== undefined,
+    staleTime: RETIREMENT_STALE_MS,
+    refetchInterval: (q) => (q.state.data?.items.some(isActiveStudy) ? STUDY_POLL_MS : false),
+  });
+}
+
+/** The household's newest study: the only one that can be active, since a new one waits for the one before. */
+export function useNewestStudy(): UseQueryResult<StudyListResponse> {
+  return useQuery({
+    queryKey: newestStudyKey,
+    queryFn: () => api<StudyListResponse>(`/retirement/studies${query({ limit: 1 })}`),
+    staleTime: RETIREMENT_STALE_MS,
+    refetchInterval: (q) => (q.state.data?.items.some(isActiveStudy) ? STUDY_POLL_MS : false),
+  });
+}
+
+/** Route 27. */
+export function useStudy(id: string): UseQueryResult<StudyDetail> {
+  return useQuery({
+    queryKey: studyKey(id),
+    queryFn: () => api<StudyDetail>(`/retirement/studies/${id}`),
+    staleTime: RETIREMENT_STALE_MS,
+    refetchInterval: (q) => (isActiveStudy(q.state.data) ? STUDY_POLL_MS : false),
+  });
+}
+
+/** Route 25. */
+export function useRequestStudy(scenarioId: string, today: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (question: StudyQuestion) => api<StudyRequestResponse>(`/retirement/scenarios/${scenarioId}/studies`, { method: "POST", body: { ...question, today } }),
+    onSettled: () => invalidateRetirement(qc),
   });
 }

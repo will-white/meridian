@@ -39,6 +39,7 @@ export interface NavItem {
 /** The sub-navigation of `RetirementLayout` (§5.1; Rules is seams C42's page). */
 export const RETIREMENT_NAV: readonly NavItem[] = [
   { to: "/retirement", label: "Results" },
+  { to: "/retirement/decisions", label: "Decisions" },
   { to: "/retirement/profile", label: "Profile" },
   { to: "/retirement/scenarios", label: "Scenarios" },
   { to: "/retirement/history", label: "History" },
@@ -49,6 +50,7 @@ export const RETIREMENT_NAV: readonly NavItem[] = [
 export function activeNav(pathname: string): string {
   const path = pathname.replace(/\/+$/, "");
   if (path.startsWith("/retirement/profile")) return "/retirement/profile";
+  if (path.startsWith("/retirement/decisions")) return "/retirement/decisions";
   if (path.startsWith("/retirement/scenarios") || path.startsWith("/retirement/compare")) return "/retirement/scenarios";
   if (path.startsWith("/retirement/history")) return "/retirement/history";
   if (path.startsWith("/retirement/rules")) return "/retirement/rules";

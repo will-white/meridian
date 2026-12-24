@@ -31,6 +31,8 @@ import { PlannerRulesPage } from "./pages/retirement/PlannerRulesPage.js";
 import { ProfilePage } from "./pages/retirement/ProfilePage.js";
 import { ResultsPage } from "./pages/retirement/ResultsPage.js";
 import { RetirementLayout } from "./pages/retirement/RetirementLayout.js";
+import { DecisionsPage } from "./pages/retirement/DecisionsPage.js";
+import { StudyPage } from "./pages/retirement/StudyPage.js";
 import { ComparePage } from "./pages/retirement/ComparePage.js";
 import { RunsPage } from "./pages/retirement/RunsPage.js";
 import { ScenarioEditorPage } from "./pages/retirement/ScenarioEditorPage.js";
@@ -104,6 +106,8 @@ export function App() {
           <Route path="profile" element={<ProfilePage />} />
           <Route path="scenarios" element={<ScenariosPage />} />
           <Route path="scenarios/:id" element={<ScenarioEditorPage />} />
+          <Route path="decisions" element={<DecisionsPage />} />
+          <Route path="decisions/:id" element={<StudyPage />} />
           <Route path="compare" element={<ComparePage />} />
           <Route path="history" element={<RunsPage />} />
           <Route path="rules" element={<PlannerRulesPage />} />
