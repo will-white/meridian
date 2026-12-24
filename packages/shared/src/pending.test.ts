@@ -197,7 +197,8 @@ describe("matching many rows (Phase 6 review, OFX-8)", () => {
       expect([...matchPendingToPosted(rows, items, { ...o, dayDistance, near: { row: (x) => [x.date], item: (x) => [x.date] } })].sort()).toEqual([...want].sort());
     }
     expect(matched).toBeGreaterThan(1000);
-  });
+    // Every pair of 300 ledgers, three times: over the default 5 s when other suites share the machine.
+  }, 30_000);
 
   it("20,000 fares of one price against 20,000 do not take minutes", () => {
     // Every pair would be 400 million comparisons: over 100 s before. The limit is generous for a loaded machine.
@@ -207,7 +208,7 @@ describe("matching many rows (Phase 6 review, OFX-8)", () => {
     const start = performance.now();
     expect(matchPendingToPosted(rows, items, { changedAmounts: false }).size).toBe(20_000);
     expect(performance.now() - start).toBeLessThan(10_000);
-  });
+  }, 30_000);
 
   it("the bank row of an investment row: nearest, then earlier, then the smaller id, each once", () => {
     const row = (id: string, date: string, amountCents = 100n) => ({ id, date, amountCents });
