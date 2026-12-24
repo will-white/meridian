@@ -426,3 +426,146 @@ export function medianLinesOption(lines: readonly MedianLine[], theme: ChartThem
     })),
   };
 }
+
+// ---- Studies (Phase 5 optimizers.md §12) ----
+
+const percentAxis = (theme: ChartTheme) => ({
+  type: "value" as const,
+  scale: true,
+  max: (v: { max: number }) => Math.min(100, Math.ceil(v.max + 1)),
+  axisLabel: { color: theme.muted, formatter: (value: number) => `${Number(value.toFixed(1))}%` },
+  splitLine: { lineStyle: { color: theme.line } },
+});
+const tooltipStyle = (theme: ChartTheme) => ({ backgroundColor: theme.panel, borderColor: theme.line, textStyle: { color: theme.ink } });
+
+/** One value a solver tried: `x` and the percentages are for the axes only, the texts are what the tooltip says. */
+export interface SolverPoint {
+  x: number;
+  label: string;
+  successPct: number;
+  success: string;
+  /** How many futures it was tried on, when that differs along the curve. */
+  paths?: string;
+  ci?: [number, number];
+}
+
+export interface SolverCurveRequest {
+  points: readonly SolverPoint[];
+  targetPct: number;
+  /** Values on a dollar axis, or one place per label. */
+  axis: "dollars" | "labels";
+  answer?: number | undefined;
+  /** The plan's own amount, a second upright line. */
+  plan?: number | undefined;
+  band?: readonly [number, number] | undefined;
+  theme: ChartTheme;
+}
+
+/** The futures funded at each value tried, with the target, the answer and what the paths cannot tell apart (§5.4, §5.5). */
+export function solverCurveOption({ points, targetPct, axis, answer, plan, band, theme }: SolverCurveRequest): EChartOption {
+  const color = seriesColor(0, theme);
+  const at = (x: number) => (axis === "dollars" ? x : points.findIndex((p) => p.x === x));
+  const upright = (x: number, line: { color: string; type: "solid" | "dashed" }) => ({ xAxis: at(x), label: { show: false }, lineStyle: { ...line, width: 1.5 } });
+  const inside = points.map((p) => p.x).concat(answer ?? [], plan ?? [], band ?? []);
+  const pad = Math.max(1, (Math.max(...inside) - Math.min(...inside)) * 0.04);
+  const ends = points.every((p) => p.ci !== undefined) ? ([0, 1] as const) : [];
+  return {
+    animation: false,
+    textStyle: { color: theme.ink },
+    grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      ...tooltipStyle(theme),
+      axisPointer: { type: "line", lineStyle: { color: theme.muted } },
+      formatter: (params: unknown): string => {
+        const i = (Array.isArray(params) ? params : [params]).find(isTooltipParam)?.dataIndex;
+        const p = i === undefined ? undefined : points[i];
+        if (p === undefined) return "";
+        return axis === "dollars" ? `${escapeHtml(p.label)} a year<br/><strong>${escapeHtml(p.success)}</strong> funded${p.paths === undefined ? "" : ` (${p.paths} paths)`}` : `<strong>${escapeHtml(p.success)}</strong> funded`;
+      },
+    },
+    xAxis:
+      axis === "dollars"
+        ? { type: "value", min: Math.max(0, Math.min(...inside) - pad), max: Math.max(...inside) + pad, axisLine: { lineStyle: { color: theme.line } }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: theme.muted, showMinLabel: false, showMaxLabel: false, hideOverlap: true, formatter: (v: number) => axisMoney(v) } }
+        : { type: "category", data: points.map((p) => chartText(p.label)), axisLine: { lineStyle: { color: theme.line } }, axisTick: { show: false }, axisLabel: { color: theme.muted, hideOverlap: true } },
+    yAxis: percentAxis(theme),
+    series: [
+      ...ends.map((end) => ({
+        name: end === 0 ? "low" : "high",
+        type: "line" as const,
+        data: points.map((p) => (axis === "dollars" ? [p.x, p.ci![end]] : p.ci![end])),
+        showSymbol: false,
+        lineStyle: { width: 1, color: theme.muted, type: "dotted" as const },
+        itemStyle: { color: theme.muted },
+        emphasis: { disabled: true },
+      })),
+      {
+        name: "funded",
+        type: "line" as const,
+        data: points.map((p) => (axis === "dollars" ? [p.x, p.successPct] : p.successPct)),
+        symbol: "circle",
+        symbolSize: 8,
+        lineStyle: { width: 2, color },
+        itemStyle: { color, borderColor: theme.panel, borderWidth: 1 },
+        emphasis: { disabled: true },
+        markLine: {
+          silent: true,
+          symbol: "none",
+          data: [
+            { yAxis: targetPct, label: { show: true, position: plan !== undefined && answer !== undefined && plan > answer ? ("insideStartTop" as const) : ("insideEndTop" as const), color: theme.ink, formatter: `target ${Number(targetPct.toFixed(1))}%` }, lineStyle: { color: theme.muted, type: "dashed" as const, width: 1.5 } },
+            ...(plan === undefined || at(plan) < 0 ? [] : [upright(plan, { color: theme.muted, type: "dashed" })]),
+            ...(answer === undefined || at(answer) < 0 ? [] : [upright(answer, { color: theme.ink, type: "solid" })]),
+          ],
+        },
+        ...(band === undefined ? {} : { markArea: { silent: true, itemStyle: { color, opacity: BAND_OPACITY.outer }, data: [[{ xAxis: band[0] }, { xAxis: band[1] }]] as [[{ xAxis: number }, { xAxis: number }]] } }),
+      },
+    ],
+  };
+}
+
+export interface ChangeBar {
+  label: string;
+  /** Points of success against the plan. */
+  points: number;
+  change: string;
+  success: string;
+}
+
+/** One bar per change, to the left when fewer futures are funded than under the plan, largest first (§5.6). */
+export function changeBarsOption(bars: readonly ChangeBar[], theme: ChartTheme): EChartOption {
+  // The category axis counts from the bottom.
+  const list = [...bars].reverse();
+  // Each side is as long as it needs, with room for its labels.
+  const [down, up] = [Math.max(0, ...list.map((b) => -b.points)), Math.max(0, ...list.map((b) => b.points))];
+  const room = Math.max(0.5, (down + up) * 0.2);
+  return {
+    animation: false,
+    textStyle: { color: theme.ink },
+    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      ...tooltipStyle(theme),
+      axisPointer: { type: "none" },
+      formatter: (params: unknown): string => {
+        const i = (Array.isArray(params) ? params : [params]).find(isTooltipParam)?.dataIndex;
+        const b = i === undefined ? undefined : list[i];
+        return b === undefined ? "" : `${escapeHtml(b.label)}<br/><strong>${escapeHtml(b.success)}</strong> funded (${escapeHtml(b.change)})`;
+      },
+    },
+    xAxis: { type: "value", min: -(down + room), max: up + room, axisLabel: { show: false }, splitLine: { show: false } },
+    yAxis: { type: "category", data: list.map((b) => chartText(b.label)), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: theme.ink, width: 110, overflow: "break" } },
+    series: [
+      {
+        type: "bar",
+        barWidth: 14,
+        data: list.map((b) => ({
+          value: b.points,
+          itemStyle: { color: seriesColor(b.points < 0 ? 1 : 0, theme), borderRadius: b.points < 0 ? ([4, 0, 0, 4] as [number, number, number, number]) : ([0, 4, 4, 0] as [number, number, number, number]) },
+          label: { show: true, position: b.points < 0 ? ("left" as const) : ("right" as const), color: theme.ink, formatter: () => chartText(b.change.replace(/ points?$/, "")) },
+        })),
+        emphasis: { disabled: true },
+        markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: theme.muted, type: "solid", width: 1 }, data: [{ xAxis: 0 }] },
+      },
+    ],
+  };
+}

@@ -45,7 +45,7 @@ describe("the Retirement shell", () => {
   it("shows the sub-pages, the active one and the planner's disclaimer", () => {
     const html = open("/retirement/profile", { profile: savedProfile() });
     const nav = /<nav class="inv-subnav" aria-label="Retirement pages">(.*?)<\/nav>/.exec(html)![1]!;
-    expect(text(nav)).toBe("Results Profile Scenarios History Rules");
+    expect(text(nav)).toBe("Results Decisions Profile Scenarios History Rules");
     expect(nav).toMatch(/aria-current="page"[^>]*>Profile/);
     expect(text(html)).toContain(PLANNER_DISCLAIMER);
   });

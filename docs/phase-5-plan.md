@@ -259,3 +259,12 @@ Different from `charges.md`:
 - A choice listed whole (order, strategy, return model) whose kind did not change is worded by the field that did.
 - "Run all on the same balances" is offered when a new run removes a reason, or a run is older than its plan; for a different seed, return model or number of futures the notice points to the run settings instead.
 - Coinciding median lines are named in the legend, since the later one hides the earlier.
+
+**C5, the Decisions and Study pages (2026-12-24).** `/retirement/decisions` with a card per question, `/retirement/decisions/:id` for one study, both with the states of `optimizers.md` §12. Words are in `lib/retirementStudies.ts`, tables and the grid in `lib/retirementStudyViews.ts`, the solver curve and the sensitivity bars in `charts/retirementOptions.ts`.
+
+- *Grid cells and the table's gain* use the paired difference from the plan or the naive choice, since finalists are scored on more paths than the rest. The income of a study that ranked success has no paired difference stored, so its cells are plain averages, and the page says so.
+- *Marketplace and state tax are one line* in the taxes: `StudyScore` holds IRMAA and the total only. A charge that is switched off reads 0 there, with a note, because a study's result does not say which charges it counted.
+- *When the naive plan wins*, the taxes compare it with the closest other choice, so the reason can be read.
+- *The gain at other heirs' rates* comes from the stored free and deferred means and includes the plan's own rate.
+- *The solver's curve* joins the amounts tried on the full count; amounts of the rough first look appear only outside them, and all are in the table.
+- *Not in the design:* a finished study can be deleted from its page, a card lists the earlier answers still kept, and any scored choice can be saved, not only the winner.
