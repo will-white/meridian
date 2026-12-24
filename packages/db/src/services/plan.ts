@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, lt, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import {
   addMonths,
   assignGoalNets,
@@ -38,7 +38,7 @@ import {
 import type { Db, DbOrTx } from "../index.js";
 import { account, category, categoryGroup, monthPlan, recurring, savingsGoal, split, transaction } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { onBudgetOrFeedCategory } from "./planScope.js";
+import { ledgerFilterSql, lineAmount, lineCategory, onBudgetOrFeedCategory, uncategorizedLine, type LedgerFilter } from "./planScope.js";
 import { getHouseholdSetting } from "./settings.js";
 import { listTransactions, type ListTransactionsQuery, type TransactionListRow } from "./transactions.js";
 
@@ -127,33 +127,56 @@ async function loadRows(db: DbOrTx, fromMonth: MonthKey, toMonth: MonthKey): Pro
   }));
 }
 
+const lineMonth = sql<string>`to_char(${transaction.date}, 'YYYY-MM')`;
+
+/** The lines the plan's actuals count in [lo, hi), narrowed by a report's filter. */
+function actualLines(lo: IsoDate, hi: IsoDate, filter: LedgerFilter | undefined) {
+  return and(eq(transaction.isTransfer, false), gte(transaction.date, lo), lt(transaction.date, hi), isNotNull(lineCategory), onBudgetOrFeedCategory(lineCategory), ledgerFilterSql(filter));
+}
+
+const actualSums = {
+  month: lineMonth,
+  signedCents: sql<bigint>`sum(${lineAmount})::bigint`,
+  pendingSignedCents: sql<bigint>`sum(case when ${transaction.pending} then ${lineAmount} else 0 end)::bigint`,
+  count: sql<number>`count(*)::int`,
+};
+
 /**
  * Categorized non-transfer rows (splits replace their parent), signed, per (category, month), in
  * the plan's scope (on-budget accounts or the feed category, posted and pending). [lo, hi) are
- * dates. Exported for the retirement baseline (inputs-and-data §3.2 B7), which seeds spending from
- * the grid's own actuals.
+ * dates. The one definition of "actual": the grid, the retirement baseline (inputs-and-data §3.2
+ * B7) and, with a `filter`, the reports (phase 6, decision 2).
  */
-export async function loadCategoryActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate): Promise<ActualInput[]> {
-  const cat = sql<string>`coalesce(${split.categoryId}, ${transaction.categoryId})`;
-  const month = sql<string>`to_char(${transaction.date}, 'YYYY-MM')`;
-  const amount = sql`coalesce(${split.amountCents}, ${transaction.amountCents})`;
+export async function loadCategoryActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter?: LedgerFilter): Promise<ActualInput[]> {
+  const cat = sql<string>`${lineCategory}`;
   return db
-    .select({
-      categoryId: cat,
-      month,
-      signedCents: sql<bigint>`sum(${amount})::bigint`,
-      pendingSignedCents: sql<bigint>`sum(case when ${transaction.pending} then ${amount} else 0 end)::bigint`,
-      count: sql<number>`count(*)::int`,
-    })
+    .select({ categoryId: cat, ...actualSums })
     .from(transaction)
     .innerJoin(account, eq(account.id, transaction.accountId))
     .leftJoin(split, eq(split.transactionId, transaction.id))
-    .where(and(eq(transaction.isTransfer, false), gte(transaction.date, lo), lt(transaction.date, hi), isNotNull(cat), onBudgetOrFeedCategory(cat)))
-    .groupBy(cat, month);
+    .where(actualLines(lo, hi, filter))
+    .groupBy(cat, lineMonth);
+}
+
+export interface PayeeActual extends ActualInput {
+  /** Null: the rows carry no payee. */
+  payeeId: string | null;
+}
+
+/** The lines of `loadCategoryActuals`, also by payee: summed over the payees it is the same table. */
+export async function loadPayeeActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter?: LedgerFilter): Promise<PayeeActual[]> {
+  const cat = sql<string>`${lineCategory}`;
+  return db
+    .select({ payeeId: transaction.payeeId, categoryId: cat, ...actualSums })
+    .from(transaction)
+    .innerJoin(account, eq(account.id, transaction.accountId))
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .where(actualLines(lo, hi, filter))
+    .groupBy(transaction.payeeId, cat, lineMonth);
 }
 
 /** The goals' link data in creation order (the tie order of `goalForAccountMonth`). */
-async function loadGoalLinks(db: DbOrTx): Promise<GoalAccountLink[]> {
+export async function loadGoalLinks(db: DbOrTx): Promise<GoalAccountLink[]> {
   return db
     .select({ id: savingsGoal.id, linkedAccountId: savingsGoal.linkedAccountId, startMonth: savingsGoal.startMonth, status: savingsGoal.status })
     .from(savingsGoal)
@@ -165,41 +188,47 @@ async function loadGoalLinks(db: DbOrTx): Promise<GoalAccountLink[]> {
  * once per (account, month) and handed to the one goal that owns that account in that month
  * (`assignGoalNets`), so two goals that share an account never both count the same transfer.
  */
-async function loadGoalNets(db: DbOrTx, lo: IsoDate, hi: IsoDate, goals: readonly GoalAccountLink[]): Promise<GoalNetInput[]> {
+export async function loadGoalNets(db: DbOrTx, lo: IsoDate, hi: IsoDate, goals: readonly GoalAccountLink[], filter?: LedgerFilter): Promise<GoalNetInput[]> {
   const accountIds = [...new Set(goals.map((g) => g.linkedAccountId).filter((id): id is string => id !== null))];
   if (accountIds.length === 0) return [];
-  const month = sql<string>`to_char(${transaction.date}, 'YYYY-MM')`;
   const nets: AccountTransferNetInput[] = await db
     .select({
       accountId: transaction.accountId,
-      month,
+      month: lineMonth,
       signedCents: sql<bigint>`sum(${transaction.amountCents})::bigint`,
       count: sql<number>`count(*)::int`,
     })
     .from(transaction)
-    .where(and(eq(transaction.isTransfer, true), inArray(transaction.accountId, accountIds), gte(transaction.date, lo), lt(transaction.date, hi)))
-    .groupBy(transaction.accountId, month);
+    .where(and(eq(transaction.isTransfer, true), inArray(transaction.accountId, accountIds), gte(transaction.date, lo), lt(transaction.date, hi), ledgerFilterSql(filter)))
+    .groupBy(transaction.accountId, lineMonth);
   return assignGoalNets(nets, goals);
 }
 
-/** Uncategorized non-transfer rows (a split parent is categorized through its splits). */
-async function loadUncategorized(db: DbOrTx, lo: IsoDate, hi: IsoDate): Promise<UncategorizedInput[]> {
-  const month = sql<string>`to_char(${transaction.date}, 'YYYY-MM')`;
+export interface UncategorizedActual extends UncategorizedInput {
+  /** Σ −amount of the lines that are money out, and Σ amount of those that are money in (both ≥ 0). */
+  outflowCents: bigint;
+  inflowCents: bigint;
+}
+
+/**
+ * What no category holds, per month: rows without a category and split lines without one
+ * (`uncategorizedLine`). `count` is transactions, so it is the length of the list behind it; the
+ * cents are those of the uncategorized lines only.
+ */
+export async function loadUncategorized(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter?: LedgerFilter): Promise<UncategorizedActual[]> {
   return db
-    .select({ month, count: sql<number>`count(*)::int`, signedCents: sql<bigint>`sum(${transaction.amountCents})::bigint` })
+    .select({
+      month: lineMonth,
+      count: sql<number>`count(distinct ${transaction.id})::int`,
+      signedCents: sql<bigint>`sum(${lineAmount})::bigint`,
+      outflowCents: sql<bigint>`sum(greatest(-(${lineAmount}), 0))::bigint`,
+      inflowCents: sql<bigint>`sum(greatest(${lineAmount}, 0))::bigint`,
+    })
     .from(transaction)
     .innerJoin(account, eq(account.id, transaction.accountId))
-    .where(
-      and(
-        sql`${transaction.categoryId} is null`,
-        eq(transaction.isTransfer, false),
-        gte(transaction.date, lo),
-        lt(transaction.date, hi),
-        notExists(db.select({ one: sql`1` }).from(split).where(eq(split.transactionId, transaction.id))),
-        onBudgetOrFeedCategory(sql`${transaction.categoryId}`),
-      ),
-    )
-    .groupBy(month);
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .where(and(uncategorizedLine(), gte(transaction.date, lo), lt(transaction.date, hi), onBudgetOrFeedCategory(lineCategory), ledgerFilterSql(filter)))
+    .groupBy(lineMonth);
 }
 
 export interface LoadAutoPlansQuery {
