@@ -169,3 +169,10 @@ Different from `charges.md`:
 ### Lane B
 
 ### Lane C
+
+**C1, independent calculator and R5 (2026-12-24).** `reference/sheets/r5.md`; `reference/independent/irmaa.ts`, `aca.ts`, `stateCo.ts`; the solver over intervals in `independent/deterministic.ts`; `fixtures/r5.expected.csv` and `r5-off.expected.csv`. The expected files of R1 to R4 are unchanged.
+
+- *Independence.* Written without reading `packages/retirement/src/tax/charges/` or §2 to §7 of `charges.md`. Sections 1, 8 to 10, 12, 15 and 16 of it were read: decisions, input shapes, data-file conventions, scenario, sources. Figures were transcribed from the CMS, IRS, ASPE and Colorado originals, downloaded again; the CMS, IRS and ASPE files and DR 1098 had the hashes `charges.md` §15 records; the two Colorado web pages did not (they are generated per request).
+- *Second derivation.* The tables of `r5.md` come from a scratch script with another solver (a scan upward from 0) and equal the calculator to the cent. The same person wrote both, so this checks arithmetic and solving, not the reading of the law.
+- *Built differently from §12.* The calculator cuts at every jump (100%, 133% and 400% of the poverty line, the two Colorado AGI limits), not only at 400%. Benefits start at 67 as §12 says, so nobody aged 55 to 64 has Social Security and the 95,000 limit moves no figure of R5, although 2028 and 2029 lie on both sides of it. Hand cases CO-1 and CO-2 cover it.
+- *For lane A and C2, conventions the sources do not settle* (`r5.md` §2.9): surcharges after 2027 grow with prices and the plan's real health growth; joint IRMAA bounds are indexed and rounded by themselves, not as twice the rounded single bound; the rating age is the age on 1 January; the two poverty figures are rounded separately. If the engine does otherwise, settle it by argument in C2, not by copying.

@@ -1,4 +1,4 @@
-// The inputs of R1 and R2, transcribed from r1.md §1 and r2.md §1 (dollars; rates as decimals).
+// The inputs of R1, R2 and R5, transcribed from r1.md §1, r2.md §1 and r5.md §1 (dollars; rates as decimals).
 
 import type { Scenario } from "./deterministic.js";
 
@@ -98,3 +98,67 @@ export const R2: Scenario = {
   bondSpread: 100 / 10000, // the default interest spread of 1.00%, no tax-exempt share
   jointBasisShare: 0.5, // Colorado is not a community-property state
 };
+
+/** r5.md §1: IRMAA, a marketplace plan before Medicare and Colorado's tax; a first death at the end of 2036. */
+export const R5 = {
+  id: "r5",
+  startYear: 2027,
+  endYear: 2042,
+  persons: [
+    { id: "p1", birthYear: 1963, birthMonth: 5, lastAliveYear: 2036 },
+    { id: "p2", birthYear: 1965, birthMonth: 9, lastAliveYear: 2042 },
+  ],
+  accounts: [
+    { id: "taxable", bucket: "taxable", owner: "joint", balance: 170_000, basis: 90_000, weights: SIXTY_FORTY },
+    { id: "pre_tax_1", bucket: "pre_tax", owner: "p1", balance: 800_000, basis: 0, weights: SIXTY_FORTY },
+    { id: "pre_tax_2", bucket: "pre_tax", owner: "p2", balance: 1_000_000, basis: 0, weights: SIXTY_FORTY },
+    { id: "roth_2", bucket: "roth", owner: "p2", balance: 100_000, basis: 0, weights: ALL_STOCK },
+  ],
+  returns: { stocks: 60_000 / 1e6, bonds: 40_000 / 1e6, bills: 20_000 / 1e6 },
+  inflation: 25_000 / 1e6,
+  pensions: [],
+  socialSecurity: [
+    { id: "p1", birthYear: 1963, birthMonth: 5, pia: 2_800, claimYear: 2030, claimMonth: 5, lastAliveYear: 2036 },
+    { id: "p2", birthYear: 1965, birthMonth: 9, pia: 1_900, claimYear: 2032, claimMonth: 9, lastAliveYear: 2042 },
+  ],
+  spending: {
+    base: 72_000,
+    phases: [],
+    survivorShare: 7500 / 10000,
+    goals: [
+      { year: 2028, amount: 53_443 },
+      { year: 2035, amount: 60_000 },
+      { year: 2036, amount: 60_000 },
+      { year: 2037, amount: 60_000 },
+    ],
+    healthcarePerPerson: 0,
+    healthcare: [
+      { personId: "p1", preMedicare: 1_200, medicare: 4_800, medicareFrom: { year: 2028, month: 5 } },
+      { personId: "p2", preMedicare: 1_200, medicare: 4_800, medicareFrom: { year: 2030, month: 9 } },
+    ],
+    healthcareRealGrowth: 200 / 10000,
+    longTermCare: [],
+  },
+  conversions: [{ personId: "p2", year: 2029, amount: 150_000, dollars: "nominal" }],
+  cashReserve: 0,
+  dividendYield: 150 / 10000,
+  qualifiedShare: 10000 / 10000,
+  bondSpread: 100 / 10000,
+  jointBasisShare: 0.5,
+  charges: {
+    priorMagi: [
+      { year: 2025, filing: "joint", magi: 240_000 },
+      { year: 2026, filing: "joint", magi: 250_000 },
+    ],
+    marketplace: [
+      { personId: "p1", benchmark: 1_250, enrolled: 1_100, quotedAtAge: 63 },
+      { personId: "p2", benchmark: 1_190, enrolled: 1_040, quotedAtAge: 61 },
+    ],
+  },
+} satisfies Scenario;
+
+/** r5.md §6: the same plan with nothing charged; the loop then runs exactly as for R1 and R2. */
+export const R5_OFF: Scenario = (() => {
+  const { charges: _none, ...plan } = R5;
+  return { ...plan, id: "r5-off" };
+})();
