@@ -194,6 +194,7 @@ services:
       - BACKUP_DAILY_KEEP
       - BACKUP_MONTHLY_KEEP
       - BACKUP_HEALTH_MAX_AGE_HOURS
+      - BACKUP_RESTORE_CHECK_MAX_AGE_DAYS
     volumes:
       - ./backups:/backups
       # rclone.conf, ssh keys and known_hosts for the off-site copy (git-ignored).
@@ -205,8 +206,9 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      # Fails when the last backup failed, when no verified backup was made for 26 hours, or
-      # when the off-site copy is failing (backup.sh --health says which).
+      # Fails when the last backup failed, when no verified backup was made for 26 hours, when the
+      # off-site copy is failing, when the last restore check failed, or when none has passed for
+      # 40 days (backup.sh --health says which).
       test: ["CMD", "/bin/sh", "/backup.sh", "--health"]
       interval: 5m
       timeout: 30s
