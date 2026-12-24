@@ -1,4 +1,4 @@
-import { defaultRunSettings, diffPatch, overrideChanges, RunSettings, type RunSettingsInput } from "@meridian/shared";
+import { defaultRunSettings, diffPatch, overrideChanges, settingsChanges, RunSettings, type RunSettingsInput } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
 import { settingLabel, settingLabels } from "./retirement.js";
 import { conversionText, orderText, stateTaxText } from "./retirementChoices.js";
@@ -8,6 +8,7 @@ import { settingsRows } from "./retirementScenario.js";
 const NAMES = { rates: [0.1, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37], ruleSets: [{ id: "current_law", label: "Current law" }, { id: "x", label: "Benefit cut" }] };
 const base = defaultRunSettings();
 const settings = (patch: Partial<RunSettingsInput>): RunSettings => RunSettings.parse({ ...base, ...patch });
+const listed = (a: RunSettings, b: RunSettings) => settingLabels(settingsChanges(a, b), NAMES);
 const between = (a: RunSettings, b: RunSettings) => settingLabels(overrideChanges(a, diffPatch(a, b)), NAMES);
 
 describe("settingLabel (optimizers.md §11)", () => {
@@ -80,5 +81,25 @@ describe("the choices in sentences", () => {
       "Marketplace premiums and credit": "Current law: no credit above 400% of the poverty line",
       "Tax heirs would owe": "22% of pre-tax and HSA money",
     });
+  });
+});
+
+describe("choices listed whole, as the comparison sends them (settingsChanges)", () => {
+  const base = RunSettings.parse(defaultRunSettings());
+  const make = (patch: object) => RunSettings.parse({ ...base, ...patch });
+
+  it("a changed kind is one label; the reserve of the order keeps its own", () => {
+    expect(listed(base, make({ withdrawalOrder: { kind: "proportional", cashReserveCents: "2500000" } }))).toEqual(["Order: proportional instead of taxable first", "Cash to keep on hand: $25,000.00 instead of $0.00"]);
+    expect(listed(base, make({ conversions: { kind: "fill", bracket: 1, window: { lastAge: 74 } } }))).toEqual(["Fill the 12% bracket with conversions until 74"]);
+  });
+
+  it("the same kind with another figure names the figure, not the kind", () => {
+    expect(listed(base, make({ withdrawalOrder: { kind: "default", cashReserveCents: "2500000" } }))).toEqual(["Cash to keep on hand: $25,000.00 instead of $0.00"]);
+    expect(listed(make({ withdrawalOrder: { kind: "bracket_fill", bracket: 1 } }), make({ withdrawalOrder: { kind: "bracket_fill", bracket: 2 } }))).toEqual(["Bracket filled with pre-tax money first: the 22% bracket instead of the 12% bracket"]);
+    expect(listed(make({ strategy: { kind: "guardrails" } }), make({ strategy: { kind: "guardrails", cutBp: 1500 } }))).toEqual(["Guardrail cut: 15% instead of 10%"]);
+  });
+
+  it("no difference, no label", () => {
+    expect(listed(base, base)).toEqual([]);
   });
 });

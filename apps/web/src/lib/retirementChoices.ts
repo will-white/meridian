@@ -1,5 +1,5 @@
 import type { AcaSetting, ChargesSettings, ConversionRule, ReturnShift, StrategyKind, WithdrawalOrderConfig } from "@meridian/shared";
-import { isPlainObject, type OverrideChange } from "@meridian/shared";
+import { diffPatch, isPlainObject, overrideChanges, type OverrideChange } from "@meridian/shared";
 import { money } from "./format.js";
 import { countText, percentInputValue, returnModelLabel, strategyLabel } from "./retirementFormat.js";
 
@@ -201,10 +201,24 @@ export function settingLabel(path: string, before: unknown, after: unknown, name
 const CHOICES = ["conversions", "withdrawalOrder", "strategy", "returnModel"] as const;
 
 /**
+ * The comparison lists a choice (order, rule, strategy, return model) whole, with both values. When
+ * its kind stays, what differs is a field of it; a conversion rule reads as one sentence either way.
+ */
+function expandChoice(change: OverrideChange): OverrideChange[] {
+  const { path, before, after } = change;
+  if (path === "conversions" || !(CHOICES as readonly string[]).includes(path) || !isPlainObject(before) || !isPlainObject(after)) return [change];
+  const under = (from: Record<string, unknown>, to: Record<string, unknown>) => overrideChanges(from, diffPatch(from, to)).map((c) => ({ ...c, path: `${path}.${c.path}` }));
+  if (kindOf(before) === kindOf(after)) return under(before, after);
+  // The cash reserve belongs to every order.
+  return path === "withdrawalOrder" ? [change, ...under(before, after).filter((c) => c.path === "withdrawalOrder.cashReserveCents")] : [change];
+}
+
+/**
  * All differences in words. A choice whose kind changed is one label, not one per field of the old
  * and the new kind; the cash reserve belongs to every order and keeps its own.
  */
-export function settingLabels(changes: readonly OverrideChange[], names?: SettingNames): string[] {
+export function settingLabels(listed: readonly OverrideChange[], names?: SettingNames): string[] {
+  const changes = listed.flatMap(expandChoice);
   const out: string[] = [];
   const grouped = new Set<string>(CHOICES.filter((head) => changes.some((c) => c.path === `${head}.kind`)));
   const inGroup = (path: string) => (path === "withdrawalOrder.cashReserveCents" ? undefined : [...grouped].find((head) => path.startsWith(`${head}.`)));

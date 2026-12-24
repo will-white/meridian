@@ -73,11 +73,14 @@ export function ScenariosPage() {
       <Card
         title="Scenarios"
         actions={
-          !isViewer && (
-            <button type="button" onClick={() => setOpen({ kind: "new" })}>
-              New scenario
-            </button>
-          )
+          <div className="row">
+            {items.filter((s) => !s.archived).length > 1 && <Link to="/retirement/compare">Compare</Link>}
+            {!isViewer && (
+              <button type="button" onClick={() => setOpen({ kind: "new" })}>
+                New scenario
+              </button>
+            )}
+          </div>
         }
       >
         {note && <p className="muted">{note}</p>}

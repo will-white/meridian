@@ -251,3 +251,11 @@ Different from `charges.md`:
 - *Run settings.* The three withdrawal orders, the conversion rule with its limits, each charge's switch, the state's rule set, a cut of its rates, and the heirs' rate. Only the return shift is kept without a field: the studies set it.
 - *The notice after the update* shows on the first planner page opened, not on the profile page only, until it is dismissed in that browser or the profile is saved.
 - The assumptions list says "modelled" only for what the run's own summary reports, not for what the settings asked. The order and conversion rows repeat the settings.
+
+**C3, the comparison page (2026-12-24).** `/retirement/compare?scenarios=a,b`, linked from the Scenarios page: the choice of up to four scenarios and of the one the others are measured against, the pairing notice, what changed, the figures, and the median portfolios as lines or a table. On a phone each scenario has its own table beside the first one.
+
+- *Against lane B's contract, not yet its routes.* The page reads `ComparisonResponse` and calls routes 31 and 32 at the paths of `optimizers.md` §8, which come with B5; it also sends `today` to route 31, as the other planner reads do. Until then it shows "Not found". It was checked in Chromium with the output of `compareScenarios` for real runs in place of the route. **Asked of lane B:** accept `today` on route 31.
+- *Outcome sentences give the average, not the median.* `optimizers.md` §11 words them as "median ending wealth 310,000 higher", but the test of §2.2 is on the mean difference, and the difference of two medians can have the other sign. The split of taxes is given as differences of the medians and says so, because only the total is paired.
+- A choice listed whole (order, strategy, return model) whose kind did not change is worded by the field that did.
+- "Run all on the same balances" is offered when a new run removes a reason, or a run is older than its plan; for a different seed, return model or number of futures the notice points to the run settings instead.
+- Coinciding median lines are named in the legend, since the later one hides the earlier.

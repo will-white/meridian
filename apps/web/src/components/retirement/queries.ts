@@ -1,7 +1,8 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type {
   AuditList,
   BaselinePreviewResponse,
+  ComparisonResponse,
   ProfileResponse,
   RetirementMeta,
   RetirementRulesView,
@@ -13,6 +14,7 @@ import type {
   SimRunDetail,
   SimRunView,
 } from "@meridian/shared";
+import { MIN_COMPARED_SCENARIOS } from "@meridian/shared";
 import { api, query } from "../../lib/api.js";
 import { retirementKey } from "../../lib/retirementStates.js";
 
@@ -69,6 +71,7 @@ export const scenarioKey = (id: string, today: string) => retirementKey("scenari
 export const scenarioHistoryKey = (id: string) => retirementKey("scenario-history", { id });
 export const scenarioRunsKey = (scenarioId: string) => retirementKey("runs", { scenarioId });
 export const historyKey = retirementKey("runs");
+export const comparisonKey = (ids: readonly string[], today: string) => retirementKey("compare", { scenarios: ids.join(","), today });
 export const runKey = (id: string) => retirementKey("run", { id });
 export const runInputKey = (id: string) => retirementKey("run-input", { id });
 export const runPathKey = (id: string, percentile: number) => retirementKey("run-path", { id, percentile });
@@ -91,6 +94,26 @@ export function useScenario(id: string | undefined, today: string): UseQueryResu
     enabled: id !== undefined,
     staleTime: RETIREMENT_STALE_MS,
     refetchInterval: (q) => (q.state.data?.activeRunId ? LIST_POLL_MS : false),
+  });
+}
+
+/** Route 31, read again while one of the scenarios is being simulated. The last answer stays while the choice changes. */
+export function useComparison(ids: readonly string[], today: string): UseQueryResult<ComparisonResponse> {
+  return useQuery({
+    queryKey: comparisonKey(ids, today),
+    queryFn: () => api<ComparisonResponse>(`/retirement/compare${query({ scenarios: ids.join(","), today })}`),
+    enabled: ids.length >= MIN_COMPARED_SCENARIOS,
+    staleTime: RETIREMENT_STALE_MS,
+    refetchInterval: (q) => (q.state.data?.scenarios.some((s) => s.scenario.activeRunId !== null) ? LIST_POLL_MS : false),
+  });
+}
+
+/** Route 32 (optimizers.md §8): a run of each scenario on one fresh set of balances. */
+export function useRunAll(ids: readonly string[], today: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api("/retirement/compare/runs", { method: "POST", body: { scenarioIds: ids, today } }),
+    onSettled: () => invalidateRetirement(qc),
   });
 }
 

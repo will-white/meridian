@@ -195,3 +195,28 @@ section.card > .errors + .ret-details { margin-top: 0.75rem; }
 @media (max-width: 800px) {
   .card-head:has(.inv-seg) { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
 }
+
+/* A picker is as wide as its longest scenario name, and never wider than the page. */
+.row > select, .row > label > select { max-width: 100%; min-width: 0; }
+.row > label, .row > .row:has(> select) { min-width: 0; max-width: 100%; }
+
+/* Comparison: a table with a column per scenario; on a phone a card per scenario beside the first one. */
+.ret-compare-table tbody th[scope="row"] { font: inherit; color: inherit; text-align: left; text-transform: none; letter-spacing: normal; }
+.ret-compare-table thead th { text-transform: none; letter-spacing: normal; }
+.ret-compare-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ret-compare-choice legend { padding: 0; margin-bottom: 0.35rem; }
+.ret-compare-choice .ret-check { overflow-wrap: anywhere; min-width: 0; }
+.ret-compare-first { display: block; max-width: 24rem; margin-top: 0.75rem; }
+.ret-compare-first select { display: block; width: 100%; min-width: 0; }
+section.card.ret-warn { border-left: 3px solid var(--warn); }
+section.card.ret-warn > :first-child { margin-top: 0; }
+.ret-compare-changes h3 { margin-top: 0; }
+.ret-compare-changes ul { padding-left: 1.25rem; }
+.ret-compare-table thead th.num { max-width: 14rem; overflow-wrap: anywhere; white-space: normal; }
+.ret-compare-narrow { display: none; }
+.ret-compare-narrow h3 { overflow-wrap: anywhere; }
+.ret-compare-changes li { overflow-wrap: anywhere; }
+@media (max-width: 800px) {
+  .ret-compare-wide { display: none; }
+  .ret-compare-narrow { display: block; }
+}
