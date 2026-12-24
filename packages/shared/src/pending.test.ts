@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dayDiff } from "./dates.js";
-import { descriptionSimilarity, matchPendingToPosted } from "./pending.js";
+import { addDays, dayDiff } from "./dates.js";
+import { descriptionSimilarity, isChangedAmountMatch, matchPendingToPosted, nearestSameAmount, STRONG_SIMILARITY, type PendingRow, type PostedIncoming } from "./pending.js";
 
 describe("descriptionSimilarity", () => {
   it("is 1 for the same merchant with different noise", () => {
@@ -148,5 +148,72 @@ describe("matchPendingToPosted (audit a5-ingest-transfers, second round)", () =>
     expect(matchPendingToPosted(tipRows, tipped, { dayDistance: byPosting }).get("csv")).toBe("feed");
     // A distance beyond maxDays still keeps the pair apart.
     expect(matchPendingToPosted(rows, items, { changedAmounts: false, dayDistance: () => 6 }).size).toBe(0);
+  });
+});
+
+describe("matching many rows (Phase 6 review, OFX-8)", () => {
+  /** The rule as it is written down, looking at every pair: what the indexed one must equal. */
+  const plain = (pending: readonly PendingRow[], posted: readonly PostedIncoming[], o: { maxDays: number; minSimilarity: number; changedAmounts: boolean }) => {
+    const used = new Set<string>();
+    const out = new Map<string, string>();
+    const ordered = [...posted].sort((a, b) => a.date.localeCompare(b.date) || a.externalId.localeCompare(b.externalId));
+    for (const equal of o.changedAmounts ? [true, false] : [true]) {
+      for (const item of ordered) {
+        if (out.has(item.externalId)) continue;
+        const fits = pending
+          .map((row, order) => ({ row, order, score: descriptionSimilarity(row.description, item.description), gap: Math.abs(Number(row.amountCents - item.amountCents)), days: Math.abs(dayDiff(row.date, item.date)) }))
+          .filter((c) => !used.has(c.row.id) && c.days <= o.maxDays && (equal ? c.gap === 0 && c.score > 0 && c.score >= o.minSimilarity : isChangedAmountMatch(c.row.amountCents, item.amountCents) && c.score >= STRONG_SIMILARITY))
+          .sort((a, b) => b.score - a.score || a.gap - b.gap || a.days - b.days || a.order - b.order);
+        if (!fits[0]) continue;
+        used.add(fits[0].row.id);
+        out.set(item.externalId, fits[0].row.id);
+      }
+    }
+    return out;
+  };
+  /** A small deterministic generator (mulberry32), so that a failure can be repeated. */
+  const random = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  it("finds exactly the pairs of the plain rule, over 300 random ledgers", () => {
+    const names = ["CORNER CAFE", "CORNER CAFE DENVER", "METRO FARE", "METRO TRANSIT FARE", "UNRELATED", ""];
+    let matched = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = random(seed);
+      const one = () => ({ amountCents: [-275n, -300n, -500n, 275n][Math.floor(r() * 4)]!, date: addDays("2026-10-01", Math.floor(r() * 14)), description: names[Math.floor(r() * names.length)]! });
+      const rows = Array.from({ length: 25 }, (_, i) => ({ id: `r${i}`, ...one() }));
+      const items = Array.from({ length: 25 }, (_, i) => ({ externalId: `i${i}`, ...one() }));
+      const o = { maxDays: [0, 2, 5, 31][seed % 4]!, minSimilarity: seed % 3 === 0 ? STRONG_SIMILARITY : 0, changedAmounts: seed % 2 === 0 };
+      const want = plain(rows, items, o);
+      matched += want.size;
+      expect([...matchPendingToPosted(rows, items, o)].sort(), `seed ${seed}`).toEqual([...want].sort());
+      // The caller's own distance, with and without the dates it looks at.
+      const dayDistance = (a: PendingRow, b: PostedIncoming) => Math.abs(dayDiff(a.date, b.date));
+      expect([...matchPendingToPosted(rows, items, { ...o, dayDistance })].sort()).toEqual([...want].sort());
+      expect([...matchPendingToPosted(rows, items, { ...o, dayDistance, near: { row: (x) => [x.date], item: (x) => [x.date] } })].sort()).toEqual([...want].sort());
+    }
+    expect(matched).toBeGreaterThan(1000);
+  });
+
+  it("20,000 fares of one price against 20,000 do not take minutes", () => {
+    // Every pair would be 400 million comparisons: over 100 s before. The limit is generous for a loaded machine.
+    const fare = (i: number) => ({ amountCents: -275n, date: addDays("2024-01-01", i % 1000), description: `METRO TRANSIT FARE ZONE${i % 7}` });
+    const rows = Array.from({ length: 20_000 }, (_, i) => ({ id: `r${i}`, ...fare(i) }));
+    const items = Array.from({ length: 20_000 }, (_, i) => ({ externalId: `i${i}`, ...fare(i) }));
+    const start = performance.now();
+    expect(matchPendingToPosted(rows, items, { changedAmounts: false }).size).toBe(20_000);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  });
+
+  it("the bank row of an investment row: nearest, then earlier, then the smaller id, each once", () => {
+    const row = (id: string, date: string, amountCents = 100n) => ({ id, date, amountCents });
+    const items = [row("a", "2026-10-05"), row("b", "2026-10-05"), row("c", "2026-10-05"), row("d", "2026-10-05"), row("e", "2026-10-05", 200n)];
+    const rows = [row("late", "2026-10-07"), row("z", "2026-10-04"), row("y", "2026-10-04"), row("early", "2026-10-03"), row("far", "2026-10-09"), row("other", "2026-10-05", 300n)];
+    const got = nearestSameAmount(items, rows, 3);
+    expect(items.map((i) => got.get(i)?.id)).toEqual(["y", "z", "early", "late", undefined]);
   });
 });

@@ -227,8 +227,11 @@ function closedNames(text: string): Set<string> {
   return out;
 }
 
-/** One forward scan; each character is looked at a fixed number of times. */
-function readTree(text: string): { root: OfxAggregate; cutShort: boolean } {
+/**
+ * One forward scan; each character is looked at a fixed number of times. `cut` holds the elements
+ * still open where the file ends, which may lack children; a value the file ends in is dropped.
+ */
+function readTree(text: string): { root: OfxAggregate; cut: ReadonlySet<OfxAggregate> } {
   const root: OfxAggregate = { name: "", seq: 0, children: new Map() };
   const stack: OfxAggregate[] = [root];
   const closed = closedNames(text);
@@ -251,14 +254,15 @@ function readTree(text: string): { root: OfxAggregate; cutShort: boolean } {
     open.parts.push(raw ? part : decodeEntities(part));
   };
   /** The text of the open start tag is complete: it is a leaf, or an element with children. */
-  const settle = () => {
+  const settle = (atEnd = false) => {
     if (open === null) return;
     const { name, seq, parts } = open;
     open = null;
     const value = parts.join("").trim();
     // Stray text after <OFX> does not turn the whole file into one value.
     if ((value !== "" && name !== "OFX") || KNOWN_LEAVES.has(name) || (!closed.has(name) && !KNOWN_AGGREGATES.has(name))) {
-      append(name, value.slice(0, OFX_LIMITS.leafChars));
+      // The last value of a file cut short may be half of it: "-12" of "-12.50".
+      if (!atEnd || stack.length === 1) append(name, value.slice(0, OFX_LIMITS.leafChars));
       lastLeaf = name;
       return;
     }
@@ -343,8 +347,8 @@ function readTree(text: string): { root: OfxAggregate; cutShort: boolean } {
     if (selfClosing) append(name, "");
     else open = { name, seq: elements, parts: [], length: 0 };
   }
-  settle();
-  return { root, cutShort: stack.length > 1 };
+  settle(true);
+  return { root, cut: new Set(stack.slice(1)) };
 }
 
 const aggregates = (node: OfxAggregate | undefined, name: string): OfxAggregate[] => (node?.children.get(name) ?? []).filter((n): n is OfxAggregate => typeof n !== "string");
@@ -390,12 +394,15 @@ export function parseOfxDate(raw: string | undefined): IsoDate | undefined {
 }
 
 const AMOUNT_RE = /^([+-]?)(\d{1,15})?(?:[.,](\d{1,8}))?$/;
+/** A comma before exactly three digits separates thousands as often as decimals ("1,000"): refused, not guessed. */
+const AMBIGUOUS_COMMA = /,\d{3}$/;
 
 export type OfxAmount = { ok: true; cents: bigint } | { ok: false; code: "unreadable_amount" | "sub_cent" | "amount_too_large" };
 
-/** An amount in cents: a comma is a decimal separator, "1,234.56" is refused rather than guessed, and digits past the cents must be zeros. */
+/** An amount in cents: a comma is a decimal separator, "1,234.56" and "1,000" are refused rather than guessed, and digits past the cents must be zeros. */
 export function parseOfxAmount(raw: string | undefined): OfxAmount {
-  const m = AMOUNT_RE.exec((raw ?? "").trim());
+  const value = (raw ?? "").trim();
+  const m = AMBIGUOUS_COMMA.test(value) ? null : AMOUNT_RE.exec(value);
   if (!m || (m[2] === undefined && m[3] === undefined)) return { ok: false, code: "unreadable_amount" };
   const frac = m[3] ?? "";
   if (/[1-9]/.test(frac.slice(2))) return { ok: false, code: "sub_cent" };
@@ -404,9 +411,10 @@ export function parseOfxAmount(raw: string | undefined): OfxAmount {
   return { ok: true, cents: m[1] === "-" ? -cents : cents };
 }
 
-/** Units and unit prices: up to eight decimals. */
+/** Units and unit prices: up to eight decimals, with the same refusal of "1,000". */
 export function parseOfxDecimal(raw: string | undefined): Fixed8 | undefined {
-  const m = AMOUNT_RE.exec((raw ?? "").trim());
+  const value = (raw ?? "").trim();
+  const m = AMBIGUOUS_COMMA.test(value) ? null : AMOUNT_RE.exec(value);
   if (!m || (m[2] === undefined && m[3] === undefined)) return undefined;
   const whole = (m[2] ?? "0").replace(/^0+(?=\d)/, "");
   if (whole.length > 12) return undefined;
@@ -441,13 +449,11 @@ export interface OfxStatement {
   asOf: IsoDate | null;
   currency: string;
   /** Why the whole statement cannot be imported. */
-  refusal: { code: "currency"; message: string } | null;
+  refusal: { code: "currency" | "cut_short"; message: string } | null;
   /** Rows in the transaction list, readable or not. */
   rowCount: number;
   positionCount: number;
   warnings: string[];
-  /** The file ends before the statement does: its range is not complete. */
-  cutShort: boolean;
   source: OfxAggregate;
   /** Investment statements: the file's securities, by `<id type>|<id>`. */
   securities: ReadonlyMap<string, OfxSecurity>;
@@ -503,6 +509,13 @@ function readSecurities(root: OfxAggregate): Map<string, OfxSecurity> {
   return out;
 }
 
+/**
+ * A statement the file does not finish is refused whole: it claims every row of its dates and
+ * lists only some, so ledger rows would look replaced by the bank; and a trade whose security is
+ * named only in the part that is missing would be stored under a placeholder.
+ */
+const CUT_SHORT = { code: "cut_short", message: "The file ends before the statement does, so rows or securities are missing. Download it again" } as const;
+
 function readStatement(node: OfxAggregate, index: number, cutShort: boolean, securities: ReadonlyMap<string, OfxSecurity>): OfxStatement {
   const kind = STATEMENT_KINDS[node.name]!;
   const warnings: string[] = [];
@@ -513,7 +526,6 @@ function readStatement(node: OfxAggregate, index: number, cutShort: boolean, sec
   if (rows.length > OFX_LIMITS.rows || positions.length > OFX_LIMITS.rows) throw new OfxError("too_large", TOO_LARGE);
   const currency = text(node, "CURDEF", 10).toUpperCase();
   if (currency === "") warnings.push("The statement names no currency; US dollars were assumed.");
-  if (cutShort) warnings.push("The file ends before the statement does; some rows may be missing.");
   return {
     index,
     kind,
@@ -524,11 +536,10 @@ function readStatement(node: OfxAggregate, index: number, cutShort: boolean, sec
     end: parseOfxDate(leaf(list, "DTEND")) ?? null,
     asOf: kind === "investment" ? (parseOfxDate(leaf(node, "DTASOF")) ?? null) : null,
     currency: currency || "USD",
-    refusal: currency !== "" && currency !== "USD" ? { code: "currency", message: `The statement is in ${currency}; only US dollars can be imported` } : null,
+    refusal: currency !== "" && currency !== "USD" ? { code: "currency", message: `The statement is in ${currency}; only US dollars can be imported` } : cutShort ? CUT_SHORT : null,
     rowCount: rows.length,
     positionCount: positions.length,
     warnings,
-    cutShort,
     source: node,
     securities,
   };
@@ -538,7 +549,7 @@ function readStatement(node: OfxAggregate, index: number, cutShort: boolean, sec
 export function parseOfx(bytes: Uint8Array): OfxFile {
   if (bytes.length > OFX_LIMITS.bytes) throw new OfxError("too_large", TOO_LARGE);
   const { text: body, encoding, version, warnings } = decodeOfx(bytes);
-  const { root, cutShort } = readTree(body);
+  const { root, cut } = readTree(body);
   // A request can hold the household's password: it is refused before anything else is said about it.
   if (findAll(root, REQUESTS).length > 0) throw new OfxError("ofx_request", "This file is a request to a bank, not a statement, and may contain a password. Delete it and download the statement instead");
   const ofx = aggregate(root, "OFX");
@@ -549,11 +560,16 @@ export function parseOfx(bytes: Uint8Array): OfxFile {
   if (found.length === 0) throw new OfxError("no_statement", problems.length > 0 ? `The file holds no statement. ${problems[0]}` : "The file holds no statement");
   if (found.length > OFX_LIMITS.statements) throw new OfxError("too_large", TOO_LARGE);
   const securities = readSecurities(ofx);
+  // An investment statement needs the list of securities too, which stands after it.
+  const lists = findAll(ofx, new Set(["SECLIST"]));
+  const securitiesCut = cut.size > 0 && (lists.length === 0 || lists.some((l) => cut.has(l)));
+  const statements = found.map((node, i) => readStatement(node, i, cut.has(node) || (securitiesCut && node.name === "INVSTMTRS"), securities));
+  if (cut.size > 0 && statements.every((s) => s.refusal?.code !== "cut_short")) warnings.push("The file ends early, after its last statement; what it holds could be read.");
   return {
     version,
     encoding,
     institution: text(aggregate(signOn, "FI"), "ORG", 100) || null,
-    statements: found.map((node, i) => readStatement(node, i, cutShort && i === found.length - 1, securities)),
+    statements,
     warnings: [...warnings, ...problems],
   };
 }
@@ -736,6 +752,14 @@ export async function mapOfxBankRows(statement: OfxStatement, opts: MapOfxBankOp
 
 // ---- Investment statements (§2.7) ----
 
+/** Whether the file's list has nothing on the security a row names. */
+function isUnlisted(statement: OfxStatement, node: OfxAggregate | undefined): boolean {
+  const id = aggregate(node, "SECID");
+  if (text(id, "UNIQUEID", 100) === "") return false;
+  const listed = statement.securities.get(securityKey(id));
+  return !listed || (listed.ticker === null && listed.name === null);
+}
+
 function securityOf(statement: OfxStatement, node: OfxAggregate | undefined): OfxSecurity | null {
   const id = aggregate(node, "SECID");
   const unique = text(id, "UNIQUEID", 100);
@@ -852,6 +876,7 @@ export async function mapOfxTrades(statement: OfxStatement, opts: MapOfxTradesOp
       rawDescription: sanitizeText(`${label} ${memo || (sec?.name ?? sec?.ticker ?? "")}`, 500),
       derived: [],
       warnings: currency.note ? ["original_currency"] : [],
+      ...(sec && isUnlisted(statement, inner) ? { securityUnlisted: true as const } : {}),
       suffix: "",
     });
     const push = (...drafts: TradeDraft[]) => {

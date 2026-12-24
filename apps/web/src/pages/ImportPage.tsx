@@ -20,6 +20,7 @@ import {
   type BankColumnField,
   type BankPreviewBody,
 } from "../lib/importMapping.js";
+import { Suspects } from "../components/import/Suspects.js";
 import { undoResultText } from "../lib/ledgerCorrections.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { PositionsImport } from "../components/import/PositionsImport.js";
@@ -32,7 +33,7 @@ import "./investments/investments.css";
 import "../components/import/import.css";
 
 type Mapping = CsvMappingInput;
-type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; saveProfile?: { id?: string; name: string } };
+type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; importSuspects: boolean; saveProfile?: { id?: string; name: string } };
 
 type FileKind = CsvKind | "ofx";
 const FILE_KINDS: ReadonlyArray<readonly [FileKind, string]> = [...CSV_KINDS, ["ofx", "OFX / QFX"]];
@@ -103,6 +104,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
   const [mapping, setMapping] = useState<Mapping | null>(null);
   const [saveName, setSaveName] = useState("");
   const [save, setSave] = useState(false);
+  const [importSuspects, setImportSuspects] = useState(false);
   /** One per chosen file: keys the preview. */
   const [fileKey, setFileKey] = useState(0);
 
@@ -135,6 +137,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
     const text = await file.text();
     setFileName(file.name);
     setMapping(null);
+    setImportSuspects(false);
     setFileKey(nextFileKey());
     commit.reset();
     undo.reset();
@@ -144,6 +147,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
   const p = preview.shown;
   /** The server answered the current request and found no mapping: the owner builds one. */
   const noGuess = preview.current && p?.mapping === null;
+  const fresh = p ? p.totalRows - p.duplicateCount - (importSuspects ? 0 : p.suspectCount) : 0;
 
   return (
     <>
@@ -153,7 +157,11 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
             <input type="file" accept=".csv,text/csv" onChange={(e) => void onFile(e.target.files?.[0])} />
             {fileName || "Choose CSV…"}
           </label>
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} required aria-label="Account">
+          <select value={accountId} onChange={(e) => {
+              setAccountId(e.target.value);
+              setImportSuspects(false);
+            }}
+            required aria-label="Account">
             <option value="">Into account…</option>
             {(accountList ?? [])
               .filter((a) => !a.closed)
@@ -226,6 +234,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
               ))}
             </ul>
           )}
+          <Suspects count={p.suspectCount} of={p.suspects} why="from an OFX statement that gives another day" checked={importSuspects} onChange={setImportSuspects} />
           <table className="table small">
             <thead>
               <tr>
@@ -244,7 +253,10 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
                     {r.memo ? <span className="muted"> · {r.memo}</span> : null}
                   </td>
                   <td className={`num ${r.amountCents.startsWith("-") ? "neg" : "pos"}`}>{money(r.amountCents)}</td>
-                  <td>{r.duplicate && <Badge tone="neutral">duplicate</Badge>}</td>
+                  <td>
+                    {r.duplicate && <Badge tone="neutral">duplicate</Badge>}
+                    {p.suspects.some((x) => x.rowIndex === r.rowIndex) && <Badge tone="warn">probably there</Badge>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -262,6 +274,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
                     accountId,
                     csvText,
                     mapping,
+                    importSuspects,
                     ...(save && saveName.trim() ? { saveProfile: { ...(profileId ? { id: profileId } : {}), name: saveName.trim() } } : {}),
                   },
                   alreadyImported: p.duplicateCount,
@@ -270,7 +283,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
               // Only a preview that answers what is on screen is committed.
               disabled={!accountId || !preview.current || commit.isPending || p.totalRows === 0}
             >
-              {commit.isPending ? "Importing…" : `Import ${p.totalRows - p.duplicateCount} new transaction${p.totalRows - p.duplicateCount === 1 ? "" : "s"}`}
+              {commit.isPending ? "Importing…" : `Import ${fresh} new transaction${fresh === 1 ? "" : "s"}`}
             </button>
           </div>
           <ErrorText error={commit.error} />

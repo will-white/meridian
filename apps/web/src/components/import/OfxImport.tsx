@@ -11,6 +11,7 @@ import { undoResultText } from "../../lib/ledgerCorrections.js";
 import { localToday } from "../../lib/plan.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
+import { Suspects } from "./Suspects.js";
 import { IMPORT_HISTORY_KEY, useImportUndo } from "./ImportHistory.js";
 import {
   accountsFor,
@@ -192,7 +193,7 @@ function Statement({ overview, current, accounts, fileBase64, fileKey, today }: 
           title="3. Preview"
           actions={
             <span className="muted small">
-              {s.bank && `${s.bank.totalRows} rows · ${s.bank.duplicateCount} already imported`}
+              {s.bank && `${s.bank.totalRows} rows · ${s.bank.duplicateCount} already imported${s.bank.changedCount > 0 ? ` · ${s.bank.changedCount} changed` : ""}`}
               {s.investment && `${s.investment.totalTrades} trades · ${s.investment.duplicateCount} already imported${s.investment.changedCount > 0 ? ` · ${s.investment.changedCount} changed` : ""} · ${s.investment.totalPositions} positions`}
               {` · ${s.errorCount} unreadable`}
               {isCurrent ? "" : " · updating…"}
@@ -244,20 +245,11 @@ function BankPreview({ bank, card, choices, setsBalance, patch }: { bank: NonNul
   const rows = showAll ? bank.rows : bank.rows.slice(0, 25);
   return (
     <>
-      {bank.suspectCount > 0 && (
-        <div className="imp-bar imp-bar-warn">
-          {bank.suspectCount} row{bank.suspectCount === 1 ? " is" : "s are"} probably in the ledger already, under another bank id or another day. {bank.suspectCount === 1 ? "It is" : "They are"} left out.
-          <ul>
-            {bank.suspects.slice(0, 20).map((x) => (
-              <li key={x.rowIndex}>
-                {shortDate(x.date)} · {x.description} · {money(x.amountCents)}: the ledger has {shortDate(x.ledger.date)} · {x.ledger.description}
-              </li>
-            ))}
-          </ul>
-          <label className="inline">
-            <input type="checkbox" checked={choices.importSuspects} onChange={(e) => patch({ importSuspects: e.target.checked })} /> import {bank.suspectCount === 1 ? "it" : "them"} as well
-          </label>
-        </div>
+      <Suspects count={bank.suspectCount} of={bank.suspects} why="under another bank id or another day" checked={choices.importSuspects} onChange={(importSuspects) => patch({ importSuspects })} />
+      {bank.changedCount > 0 && (
+        <p className="imp-bar imp-bar-warn">
+          {bank.changedCount} transaction{bank.changedCount === 1 ? "" : "s"} already in the ledger {bank.changedCount === 1 ? "has" : "have"} another day, amount or text in this file and will be changed to it. Undoing the import puts {bank.changedCount === 1 ? "it" : "them"} back.
+        </p>
       )}
       {bank.corrections.length > 0 && (
         <div className="imp-bar imp-bar-warn">
@@ -290,7 +282,7 @@ function BankPreview({ bank, card, choices, setsBalance, patch }: { bank: NonNul
                 </td>
                 <td className={`num ${r.amountCents.startsWith("-") ? "neg" : "pos"}`}>{money(r.amountCents)}</td>
                 <td>
-                  {r.duplicate && <Badge tone="neutral">already imported</Badge>}
+                  {r.duplicate && <Badge tone={r.changed ? "warn" : "neutral"}>{r.changed ? "will be changed" : "already imported"}</Badge>}
                   {r.suspect && <Badge tone="warn">probably there</Badge>}
                 </td>
               </tr>

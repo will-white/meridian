@@ -582,6 +582,7 @@ export function bankResultText(r: ImportResult, alreadyImported: number): string
   const unread = r.errors.length;
   return (
     `Imported ${r.created} new, skipped ${duplicates} duplicate${duplicates === 1 ? "" : "s"}, paired ${r.transfersPaired} transfer${r.transfersPaired === 1 ? "" : "s"}.` +
+    (r.suspects ? ` ${r.suspects} left out as probably already in the ledger.` : "") +
     (unread > 0 ? ` ${unread} row${unread === 1 ? "" : "s"} could not be read.` : "")
   );
 }

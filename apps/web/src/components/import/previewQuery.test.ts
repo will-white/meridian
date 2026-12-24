@@ -191,7 +191,7 @@ function bankServer() {
       mapping: structuredClone(used) as CsvPreviewResponse["mapping"],
       rows: [],
       totalRows: 2,
-      duplicateCount: body.accountId ? 1 : 0,
+      duplicateCount: body.accountId ? 1 : 0, suspects: [], suspectCount: 0,
       errors: [],
     };
     return json(200, response);
@@ -328,7 +328,7 @@ describe("the bank preview flow", () => {
     const first = nextFileKey();
     const second = nextFileKey();
     expect(second).not.toBe(first);
-    const earlier: CsvPreviewResponse = { headers: ["a"], sampleRows: [], mapping: null, rows: [], totalRows: 9, duplicateCount: 0, errors: [] };
+    const earlier: CsvPreviewResponse = { headers: ["a"], sampleRows: [], mapping: null, rows: [], totalRows: 9, duplicateCount: 0, suspects: [], suspectCount: 0, errors: [] };
     qc.setQueryData(previewQueryOptions<BankPreviewBody, CsvPreviewResponse>("/import/csv/preview", { csvText: "a\n1\n" }, first).queryKey, earlier);
     const observer = new QueryObserver(qc, previewQueryOptions<BankPreviewBody, CsvPreviewResponse>("/import/csv/preview", { csvText: "a\n1\n" }, first));
     const unsubscribe = observer.subscribe(() => undefined);
@@ -373,7 +373,7 @@ function mapperServer() {
     const headers = previewCells([rows[0]!])[0]!;
     const mapping = body.mapping ?? guessCsvMapping(headers, rows.slice(1, 6));
     const sampleRows = previewCells(rows.slice(0, 6));
-    if (!mapping) return json(200, { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, errors: [] } satisfies CsvPreviewResponse);
+    if (!mapping) return json(200, { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, suspects: [], suspectCount: 0, errors: [] } satisfies CsvPreviewResponse);
     try {
       const mapped = await mapCsvRows(rows, mapping);
       const response: CsvPreviewResponse = {
@@ -382,7 +382,7 @@ function mapperServer() {
         mapping: CsvMapping.parse(mapping),
         rows: mapped.rows.map((m) => ({ rowIndex: m.rowIndex, date: m.date, amountCents: m.amountCents.toString(), description: m.description, ...(m.memo ? { memo: m.memo } : {}), externalId: m.externalId, duplicate: false })),
         totalRows: mapped.rows.length,
-        duplicateCount: 0,
+        duplicateCount: 0, suspects: [], suspectCount: 0,
         errors: mapped.errors,
       };
       return json(200, response);

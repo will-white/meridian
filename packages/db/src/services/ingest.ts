@@ -75,6 +75,8 @@ export interface IngestOptions {
    * Looked up once from the account row when the caller does not pass it.
    */
   accountType?: AccountType;
+  /** A file's items: only a row of the same day is the same purchase (`findSameTransactions`). */
+  sameDay?: boolean;
   /**
    * Replaying a stored payload (audit a5-ingest-transfers-13): posted items are found by id (or
    * as duplicates) and inserted when the ledger lacks them; pending items are never inserted, no
@@ -128,12 +130,12 @@ export const DUPLICATE_MAX_DAYS = 5;
  */
 export const PENDING_POSTS_WITHIN_DAYS = 31;
 
-type TxnRow = typeof transaction.$inferSelect;
+export type TxnRow = typeof transaction.$inferSelect;
 /** A row or an item to match, with the day it posted when that is known (a feed row's `posted_at`, in UTC as the Bridge dates). */
-type Candidate = PendingRow & { postedDate: IsoDate | null };
-type Item = PostedIncoming & { postedDate: IsoDate | null };
+export type Candidate = PendingRow & { postedDate: IsoDate | null };
+export type Item = PostedIncoming & { postedDate: IsoDate | null };
 
-const asCandidate = (r: TxnRow): Candidate => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription, postedDate: r.postedAt ? toIsoDate(r.postedAt) : null });
+export const asCandidate = (r: TxnRow): Candidate => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription, postedDate: r.postedAt ? toIsoDate(r.postedAt) : null });
 const asIncoming = (i: IncomingTransaction): Item => ({ externalId: i.externalId, amountCents: i.amountCents, date: i.date, description: i.description, postedDate: i.postedAt ? toIsoDate(i.postedAt) : null });
 
 /**
@@ -141,12 +143,16 @@ const asIncoming = (i: IncomingTransaction): Item => ({ externalId: i.externalId
  * posting day of one against the other's date. The feed dates a row by the day of the purchase
  * and keeps the day it posted; a bank's file dates it by the posting day.
  */
-const purchaseDays = (row: Candidate, item: Item): number => {
+export const purchaseDays = (row: Candidate, item: Item): number => {
   let days = Math.abs(dayDiff(row.date, item.date));
   if (row.postedDate) days = Math.min(days, Math.abs(dayDiff(row.postedDate, item.date)));
   if (item.postedDate) days = Math.min(days, Math.abs(dayDiff(row.date, item.postedDate)));
   return days;
 };
+
+/** The dates `purchaseDays` compares. */
+export const purchaseDates = { row: (r: Candidate) => (r.postedDate ? [r.date, r.postedDate] : [r.date]), item: (i: Item) => (i.postedDate ? [i.date, i.postedDate] : [i.date]) };
+const ownDate = { row: (r: Candidate) => [r.date], item: (i: Item) => [i.date] };
 
 /**
  * Days from the date of a purchase's pending form to the date of its posted form from another
@@ -157,6 +163,14 @@ const postingDays = (pendingDate: IsoDate, postedDate: IsoDate): number => {
   const days = dayDiff(pendingDate, postedDate);
   return days < -DUPLICATE_MAX_DAYS ? Number.POSITIVE_INFINITY : Math.abs(days);
 };
+
+/** Pending in one source, posted in the other (second round): strongly similar texts, also another amount. */
+export const laterForm = (pendingDate: (row: Candidate, item: Item) => [IsoDate, IsoDate]): MatchPendingOptions<Candidate, Item> => ({
+  minSimilarity: STRONG_SIMILARITY,
+  maxDays: PENDING_POSTS_WITHIN_DAYS,
+  dayDistance: (row, item) => postingDays(...pendingDate(row, item)),
+  near: ownDate,
+});
 
 /**
  * The rows of an account that are the same purchases as `items` from another source (decision
@@ -185,13 +199,16 @@ const postingDays = (pendingDate: IsoDate, postedDate: IsoDate): number => {
  *   feed stopped listing by id (a re-keyed account); `unlisted` adds the posted feed rows of the
  *   window the feed no longer lists while it lists others, for an item of the same day, amount
  *   and merchant (a re-key seen in part, second round).
+ *
+ * `sameDay` (a bank statement of an OFX file, Phase 6 review OFX-5): only a row dated or posted
+ * on the item's own day counts; the caller asks the household about the others (`otherDay.ts`).
  */
 export async function findSameTransactions(
   tx: DbOrTx,
   accountId: string,
   source: "simplefin" | "csv",
   items: readonly IncomingTransaction[],
-  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[] } = {},
+  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[]; sameDay?: boolean } = {},
 ): Promise<Map<string, TxnRow>> {
   const out = new Map<string, TxnRow>();
   if (items.length === 0) return out;
@@ -261,7 +278,12 @@ export async function findSameTransactions(
         .select({ transactionId: transactionAlias.transactionId, externalId: transactionAlias.externalId })
         .from(transactionAlias)
         .where(and(inArray(transactionAlias.transactionId, ids), eq(transactionAlias.source, source)));
-      for (const a of aliases) if (a.transactionId) pointing.set(a.transactionId, [...(pointing.get(a.transactionId) ?? []), a.externalId]);
+      for (const a of aliases) {
+        if (!a.transactionId) continue;
+        const list = pointing.get(a.transactionId);
+        if (list) list.push(a.externalId);
+        else pointing.set(a.transactionId, [a.externalId]);
+      }
     }
   }
   const exclude = options.exclude ?? new Set<string>();
@@ -273,19 +295,15 @@ export async function findSameTransactions(
     const free = candidates.filter((r) => !used.has(r.id));
     const waiting = left.filter((i) => !out.has(i.externalId));
     if (free.length === 0 || waiting.length === 0) return;
+    const byId = new Map(free.map((r) => [r.id, r]));
     for (const [ext, id] of matchPendingToPosted(free.map(asCandidate), waiting.map(asIncoming), match)) {
-      out.set(ext, free.find((r) => r.id === id)!);
+      out.set(ext, byId.get(id)!);
       used.add(id);
     }
   };
-  // Pending in one source, posted in the other (second round).
-  const laterForm = (pendingDate: (row: Candidate, item: Item) => [IsoDate, IsoDate]): Match => ({
-    minSimilarity: STRONG_SIMILARITY,
-    maxDays: PENDING_POSTS_WITHIN_DAYS,
-    dayDistance: (row, item) => postingDays(...pendingDate(row, item)),
-  });
 
   if (source === "csv") {
+    const maxDays = options.sameDay ? 0 : DUPLICATE_MAX_DAYS;
     const schemesOf = (r: TxnRow): Set<CsvIdScheme> => {
       const ids = [...(pointing.get(r.id) ?? []), ...(r.source === "csv" && r.externalId ? [r.externalId] : [])];
       return new Set(ids.map((id) => csvIdScheme(id) ?? "csv"));
@@ -293,7 +311,9 @@ export async function findSameTransactions(
     const byScheme = new Map<CsvIdScheme, IncomingTransaction[]>();
     for (const item of items) {
       const scheme = csvIdScheme(item.externalId) ?? "csv2";
-      byScheme.set(scheme, [...(byScheme.get(scheme) ?? []), item]);
+      const group = byScheme.get(scheme);
+      if (group) group.push(item);
+      else byScheme.set(scheme, [item]);
     }
     for (const [scheme, group] of byScheme) {
       // The same file under another id scheme: one of its rows, the same day, amount and description.
@@ -306,14 +326,15 @@ export async function findSameTransactions(
       take(
         open.filter((r) => r.source !== "csv" && schemesOf(r).size === 0),
         group,
-        { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays },
+        { changedAmounts: false, maxDays, dayDistance: purchaseDays, near: purchaseDates },
       );
       // A feed or manual row only another id scheme named: the same file's purchase, read before under another id.
       take(
         open.filter((r) => r.source !== "csv" && schemesOf(r).size > 0 && !schemesOf(r).has(scheme)),
         group,
-        { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays },
+        { changedAmounts: false, maxDays, dayDistance: purchaseDays, near: purchaseDates },
       );
+      if (options.sameDay) continue;
       // A charge the feed still has pending that the file shows posted, with its tip or weeks later (second round).
       take(
         open.filter((r) => r.source === "simplefin" && r.pending && schemesOf(r).size === 0),
@@ -330,6 +351,7 @@ export async function findSameTransactions(
     changedAmounts: false,
     maxDays: DUPLICATE_MAX_DAYS,
     dayDistance: purchaseDays,
+    near: purchaseDates,
   });
   // A posted row the feed listed by another id before, while it lists other rows of the window by theirs (second round).
   take((options.unlisted ?? []).filter((r) => !exclude.has(r.id)), postedItems, { changedAmounts: false, maxDays: 0, minSimilarity: STRONG_SIMILARITY });
@@ -588,6 +610,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     const remaining = fresh.filter((f) => !replacements.has(f.externalId));
     const sameAs = await findSameTransactions(tx, options.accountId, options.source, remaining, {
       exclude: new Set([...replacedIds, ...[...folds.values()].map((r) => r.id), ...named]),
+      sameDay: options.sameDay ?? false,
       rekeyed,
       unlisted: unlistedPosted,
     });

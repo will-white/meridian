@@ -23,9 +23,9 @@ export function candidateLabel(c: TransferCandidateView): string {
 }
 
 /** The register's line after an import is undone. */
-export function undoResultText(r: UndoImportResult & Partial<Pick<UndoImportResponse, "positionsRestored" | "balanceRestored">>): string {
+export function undoResultText(r: UndoImportResult & Partial<Pick<UndoImportResponse, "rowsRestored" | "positionsRestored" | "balanceRestored">>): string {
   const back = r.positionsRestored ? ", the day's positions put back as they were" : r.balanceRestored ? ", the day's balance put back as it was" : "";
-  return `Import undone: ${plural(r.removed, "row", "rows")} removed${r.forgotten > 0 ? `, ${plural(r.forgotten, "duplicate", "duplicates")} forgotten` : ""}${back}. The file can be imported again.`;
+  return `Import undone: ${plural(r.removed, "row", "rows")} removed${r.rowsRestored ? `, ${plural(r.rowsRestored, "changed row", "changed rows")} put back as ${r.rowsRestored === 1 ? "it was" : "they were"}` : ""}${r.forgotten > 0 ? `, ${plural(r.forgotten, "duplicate", "duplicates")} forgotten` : ""}${back}. The file can be imported again.`;
 }
 
 /**

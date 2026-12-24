@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CsvImportHistoryItem, ImportResult, MappedPositionView, MappedRowView, MappedTradeView, PositionsImportResult, PreviewSecurityRef, RowChoice, TradesImportResult, UndoImportResult } from "./api.js";
+import { CsvImportHistoryItem, ImportResult, ImportSuspectView, LedgerRowRef, MappedPositionView, MappedRowView, MappedTradeView, PositionsImportResult, PreviewSecurityRef, RowChoice, TradesImportResult, UndoImportResult } from "./api.js";
 import { HoldingSource, ImportLogKind } from "./enums.js";
 import { CentsString, IsoDateInput, IsoDateString, MAX_LIST_ITEMS } from "./wire.js";
 
@@ -34,11 +34,11 @@ const OfxRowError = z.object({ rowIndex: z.number().int(), code: z.string(), mes
 export const OfxBankRowView = MappedRowView.extend({
   /** The ledger probably has the purchase, under a bank id this file no longer lists or another day; not imported unless asked. */
   suspect: z.boolean(),
+  /** The ledger has the row by its bank id with another day, amount or text: the import changes it. */
+  changed: z.boolean(),
   note: z.string().nullable(),
 });
 export type OfxBankRowView = z.infer<typeof OfxBankRowView>;
-
-const LedgerRowRef = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string() });
 
 export const OfxCorrectionView = z.object({
   rowIndex: z.number().int(),
@@ -55,7 +55,9 @@ export const OfxBankPreview = z.object({
   rows: z.array(OfxBankRowView),
   totalRows: z.number().int(),
   duplicateCount: z.number().int(),
-  suspects: z.array(z.object({ rowIndex: z.number().int(), date: IsoDateString, amountCents: CentsString, description: z.string(), ledger: LedgerRowRef })),
+  /** Of the duplicates, those the import changes. */
+  changedCount: z.number().int(),
+  suspects: z.array(ImportSuspectView),
   suspectCount: z.number().int(),
   corrections: z.array(OfxCorrectionView),
   /** The statement's own balance, as stated. `canRecord` is false for an account whose balance comes from its feed. */
@@ -152,7 +154,7 @@ export const UndoImportBody = z.object({
   /** Also remove rows that were edited by hand (otherwise 409 `edited_rows`). */
   force: z.boolean().default(false),
 });
-export const UndoImportResponse = UndoImportResult.extend({ positionsRestored: z.boolean(), balanceRestored: z.boolean() });
+export const UndoImportResponse = UndoImportResult.extend({ rowsRestored: z.number().int(), positionsRestored: z.boolean(), balanceRestored: z.boolean() });
 export type UndoImportResponse = z.infer<typeof UndoImportResponse>;
 
 /** `GET /api/import/history`: the latest imports of files, whatever their kind. */

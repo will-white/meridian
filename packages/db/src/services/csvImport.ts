@@ -2,7 +2,10 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { IsoDate, MappedRow } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import { account, connection, importLog, investmentTxn, transaction, transactionAlias } from "../schema/index.js";
-import { findSameTransactions, ingestTransactions, type IncomingTransaction } from "./ingest.js";
+import { rememberBefore } from "./holdings.js";
+import { findSameTransactions, ingestTransactions, type IncomingTransaction, type TxnRow } from "./ingest.js";
+import { lockLedger } from "./ledgerLock.js";
+import { fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
 import { loadRules } from "./rules.js";
 import { pairTransfersInDb } from "./transfers.js";
 
@@ -28,9 +31,62 @@ const toIncoming = (r: MappedRow): IncomingTransaction => {
  * purchase: a row that is the same purchase as one the feed or the household already has
  * (`findSameTransactions`) is not inserted, and its id is kept so a re-import knows it.
  */
-export async function importCsvRows(db: DbOrTx, options: { accountId: string; rows: readonly MappedRow[]; importLogId?: string }): Promise<CsvImportResult> {
+export async function importCsvRows(db: DbOrTx, options: ImportCsvRowsOptions): Promise<CsvImportResult> {
+  const { importLogId } = options;
+  if (!importLogId) return writeCsvRows(db, options);
+  return db.transaction(async (tx) => {
+    await lockLedger(tx);
+    // A row whose id the ledger has is refreshed: what it was is kept with the file, so an undo puts it back (Phase 6 review, OFX-1).
+    const was = await bankRowsById(tx, options);
+    const result = await writeCsvRows(tx, options);
+    if (result.updated > 0) {
+      const now = await bankRowsById(tx, options);
+      const updated: UpdatedBankRow[] = [];
+      for (const [id, before] of was) {
+        const left = now.get(id);
+        if (left && JSON.stringify(left) !== JSON.stringify(before)) updated.push({ id, was: before, left });
+      }
+      if (updated.length > 0) await rememberBefore(tx, importLogId, { updated });
+    }
+    return result;
+  });
+}
+
+export interface ImportCsvRowsOptions {
+  accountId: string;
+  rows: readonly MappedRow[];
+  importLogId?: string;
+  /** Only a row of the same day is the same purchase (`findSameTransactions`). */
+  sameDay?: boolean;
+}
+
+/** The bank's own fields of a ledger row, as an import log keeps them. */
+export interface BankFields {
+  date: IsoDate;
+  amountCents: string;
+  rawDescription: string;
+  memo: string | null;
+}
+export interface UpdatedBankRow {
+  id: string;
+  was: BankFields;
+  left: BankFields;
+}
+
+export const bankFields = (r: Pick<typeof transaction.$inferSelect, "date" | "amountCents" | "rawDescription" | "memo">): BankFields => ({ date: r.date, amountCents: r.amountCents.toString(), rawDescription: r.rawDescription, memo: r.memo });
+
+async function bankRowsById(tx: DbOrTx, { accountId, rows }: ImportCsvRowsOptions): Promise<Map<string, BankFields>> {
+  const out = new Map<string, BankFields>();
+  for (let i = 0; i < rows.length; i += 500) {
+    const ids = rows.slice(i, i + 500).map((r) => r.externalId);
+    for (const r of await tx.select().from(transaction).where(and(eq(transaction.accountId, accountId), inArray(transaction.externalId, ids)))) out.set(r.id, bankFields(r));
+  }
+  return out;
+}
+
+async function writeCsvRows(db: DbOrTx, options: ImportCsvRowsOptions): Promise<CsvImportResult> {
   const rules = await loadRules(db);
-  const ingestOptions: Parameters<typeof ingestTransactions>[2] = { accountId: options.accountId, source: "csv", rules };
+  const ingestOptions: Parameters<typeof ingestTransactions>[2] = { accountId: options.accountId, source: "csv", rules, sameDay: options.sameDay ?? false };
   if (options.importLogId) ingestOptions.importLogId = options.importLogId;
   const stats = await ingestTransactions(db, options.rows.map(toIncoming), ingestOptions);
   let transfersPaired = 0;
@@ -56,7 +112,7 @@ export async function csvDuplicateIds(db: DbOrTx, accountId: string, rows: reado
 }
 
 /** `csvDuplicateIds`, with the ledger rows (their ids) that the duplicates are. */
-export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonly MappedRow[]): Promise<{ externalIds: Set<string>; rowIds: Set<string> }> {
+export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonly MappedRow[], options: { sameDay?: boolean } = {}): Promise<{ externalIds: Set<string>; rowIds: Set<string> }> {
   const out = new Set<string>();
   const named = new Set<string>();
   const ids = [...new Set(rows.map((r) => r.externalId))];
@@ -80,12 +136,59 @@ export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonl
     }
   }
   const unknown = rows.filter((r) => !out.has(r.externalId));
-  const same = await findSameTransactions(db, accountId, "csv", unknown.map(toIncoming), { exclude: named });
+  const same = await findSameTransactions(db, accountId, "csv", unknown.map(toIncoming), { exclude: named, sameDay: options.sameDay ?? false });
   for (const [id, row] of same) {
     out.add(id);
     named.add(row.id);
   }
   return { externalIds: out, rowIds: named };
+}
+
+export interface CsvFileMatches {
+  /** External ids of the rows the ledger has. */
+  duplicates: Set<string>;
+  /** Rows whose purchase an OFX statement probably brought under another day (`matchOtherDays`). */
+  suspects: Map<string, TxnRow>;
+}
+
+/**
+ * What the ledger has of a bank CSV file's rows (read only; the rules of `importCsvFile`): its
+ * duplicates, and the rows an OFX statement dated by another day (Phase 6 review, OFX-6). A CSV
+ * file states no range, so it covers the days from its first row to its last.
+ */
+export async function matchCsvFile(db: DbOrTx, accountId: string, rows: readonly MappedRow[]): Promise<CsvFileMatches> {
+  const { externalIds: duplicates, rowIds: taken } = await csvDuplicates(db, accountId, rows);
+  const open = rows.filter((r) => !duplicates.has(r.externalId));
+  if (open.length === 0) return { duplicates, suspects: new Map() };
+  const ledger = (await ledgerRowsNear(db, accountId, rows, 0)).filter((r) => !r.pending);
+  const ids = await fileIdsOf(db, ledger);
+  const days = rows.map((r) => r.date).sort();
+  // The feed's rows and the household's were compared above, over the same days.
+  const eligible = (r: TxnRow) => r.source === "csv" && ids.get(r.id)!.every((id) => id.startsWith("ofx"));
+  return { duplicates, suspects: matchOtherDays({ rows, open, ledger, taken, eligible, start: days[0]!, end: days[days.length - 1]! }) };
+}
+
+/** The ids of suspects point at the rows they probably are, so the next import of the file knows them. */
+export async function recordSuspects(tx: DbOrTx, accountId: string, suspects: ReadonlyMap<string, TxnRow>, importLogId: string | undefined): Promise<void> {
+  const aliases = [...suspects].map(([externalId, row]) => ({ accountId, externalId, transactionId: row.id, source: "csv" as const, importLogId: importLogId ?? null }));
+  for (let i = 0; i < aliases.length; i += 500) await tx.insert(transactionAlias).values(aliases.slice(i, i + 500)).onConflictDoNothing();
+}
+
+export interface CsvFileImportResult extends CsvImportResult {
+  /** Rows the ledger probably has from an OFX statement, under another day: recorded, not imported. */
+  suspects: number;
+}
+
+/** Import a bank's CSV file: `importCsvRows`, with the suspects left out unless they are asked for. */
+export async function importCsvFile(db: DbOrTx, input: { accountId: string; rows: readonly MappedRow[]; importSuspects?: boolean; importLogId?: string }): Promise<CsvFileImportResult> {
+  const { importSuspects, ...rest } = input;
+  return db.transaction(async (tx) => {
+    await lockLedger(tx);
+    const suspects = importSuspects ? new Map<string, TxnRow>() : (await matchCsvFile(tx, input.accountId, input.rows)).suspects;
+    await recordSuspects(tx, input.accountId, suspects, input.importLogId);
+    const result = await importCsvRows(tx, rest);
+    return { ...result, duplicates: result.duplicates - suspects.size, suspects: suspects.size };
+  });
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

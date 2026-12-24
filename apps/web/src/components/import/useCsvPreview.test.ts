@@ -161,7 +161,7 @@ function server() {
       mapping: structuredClone(used) as CsvPreviewResponse["mapping"],
       rows: [],
       totalRows: isB ? 1 : 2,
-      duplicateCount: body.accountId ? 1 : 0,
+      duplicateCount: body.accountId ? 1 : 0, suspects: [], suspectCount: 0,
       errors: [],
     };
     return json(200, response);

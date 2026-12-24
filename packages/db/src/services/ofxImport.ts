@@ -1,121 +1,155 @@
-import { and, desc, eq, gte, inArray, like, lte, sql } from "drizzle-orm";
-import { csvIdScheme, csvIdText, matchPendingToPosted, STRONG_SIMILARITY, type IsoDate, type MappedRow, type OfxBankMapping, type OfxStatement } from "@meridian/shared";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { csvIdText, sha256Hex, similarityCache, STRONG_SIMILARITY, type IsoDate, type MappedRow, type OfxBankMapping, type OfxBankRow, type OfxStatement } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
 import { importLog, transaction, transactionAlias } from "../schema/index.js";
-import { csvDuplicates, importCsvRows, namedImportAccount, type CsvImportResult } from "./csvImport.js";
+import { csvDuplicates, importCsvRows, namedImportAccount, recordSuspects, type CsvImportResult } from "./csvImport.js";
 import { importStatementBalance } from "./holdings.js";
-import { DUPLICATE_MAX_DAYS } from "./ingest.js";
+import { DUPLICATE_MAX_DAYS, PENDING_POSTS_WITHIN_DAYS, type TxnRow } from "./ingest.js";
 import { lockLedger } from "./ledgerLock.js";
+import { daysBetween, fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
 
 /**
  * Bank and card statements of OFX and QFX files (docs/design/phase-6/polish.md §2.6, §2.8). The
  * rows go through the CSV import (`importCsvRows`): ledger rows of source `csv` with ids `ofx:`
- * and `ofx0:`. What is OFX's own is here: rows whose bank id changed (*suspects*), corrections,
+ * and `ofx0:`. What is OFX's own is here: rows whose bank id changed or whose day differs
+ * (*suspects*), bank ids used again for another purchase, corrections,
  * the statement's balance and the account a statement went into before.
  */
 
-type LedgerRow = typeof transaction.$inferSelect;
 type Coverage = Pick<OfxStatement, "start" | "end">;
 
 export interface OfxBankMatches {
+  /** The file's rows, with the ids they are imported under (`reused`). */
+  rows: OfxBankRow[];
+  /** Ids of the rows whose bank id the ledger has for another purchase: they are told apart by their content. */
+  reused: Set<string>;
+  /** Rows the ledger has by their id, which the import would change: a corrected day, amount or text. */
+  changed: Set<string>;
   /** External ids the ledger has: by id, or the same purchase from the feed, a CSV file or by hand. */
   duplicates: Set<string>;
-  /** Rows whose purchase the ledger probably has: under a bank id this file no longer lists, or from a CSV file under another day. */
-  suspects: Map<string, LedgerRow>;
+  /** Rows whose purchase the ledger probably has: under a bank id this file no longer lists, or under another day. */
+  suspects: Map<string, TxnRow>;
   /** By the id a correction names: the ledger row, when there is one. */
-  corrected: Map<string, LedgerRow>;
+  corrected: Map<string, TxnRow>;
+}
+
+/** An `ofx:` id of the file that the ledger has. */
+type Known = { row: TxnRow; own: boolean };
+
+async function rowsByFileId(tx: DbOrTx, accountId: string, externalIds: readonly string[]): Promise<Map<string, Known>> {
+  const out = new Map<string, Known>();
+  for (let i = 0; i < externalIds.length; i += 500) {
+    const slice = externalIds.slice(i, i + 500);
+    const aliased = await tx
+      .select({ externalId: transactionAlias.externalId, row: transaction })
+      .from(transactionAlias)
+      .innerJoin(transaction, eq(transaction.id, transactionAlias.transactionId))
+      .where(and(eq(transactionAlias.accountId, accountId), inArray(transactionAlias.externalId, slice)));
+    for (const a of aliased) out.set(a.externalId, { row: a.row, own: false });
+    for (const r of await tx.select().from(transaction).where(and(eq(transaction.accountId, accountId), inArray(transaction.externalId, slice)))) out.set(r.externalId!, { row: r, own: true });
+  }
+  return out;
 }
 
 /**
+ * Whether a file's row is the purchase the ledger has under its bank id (Phase 6 review, OFX-4:
+ * some banks start their ids again with every file, and `1` is another purchase each month).
+ *
+ * A row a statement brought keeps the statement's own day, amount and text, and a bank that
+ * corrects a row under its id changes little: at most `DUPLICATE_MAX_DAYS` apart, and no more
+ * than one of the three is different. A row the feed, a CSV file or the household brought has
+ * their day and text, so there the amount within those days is enough, and for a charge still
+ * pending or a row entered by hand, whose amount may change, a strongly similar text.
+ */
+function sameById({ row, own }: Known, item: MappedRow, similarity: (a: string, b: string) => number): boolean {
+  const similar = similarity(row.rawDescription, item.description) >= STRONG_SIMILARITY;
+  const days = daysBetween(row, item);
+  const equal = row.amountCents === item.amountCents;
+  if (own) return days <= DUPLICATE_MAX_DAYS && Number(days > 0) + Number(!equal) + Number(!similar) <= 1;
+  if (equal && days <= DUPLICATE_MAX_DAYS) return true;
+  return similar && days <= PENDING_POSTS_WITHIN_DAYS && (row.pending || row.source === "manual");
+}
+
+/**
+ * The file's rows with the ids the ledger is to know them by. One whose bank id names another
+ * purchase there gets an id of the bank id and its own content instead, the same one every time
+ * the file is read. (An id kept for a row the household deleted has nothing to compare with and
+ * keeps the row out, as before.)
+ */
+async function ownIds(tx: DbOrTx, accountId: string, mapping: Pick<OfxBankMapping, "rows" | "listedIds">): Promise<{ rows: OfxBankRow[]; listedIds: ReadonlySet<string>; reused: Set<string>; changed: Set<string> }> {
+  const known = await rowsByFileId(tx, accountId, mapping.rows.map((r) => r.externalId).filter((id) => id.startsWith("ofx:")));
+  const similarity = similarityCache();
+  const listedIds = new Set(mapping.listedIds);
+  const reused = new Set<string>();
+  const changed = new Set<string>();
+  const rows: OfxBankRow[] = [];
+  for (const item of mapping.rows) {
+    const there = known.get(item.externalId);
+    if (!there || sameById(there, item, similarity)) {
+      rows.push(item);
+      const r = there?.own ? there.row : undefined;
+      if (r && (r.date !== item.date || r.amountCents !== item.amountCents || r.rawDescription !== item.description || (r.memo ?? null) !== (item.memo ?? null))) changed.add(item.externalId);
+      continue;
+    }
+    // Without the sign: the switch for the signs does not make another row of it.
+    const amount = item.amountCents < 0n ? -item.amountCents : item.amountCents;
+    const externalId = `ofx0:${await sha256Hex(`${item.externalId}|${item.date}|${amount}|${csvIdText(item.description)}`)}`;
+    listedIds.delete(item.externalId);
+    reused.add(externalId);
+    rows.push({ ...item, externalId });
+  }
+  return { rows, listedIds, reused, changed };
+}
+
+/**
+ * Rows of the file whose purchase the ledger probably has.
+ *
  * Banks that renumber: a file claims to list every row between `DTSTART` and `DTEND`. A ledger
  * row of those days that came by an `ofx:` id the file does not list was given a new id, so a
- * new row of the same day, amount and description is that row. A row the feed or the household
- * brought first keeps its own date and text, so for it the days and the description may differ
- * as they may between two sources. One to one.
- *
- * By the same claim, a row a CSV file brought for those days is one the statement lists too. One
- * that no row of the statement was matched to by its day (`taken` holds those that were) is
- * there under another day, the purchase's in one file and the posting's in the other: a new row
- * of its amount, a strongly similar text and at most `DUPLICATE_MAX_DAYS` away is that row.
+ * new row of the same day, amount and description is that row. One to one. A row the feed or
+ * the household brought first keeps its own date and text, so with such an id it is looked for
+ * like one no statement has named: under another day (`matchOtherDays`).
  */
-async function findRenumbered(tx: DbOrTx, accountId: string, rows: readonly MappedRow[], listedIds: ReadonlySet<string>, range: Coverage, taken: ReadonlySet<string>): Promise<Map<string, LedgerRow>> {
-  const out = new Map<string, LedgerRow>();
+async function findSuspects(tx: DbOrTx, accountId: string, rows: readonly MappedRow[], open: readonly MappedRow[], listedIds: ReadonlySet<string>, range: Coverage, taken: ReadonlySet<string>): Promise<Map<string, TxnRow>> {
+  const out = new Map<string, TxnRow>();
+  if (open.length === 0) return out;
   const { start, end } = range;
-  const items = rows.filter((r) => r.externalId.startsWith("ofx:"));
-  if (rows.length === 0 || start === null || end === null) return out;
-  const amounts = [...new Set(rows.map((r) => r.amountCents))];
-  const candidates: LedgerRow[] = [];
-  for (let i = 0; i < amounts.length; i += 500) {
-    candidates.push(
-      ...(await tx
-        .select()
-        .from(transaction)
-        .where(and(eq(transaction.accountId, accountId), inArray(transaction.amountCents, amounts.slice(i, i + 500)), gte(transaction.date, start), lte(transaction.date, end)))
-        .orderBy(transaction.date, transaction.id)),
-    );
-  }
-  const idsOf = new Map<string, string[]>(candidates.map((r) => [r.id, r.externalId?.startsWith("ofx:") ? [r.externalId] : []]));
-  const byContentId = new Set(candidates.filter((r) => csvIdScheme(r.externalId) === "ofx0").map((r) => r.id));
-  for (let i = 0; i < candidates.length; i += 500) {
-    const slice = candidates.slice(i, i + 500).map((r) => r.id);
-    const aliases = await tx.select({ id: transactionAlias.transactionId, externalId: transactionAlias.externalId }).from(transactionAlias).where(and(inArray(transactionAlias.transactionId, slice), like(transactionAlias.externalId, "ofx%")));
-    for (const a of aliases) {
-      if (a.externalId.startsWith("ofx:")) idsOf.get(a.id!)!.push(a.externalId);
-      else byContentId.add(a.id!);
-    }
-  }
-  const open = candidates.filter((r) => {
-    const ids = idsOf.get(r.id)!;
-    return ids.length > 0 && !ids.some((id) => listedIds.has(id));
-  });
-  const used = new Set<string>();
+  const ledger = await ledgerRowsNear(tx, accountId, rows, PENDING_POSTS_WITHIN_DAYS);
+  const ids = await fileIdsOf(tx, ledger);
+  const fileIds = (r: TxnRow) => ids.get(r.id)!.filter((id) => id.startsWith("ofx"));
+  const inRange = (r: TxnRow) => start !== null && end !== null && r.date >= start && r.date <= end;
+  const renumbered = (r: TxnRow) => inRange(r) && !taken.has(r.id) && fileIds(r).length > 0 && fileIds(r).every((id) => id.startsWith("ofx:") && !listedIds.has(id));
   const keyOf = (date: IsoDate, amountCents: bigint, description: string) => `${date}|${amountCents}|${csvIdText(description)}`;
-  const byContent = new Map<string, LedgerRow[]>();
-  for (const r of open) {
+  const byContent = new Map<string, { rows: TxnRow[]; next: number }>();
+  for (const r of ledger) {
+    if (!renumbered(r)) continue;
     const key = keyOf(r.date, r.amountCents, r.rawDescription);
-    byContent.set(key, [...(byContent.get(key) ?? []), r]);
+    const list = byContent.get(key);
+    if (list) list.rows.push(r);
+    else byContent.set(key, { rows: [r], next: 0 });
   }
-  for (const item of items) {
-    const row = byContent.get(keyOf(item.date, item.amountCents, item.description))?.shift();
+  const used = new Set(taken);
+  for (const item of open) {
+    const list = item.externalId.startsWith("ofx:") ? byContent.get(keyOf(item.date, item.amountCents, item.description)) : undefined;
+    const row = list?.rows[list.next];
     if (!row) continue;
+    list!.next++;
     used.add(row.id);
     out.set(item.externalId, row);
   }
-  const elsewhere = open.filter((r) => r.source !== "csv" && !used.has(r.id));
-  const left = items.filter((i) => !out.has(i.externalId));
-  const matched = matchPendingToPosted(
-    elsewhere.map((r) => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
-    left.map((i) => ({ externalId: i.externalId, amountCents: i.amountCents, date: i.date, description: i.description })),
-    { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, minSimilarity: STRONG_SIMILARITY },
-  );
-  for (const [externalId, id] of matched) out.set(externalId, elsewhere.find((r) => r.id === id)!);
-  const fromCsv = candidates.filter((r) => r.source === "csv" && idsOf.get(r.id)!.length === 0 && !byContentId.has(r.id) && !taken.has(r.id));
-  const otherDay = matchPendingToPosted(
-    fromCsv.map((r) => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
-    rows.filter((r) => !out.has(r.externalId)).map((i) => ({ externalId: i.externalId, amountCents: i.amountCents, date: i.date, description: i.description })),
-    { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, minSimilarity: STRONG_SIMILARITY },
-  );
-  for (const [externalId, id] of otherDay) out.set(externalId, fromCsv.find((r) => r.id === id)!);
+  const eligible = (r: TxnRow) => fileIds(r).length === 0 || (r.source !== "csv" && renumbered(r));
+  const left = open.filter((r) => !out.has(r.externalId));
+  for (const [id, row] of matchOtherDays({ rows, open: left, ledger, taken: used, eligible, start, end })) out.set(id, row);
   return out;
 }
 
 /** What the ledger has of a statement's rows: read only, the same rules as `importOfxBankRows`. */
 export async function matchOfxBankRows(db: DbOrTx, accountId: string, mapping: OfxBankMapping, range: Coverage): Promise<OfxBankMatches> {
-  const { externalIds: duplicates, rowIds } = await csvDuplicates(db, accountId, mapping.rows);
-  const suspects = await findRenumbered(db, accountId, mapping.rows.filter((r) => !duplicates.has(r.externalId)), mapping.listedIds, range, rowIds);
-  const corrected = new Map<string, LedgerRow>();
-  const named = [...new Set(mapping.corrections.map((c) => c.correctsId))];
-  for (let i = 0; i < named.length; i += 500) {
-    const slice = named.slice(i, i + 500);
-    for (const r of await db.select().from(transaction).where(and(eq(transaction.accountId, accountId), inArray(transaction.externalId, slice)))) corrected.set(r.externalId!, r);
-    const aliased = await db
-      .select({ externalId: transactionAlias.externalId, row: transaction })
-      .from(transactionAlias)
-      .innerJoin(transaction, eq(transaction.id, transactionAlias.transactionId))
-      .where(and(eq(transactionAlias.accountId, accountId), inArray(transactionAlias.externalId, slice)));
-    for (const a of aliased) corrected.set(a.externalId, a.row);
-  }
-  return { duplicates, suspects, corrected };
+  const { rows, listedIds, reused, changed } = await ownIds(db, accountId, mapping);
+  const { externalIds: duplicates, rowIds } = await csvDuplicates(db, accountId, rows, { sameDay: true });
+  const suspects = await findSuspects(db, accountId, rows, rows.filter((r) => !duplicates.has(r.externalId)), listedIds, range, rowIds);
+  const named = await rowsByFileId(db, accountId, [...new Set(mapping.corrections.map((c) => c.correctsId))]);
+  return { rows, reused, changed, duplicates, suspects, corrected: new Map([...named].map(([id, k]) => [id, k.row])) };
 }
 
 export interface OfxBankImportResult extends CsvImportResult {
@@ -141,15 +175,10 @@ export interface ImportOfxBankInput {
 export async function importOfxBankRows(db: Db, input: ImportOfxBankInput): Promise<OfxBankImportResult> {
   return db.transaction(async (tx) => {
     await lockLedger(tx);
-    const { rows } = input.mapping;
-    let suspects = 0;
-    if (!input.importSuspects) {
-      const found = (await matchOfxBankRows(tx, input.accountId, { ...input.mapping, corrections: [] }, input.range)).suspects;
-      suspects = found.size;
-      const aliases = [...found].map(([externalId, row]) => ({ accountId: input.accountId, externalId, transactionId: row.id, source: "csv" as const, importLogId: input.importLogId }));
-      for (let i = 0; i < aliases.length; i += 500) await tx.insert(transactionAlias).values(aliases.slice(i, i + 500)).onConflictDoNothing();
-    }
-    const result = await importCsvRows(tx, { accountId: input.accountId, rows, importLogId: input.importLogId });
+    const found = await matchOfxBankRows(tx, input.accountId, { ...input.mapping, corrections: [] }, input.range);
+    const suspects = input.importSuspects ? 0 : found.suspects.size;
+    if (!input.importSuspects) await recordSuspects(tx, input.accountId, found.suspects, input.importLogId);
+    const result = await importCsvRows(tx, { accountId: input.accountId, rows: found.rows, importLogId: input.importLogId, sameDay: true });
     const balanceWritten = input.balance ? await importStatementBalance(tx, { accountId: input.accountId, date: input.balance.date, balanceCents: input.balance.amountCents, importLogId: input.importLogId, today: input.today }) : null;
     return { ...result, duplicates: result.duplicates - suspects, suspects, balanceWritten };
   });

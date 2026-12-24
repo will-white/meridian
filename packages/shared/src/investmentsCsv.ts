@@ -560,6 +560,8 @@ export interface MappedTrade {
   rawDescription: string;
   derived: Array<"amount" | "price">;
   warnings: string[];
+  /** The file names the security by its number only (an OFX file without an entry for it in its list): `name` or `cusip` may be all there is, although an earlier file said more. */
+  securityUnlisted?: true;
 }
 
 export interface TradesSkip {

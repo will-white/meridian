@@ -28,7 +28,7 @@ const statement = (over: Partial<OfxStatementView> = {}): OfxStatementView => ({
   errorCount: 0,
   suggestedAccountId: null,
   accountId: null,
-  bank: { rows: [], totalRows: 4, duplicateCount: 1, suspects: [], suspectCount: 1, corrections: [], balance: { date: "2026-10-14", amountCents: "120000", canRecord: true } },
+  bank: { rows: [], totalRows: 4, duplicateCount: 1, changedCount: 0, suspects: [], suspectCount: 1, corrections: [], balance: { date: "2026-10-14", amountCents: "120000", canRecord: true } },
   investment: null,
   ...over,
 });
@@ -131,6 +131,9 @@ describe("the OFX form", () => {
     // 4 rows, 1 there, 1 probably there: 2 new, or 3 with the probable one.
     expect(ofxCommitLabel(statement(), c)).toBe("Import 2 new transactions");
     expect(ofxCommitLabel(statement(), { ...c, importSuspects: true })).toBe("Import 3 new transactions");
+    const changes = statement();
+    changes.bank!.changedCount = 1;
+    expect(ofxCommitLabel(changes, c)).toBe("Import 2 new transactions and change 1");
     expect(ofxCommitLabel(investment(), c)).toBe("Import 12 new trades and 3 positions");
     expect(ofxCommitLabel(investment(), { ...c, importPositions: false })).toBe("Import 12 new trades");
   });
@@ -155,6 +158,7 @@ describe("the history of every kind of import", () => {
     expect(undoTitle(item)).toBe("Deletes the 12 rows this import added that are still here and puts the day's positions back as they were");
     expect(undoTitle({ rowsHeld: 0, positionsDate: "2026-10-13" })).toBe("Puts the day's positions back as they were");
     expect(undoTitle({ rowsHeld: 0, positionsDate: null })).toMatch(/^Forgets/);
+    expect(undoResultText({ removed: 1, rowsRestored: 2, forgotten: 0 })).toBe("Import undone: 1 row removed, 2 changed rows put back as they were. The file can be imported again.");
     expect(undoResultText({ removed: 16, forgotten: 0, positionsRestored: true, balanceRestored: true })).toBe("Import undone: 16 rows removed, the day's positions put back as they were. The file can be imported again.");
   });
 

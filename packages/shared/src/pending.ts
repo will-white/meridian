@@ -1,4 +1,4 @@
-import { compareIsoDate, dayDiff, type IsoDate } from "./dates.js";
+import { addDays, compareIsoDate, dayDiff, isoDateToUtcMs, type IsoDate } from "./dates.js";
 import { normalizePayee } from "./payee.js";
 
 /**
@@ -34,6 +34,12 @@ export interface MatchPendingOptions<R extends PendingRow = PendingRow, P extend
    */
   dayDistance?: (row: R, item: P) => number;
   /**
+   * With `dayDistance`: the dates it compares, on each side, so that only rows near an item are
+   * looked at. Two rows with the same dates, amount and description must be equally far from
+   * every item. Leave it out for a distance that knows more than these dates.
+   */
+  near?: { row: (row: R) => readonly IsoDate[]; item: (item: P) => readonly IsoDate[] };
+  /**
    * Also match a posted amount that differs from the pending one (a tip added, a hold that
    * settled for another amount): same direction, at most half again either way, and a strong
    * description match (`STRONG_SIMILARITY`). Default true; duplicate detection across sources
@@ -56,26 +62,67 @@ export function isChangedAmountMatch(pendingCents: bigint, postedCents: bigint):
   return 2n * q >= p && 2n * q <= 3n * p;
 }
 
-function tokens(text: string): Set<string> {
-  return new Set(
-    normalizePayee(text)
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length > 1),
-  );
+interface Described {
+  /** The normalized payee, in lower case. */
+  name: string;
+  tokens: ReadonlySet<string>;
+}
+
+function described(text: string): Described {
+  const name = normalizePayee(text).toLowerCase();
+  return { name, tokens: new Set(name.split(/[^a-z0-9]+/).filter((t) => t.length > 1)) };
+}
+
+function similarity(a: Described, b: Described): number {
+  if (a.name && a.name === b.name) return 1;
+  if (a.tokens.size === 0 || b.tokens.size === 0) return 0;
+  let shared = 0;
+  for (const t of a.tokens) if (b.tokens.has(t)) shared++;
+  return shared / (a.tokens.size + b.tokens.size - shared);
 }
 
 /** 0..1 similarity: 1 for an identical normalized payee, else token overlap. */
 export function descriptionSimilarity(a: string, b: string): number {
-  const na = normalizePayee(a).toLowerCase();
-  const nb = normalizePayee(b).toLowerCase();
-  if (na && na === nb) return 1;
-  const ta = tokens(a);
-  const tb = tokens(b);
-  if (ta.size === 0 || tb.size === 0) return 0;
-  let shared = 0;
-  for (const t of ta) if (tb.has(t)) shared++;
-  return shared / (ta.size + tb.size - shared);
+  return similarity(described(a), described(b));
+}
+
+/** `descriptionSimilarity` for many pairs of the same texts: each text is read once. */
+export function similarityCache(): (a: string, b: string) => number {
+  const texts = new Map<string, Described>();
+  const of = (text: string) => {
+    let t = texts.get(text);
+    if (!t) texts.set(text, (t = described(text)));
+    return t;
+  };
+  return (a, b) => similarity(of(a), of(b));
+}
+
+/** Rows nothing tells apart but their ids: taken in the order they were given. */
+interface Alike<R> {
+  rows: Array<{ row: R; order: number }>;
+  taken: number;
+  amountCents: bigint;
+  text: Described;
+}
+
+/** Groups by the days they can be near to. Without days every group is a candidate for every item. */
+class DayIndex<R> {
+  private readonly byDay = new Map<number, Set<Alike<R>>>();
+  private readonly all = new Set<Alike<R>>();
+  add(group: Alike<R>, days: readonly number[] | null): void {
+    this.all.add(group);
+    for (const day of days ?? []) {
+      const set = this.byDay.get(day);
+      if (set) set.add(group);
+      else this.byDay.set(day, new Set([group]));
+    }
+  }
+  near(days: readonly number[] | null, maxDays: number): Iterable<Alike<R>> {
+    if (days === null || days.length * (2 * maxDays + 1) > 4 * this.all.size) return this.all;
+    const out = new Set<Alike<R>>();
+    for (const day of days) for (let d = day - maxDays; d <= day + maxDays; d++) for (const g of this.byDay.get(d) ?? []) out.add(g);
+    return out;
+  }
 }
 
 /**
@@ -99,67 +146,122 @@ export function matchPendingToPosted<R extends PendingRow, P extends PostedIncom
   const maxDays = options.maxDays ?? 5;
   const minSimilarity = options.minSimilarity ?? 0;
   const days = options.dayDistance ?? ((row: R, item: P) => Math.abs(dayDiff(row.date, item.date)));
-  const byAmount = new Map<string, R[]>();
-  for (const p of pending) {
-    const list = byAmount.get(p.amountCents.toString()) ?? [];
-    list.push(p);
-    byAmount.set(p.amountCents.toString(), list);
-  }
-  const used = new Set<string>();
+  const near = options.dayDistance === undefined ? { row: (r: R) => [r.date], item: (p: P) => [p.date] } : options.near;
+  const dayNumbers = (dates: readonly IsoDate[]) => [...new Set(dates)].map((d) => isoDateToUtcMs(d) / 86_400_000);
+  const texts = new Map<string, Described>();
+  const textOf = (text: string) => {
+    let t = texts.get(text);
+    if (!t) texts.set(text, (t = described(text)));
+    return t;
+  };
+
+  // Rows of one amount, with the same days and description, are one group: a file of 20,000 fares of one price has a few groups a day.
+  const byAmount = new Map<bigint, DayIndex<R>>();
+  const everything = new DayIndex<R>();
+  const groups = new Map<string, Alike<R>>();
+  pending.forEach((row, order) => {
+    const dates = near ? near.row(row) : null;
+    const key = dates ? `${row.amountCents}|${dates.join(",")}|${row.description}` : `#${order}`;
+    let group = groups.get(key);
+    if (!group) {
+      groups.set(key, (group = { rows: [], taken: 0, amountCents: row.amountCents, text: textOf(row.description) }));
+      const numbers = dates && dayNumbers(dates);
+      let index = byAmount.get(row.amountCents);
+      if (!index) byAmount.set(row.amountCents, (index = new DayIndex()));
+      index.add(group, numbers);
+      everything.add(group, numbers);
+    }
+    group.rows.push({ row, order });
+  });
   const result = new Map<string, string>();
   const ordered = [...posted].sort((a, b) => compareIsoDate(a.date, b.date) || a.externalId.localeCompare(b.externalId));
+  const itemDays = (item: P) => (near ? dayNumbers(near.item(item)) : null);
+  const take = (item: P, group: Alike<R>) => result.set(item.externalId, group.rows[group.taken++]!.row.id);
 
   for (const item of ordered) {
-    const list = byAmount.get(item.amountCents.toString());
-    if (!list) continue;
-    let best: R | undefined;
+    const index = byAmount.get(item.amountCents);
+    if (!index) continue;
+    const text = textOf(item.description);
+    let best: Alike<R> | undefined;
     let bestScore = 0;
     let bestDistance = Number.POSITIVE_INFINITY;
-    for (const row of list) {
-      if (used.has(row.id)) continue;
-      const distance = days(row, item);
+    let bestOrder = 0;
+    for (const group of index.near(itemDays(item), maxDays)) {
+      const first = group.rows[group.taken];
+      if (!first) continue;
+      const distance = days(first.row, item);
       if (!(distance <= maxDays)) continue;
-      const score = descriptionSimilarity(row.description, item.description);
-      if (score < minSimilarity) continue;
-      if (score > bestScore || (score === bestScore && score > 0 && distance < bestDistance)) {
-        best = row;
+      const score = similarity(group.text, text);
+      if (score === 0 || score < minSimilarity) continue;
+      if (score > bestScore || (score === bestScore && (distance < bestDistance || (distance === bestDistance && first.order < bestOrder)))) {
+        best = group;
         bestScore = score;
         bestDistance = distance;
+        bestOrder = first.order;
       }
     }
-    if (best) {
-      used.add(best.id);
-      result.set(item.externalId, best.id);
-    }
+    if (best) take(item, best);
   }
   if (options.changedAmounts === false) return result;
 
   const abs = (v: bigint) => (v < 0n ? -v : v);
   for (const item of ordered) {
     if (result.has(item.externalId)) continue;
-    let best: R | undefined;
+    const text = textOf(item.description);
+    let best: Alike<R> | undefined;
     let bestScore = 0;
     let bestGap = 0n;
     let bestDistance = Number.POSITIVE_INFINITY;
-    for (const row of pending) {
-      if (used.has(row.id) || !isChangedAmountMatch(row.amountCents, item.amountCents)) continue;
-      const distance = days(row, item);
+    let bestOrder = 0;
+    for (const group of everything.near(itemDays(item), maxDays)) {
+      const first = group.rows[group.taken];
+      if (!first || !isChangedAmountMatch(group.amountCents, item.amountCents)) continue;
+      const distance = days(first.row, item);
       if (!(distance <= maxDays)) continue;
-      const score = descriptionSimilarity(row.description, item.description);
+      const score = similarity(group.text, text);
       if (score < STRONG_SIMILARITY) continue;
-      const gap = abs(row.amountCents - item.amountCents);
-      const better = !best || score > bestScore || (score === bestScore && (gap < bestGap || (gap === bestGap && distance < bestDistance)));
+      const gap = abs(group.amountCents - item.amountCents);
+      const better =
+        !best || score > bestScore || (score === bestScore && (gap < bestGap || (gap === bestGap && (distance < bestDistance || (distance === bestDistance && first.order < bestOrder)))));
       if (better) {
-        best = row;
+        best = group;
         bestScore = score;
         bestGap = gap;
         bestDistance = distance;
+        bestOrder = first.order;
       }
     }
-    if (best) {
-      used.add(best.id);
-      result.set(item.externalId, best.id);
-    }
+    if (best) take(item, best);
   }
   return result;
+}
+
+/**
+ * For each item, by date and then in the order given, the nearest free row of its amount at most
+ * `maxDays` away: the earlier of two at one distance, then the smaller id. Each row once. (The
+ * bank row an investment row is linked to; the import's preview and the import both ask here.)
+ */
+export function nearestSameAmount<R extends { id: string; date: IsoDate; amountCents: bigint }, I extends { date: IsoDate; amountCents: bigint }>(items: readonly I[], rows: readonly R[], maxDays: number): Map<I, R> {
+  const keyOf = (amountCents: bigint, date: IsoDate) => `${amountCents}|${date}`;
+  const free = new Map<string, { rows: R[]; taken: number }>();
+  for (const row of [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const key = keyOf(row.amountCents, row.date);
+    const list = free.get(key);
+    if (list) list.rows.push(row);
+    else free.set(key, { rows: [row], taken: 0 });
+  }
+  const out = new Map<I, R>();
+  for (const item of [...items].sort((a, b) => compareIsoDate(a.date, b.date))) {
+    for (let d = 0; d <= maxDays && !out.has(item); d++) {
+      for (const date of d === 0 ? [item.date] : [addDays(item.date, -d), addDays(item.date, d)]) {
+        const list = free.get(keyOf(item.amountCents, date));
+        const row = list?.rows[list.taken];
+        if (!row) continue;
+        list!.taken++;
+        out.set(item, row);
+        break;
+      }
+    }
+  }
+  return out;
 }

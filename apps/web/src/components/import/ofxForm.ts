@@ -128,7 +128,10 @@ export function ofxCommitBody(fileBase64: string, s: OfxStatementView, c: OfxCho
 
 /** "Import 3 transactions" · "Import 14 trades and 3 positions". */
 export function ofxCommitLabel(s: OfxStatementView, c: OfxChoices): string {
-  if (s.bank) return `Import ${plural(s.bank.totalRows - s.bank.duplicateCount - (c.importSuspects ? 0 : s.bank.suspectCount), "new transaction")}`;
+  if (s.bank) {
+    const fresh = `Import ${plural(s.bank.totalRows - s.bank.duplicateCount - (c.importSuspects ? 0 : s.bank.suspectCount), "new transaction")}`;
+    return s.bank.changedCount > 0 ? `${fresh} and change ${s.bank.changedCount}` : fresh;
+  }
   const inv = s.investment;
   if (!inv) return "Import";
   const trades = plural(Math.max(inv.totalTrades - inv.duplicateCount, 0), "new trade");
@@ -139,6 +142,7 @@ export function ofxResultText(r: OfxImportResult): string {
   if (r.bank) {
     const b = r.bank;
     const parts = [`Imported ${b.created} new, ${b.duplicates} already there, paired ${plural(b.transfersPaired, "transfer")}`];
+    if (b.updated > 0) parts.push(`${plural(b.updated, "transaction")} changed as the bank now has ${b.updated === 1 ? "it" : "them"}`);
     if (b.suspects > 0) parts.push(`${b.suspects} left out as probably already in the ledger`);
     if (b.corrections > 0) parts.push(`${plural(b.corrections, "correction")} for you to make by hand`);
     if (b.errors.length > 0) parts.push(`${plural(b.errors.length, "row")} could not be read`);

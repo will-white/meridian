@@ -473,6 +473,7 @@ describe("buttons and results", () => {
   it("summarises a bank import with the duplicates counted when it was committed", () => {
     const result = { created: 11, updated: 0, replacedPending: 0, removedPending: 0, skipped: 0, transfersPaired: 1, errors: [] };
     expect(bankResultText(result, 0)).toBe("Imported 11 new, skipped 0 duplicates, paired 1 transfer.");
+    expect(bankResultText({ ...result, suspects: 2 }, 0)).toBe("Imported 11 new, skipped 0 duplicates, paired 1 transfer. 2 left out as probably already in the ledger.");
     // 3 rows were already imported before the commit and the file repeats 1 row: 4 duplicates.
     expect(bankResultText({ ...result, created: 7, skipped: 1, transfersPaired: 0, errors: [{ rowIndex: 4, message: "Unreadable date" }] }, 3)).toBe(
       "Imported 7 new, skipped 4 duplicates, paired 0 transfers. 1 row could not be read.",

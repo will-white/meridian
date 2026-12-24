@@ -637,6 +637,11 @@ export const MappedRowView = z.object({
   externalId: z.string(),
   duplicate: z.boolean(),
 });
+/** The ledger row a file's row is compared with. */
+export const LedgerRowRef = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string() });
+/** A row whose purchase the ledger probably has (another day, another bank id): not imported unless asked. */
+export const ImportSuspectView = z.object({ rowIndex: z.number().int(), date: IsoDateString, amountCents: CentsString, description: z.string(), ledger: LedgerRowRef });
+export type ImportSuspectView = z.infer<typeof ImportSuspectView>;
 export const CsvPreviewResponse = z.object({
   headers: z.array(z.string()),
   sampleRows: z.array(z.array(z.string())),
@@ -644,6 +649,9 @@ export const CsvPreviewResponse = z.object({
   rows: z.array(MappedRowView),
   totalRows: z.number().int(),
   duplicateCount: z.number().int(),
+  /** Rows an OFX statement probably brought under another day; the first 200 (Phase 6). */
+  suspects: z.array(ImportSuspectView),
+  suspectCount: z.number().int(),
   errors: z.array(z.object({ rowIndex: z.number().int(), message: z.string() })),
 });
 export type CsvPreviewResponse = z.infer<typeof CsvPreviewResponse>;
@@ -653,6 +661,8 @@ export const CsvCommitBody = z.object({
   mapping: CsvMapping,
   /** Save (or update) the mapping as a profile named after the institution. */
   saveProfile: z.object({ id: z.string().uuid().optional(), name: z.string().min(1).max(100) }).optional(),
+  /** Import the preview's suspects as new rows. */
+  importSuspects: z.boolean().default(false),
 });
 export const ImportResult = z.object({
   created: z.number().int(),
@@ -662,6 +672,8 @@ export const ImportResult = z.object({
   skipped: z.number().int(),
   /** Rows the ledger already had from the feed or by hand, or that the household deleted (audit a5-ingest-transfers-01). */
   duplicates: z.number().int().optional(),
+  /** Rows the ledger probably has under another day or bank id: recorded, not imported (Phase 6). */
+  suspects: z.number().int().optional(),
   transfersPaired: z.number().int(),
   /** The import's log row: `POST /api/import/csv/:id/undo` takes it back out (audit a5-ingest-transfers-09). */
   importLogId: z.string().uuid().optional(),

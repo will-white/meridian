@@ -8,12 +8,11 @@ import {
   cashSecurity,
   connection,
   createSecurity,
-  csvDuplicateIds,
   enqueueJob,
   errorMessageOf,
   getSnapshot,
   HOLDING_SOURCE_RANK,
-  importCsvRows,
+  importCsvFile,
   importLog,
   findSameTrades,
   finishTradesImport,
@@ -21,6 +20,8 @@ import {
   importOfxBankRows,
   importTradesInTx,
   listImports,
+  LEDGER_LINK_DAYS,
+  matchCsvFile,
   matchOfxBankRows,
   rememberOfxAccount,
   suggestedOfxAccounts,
@@ -37,6 +38,7 @@ import {
   security,
   transaction,
   undoImport,
+  unlistedSecurities,
   type AuditContext,
   type DbOrTx,
   type ImportHistoryRow,
@@ -52,7 +54,6 @@ import {
   CsvMapping,
   CsvPreviewBody,
   CsvPreviewResponse,
-  dayDiff,
   formatCents,
   guessCsvMapping,
   previewCells,
@@ -73,6 +74,7 @@ import {
   OfxImportResult,
   OfxPreviewBody,
   OfxPreviewResponse,
+  nearestSameAmount,
   parseOfx,
   mapPositionsCsvRows,
   mapTradesCsvRows,
@@ -105,6 +107,7 @@ import {
   type IsoDate,
   type LedgerMatchView,
   type MappedPosition,
+  type MappedRow,
   type MappedPositions,
   type MappedTrade,
   type MappedTrades,
@@ -198,6 +201,15 @@ async function previewRef(db: DbOrTx, key: SecurityKey, choice: Choice, cache: M
     ref = { id: row.id, ticker: row.ticker, name: row.name, matchedBy: resolved.matchedBy, isNew: false, needsReview: row.needsReview, isCash: row.type === "cash", suggestion: null };
   }
   cache.set(cacheKey, ref);
+  return ref;
+}
+
+/** The security a trade already has in the ledger, when the file names it by its number only. */
+async function storedRef(db: DbOrTx, securityId: string, cache: Map<string, PreviewSecurityRef>): Promise<PreviewSecurityRef> {
+  const hit = cache.get(`#${securityId}`);
+  if (hit) return hit;
+  const ref: PreviewSecurityRef = { ...(await previewRef(db, { ticker: null, cusip: null, name: null }, { kind: "existing", securityId }, cache)), matchedBy: "alias" };
+  cache.set(`#${securityId}`, ref);
   return ref;
 }
 
@@ -409,7 +421,7 @@ function tradeChanged(t: MappedTrade, row: TradeRow, securityId: string | null):
   if (qtyFromDb(row.quantity) !== t.quantity || qtyFromDb(row.price) !== t.price) return true;
   if (row.amountCents !== t.amountCents || row.feeCents !== t.feeCents) return true;
   if (row.splitNum !== t.splitNum || row.splitDen !== t.splitDen || row.transferDirection !== t.transferDirection) return true;
-  return row.rawDescription !== (sanitizeText(t.rawDescription, 500) || null);
+  return !t.securityUnlisted && row.rawDescription !== (sanitizeText(t.rawDescription, 500) || null);
 }
 
 /** How a file's trades compare with the account: what a commit would write, link and leave. Read only. */
@@ -418,9 +430,12 @@ async function previewTrades(db: DbOrTx, accountId: string, trades: readonly Map
   const linkedDates = await ledgerDates(db, [...existing.values()].map((row) => row.ledgerTransactionId).filter((id): id is string => id !== null));
   const choices = choiceMap(rowChoices);
   // Indexed by position in `trades`: a combined reinvest row yields two trades with one rowIndex.
+  const storedSecurity = unlistedSecurities(trades, existing);
   const contexts: Array<{ security: PreviewSecurityRef | null; stored: TradeRow | undefined; changed: boolean; userEdited: boolean; duplicate: boolean }> = [];
   for (const t of trades) {
-    const sec = isCashTrade(t) || !namesSecurity(t) ? null : await previewRef(db, tradeKey(t), choices.get(t.rowIndex)?.security, cache);
+    const chosen = choices.get(t.rowIndex)?.security;
+    const own = chosen || isCashTrade(t) || !namesSecurity(t) ? undefined : storedSecurity(t);
+    const sec = isCashTrade(t) || !namesSecurity(t) ? null : own ? await storedRef(db, own, cache) : await previewRef(db, tradeKey(t), chosen, cache);
     const stored = existing.get(t.externalId);
     const userEdited = stored?.userEdited ?? false;
     contexts.push({ security: sec, stored, changed: stored !== undefined && !userEdited && tradeChanged(t, stored, sec?.id ?? null), userEdited, duplicate: stored !== undefined });
@@ -471,8 +486,8 @@ async function previewLedgerMatches(db: DbOrTx, accountId: string, items: readon
   const out = new Map<number, LedgerMatchView>();
   if (items.length === 0) return out;
   const dates = items.map((i) => i.date).sort();
-  const lo = addDays(dates[0]!, -3);
-  const hi = addDays(dates[dates.length - 1]!, 3);
+  const lo = addDays(dates[0]!, -LEDGER_LINK_DAYS);
+  const hi = addDays(dates[dates.length - 1]!, LEDGER_LINK_DAYS);
   const amounts = [...new Set(items.map((i) => i.amountCents))];
   const taken = db.select({ id: investmentTxn.ledgerTransactionId }).from(investmentTxn).where(sql`${investmentTxn.ledgerTransactionId} is not null`);
   const candidates = await db
@@ -489,22 +504,7 @@ async function previewLedgerMatches(db: DbOrTx, accountId: string, items: readon
         sql`${transaction.id} not in ${taken}`,
       ),
     );
-  const used = new Set<string>();
-  const ordered = [...items].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.index - b.index));
-  for (const item of ordered) {
-    let best: { id: string; date: IsoDate; distance: number } | undefined;
-    for (const c of candidates) {
-      if (used.has(c.id) || c.amountCents !== item.amountCents) continue;
-      const distance = Math.abs(dayDiff(c.date, item.date));
-      if (distance > 3) continue;
-      if (!best || distance < best.distance || (distance === best.distance && (c.date < best.date || (c.date === best.date && c.id < best.id)))) {
-        best = { id: c.id, date: c.date, distance };
-      }
-    }
-    if (!best) continue;
-    used.add(best.id);
-    out.set(item.index, { ledgerTransactionId: best.id, date: best.date });
-  }
+  for (const [item, row] of nearestSameAmount([...items].sort((a, b) => a.index - b.index), candidates, LEDGER_LINK_DAYS)) out.set(item.index, { ledgerTransactionId: row.id, date: row.date });
   return out;
 }
 
@@ -579,15 +579,27 @@ type OfxOptions = Pick<z.output<typeof OfxPreviewBody>, "flipSigns" | "cashChoic
 
 const ledgerRef = (r: { id: string; date: IsoDate; amountCents: bigint; rawDescription: string }) => ({ id: r.id, date: r.date, amountCents: r.amountCents.toString(), description: r.rawDescription });
 
+type LedgerRef = Parameters<typeof ledgerRef>[0];
+const suspectViews = (rows: readonly MappedRow[], suspects: ReadonlyMap<string, LedgerRef>) =>
+  rows.flatMap((row) => {
+    const there = suspects.get(row.externalId);
+    return there ? [{ rowIndex: row.rowIndex, date: row.date, amountCents: row.amountCents.toString(), description: row.description, ledger: ledgerRef(there) }] : [];
+  });
+
 async function previewOfxBank(db: DbOrTx, s: OfxStatement, acct: OfxAccount | null, today: IsoDate, flipSigns: boolean) {
   const m = await mapOfxBankRows(s, { today, flipSigns });
   const found = acct ? await matchOfxBankRows(db, acct.id, m, s) : null;
-  const suspects = m.rows.filter((row) => found?.suspects.has(row.externalId));
+  const rows = found?.rows ?? m.rows;
+  const suspects = found ? suspectViews(rows, found.suspects) : [];
+  const reused = found?.reused.size ?? 0;
   return {
-    warnings: m.warnings,
+    warnings: [
+      ...m.warnings,
+      ...(reused > 0 ? [`${reused === 1 ? "1 row has" : `${reused} rows have`} a bank id the ledger knows for a different purchase; ${reused === 1 ? "it is" : "they are"} compared by day, amount and text instead.`] : []),
+    ],
     errors: m.errors,
     bank: {
-      rows: m.rows.slice(0, OFX_PREVIEW_ROWS).map((row) => ({
+      rows: rows.slice(0, OFX_PREVIEW_ROWS).map((row) => ({
         rowIndex: row.rowIndex,
         date: row.date,
         amountCents: row.amountCents.toString(),
@@ -596,11 +608,13 @@ async function previewOfxBank(db: DbOrTx, s: OfxStatement, acct: OfxAccount | nu
         externalId: row.externalId,
         duplicate: found?.duplicates.has(row.externalId) ?? false,
         suspect: found?.suspects.has(row.externalId) ?? false,
+        changed: found?.changed.has(row.externalId) ?? false,
         note: row.note,
       })),
-      totalRows: m.rows.length,
+      totalRows: rows.length,
       duplicateCount: found?.duplicates.size ?? 0,
-      suspects: suspects.slice(0, OFX_PREVIEW_ROWS).map((row) => ({ rowIndex: row.rowIndex, date: row.date, amountCents: row.amountCents.toString(), description: row.description, ledger: ledgerRef(found!.suspects.get(row.externalId)!) })),
+      changedCount: found?.changed.size ?? 0,
+      suspects: suspects.slice(0, OFX_PREVIEW_ROWS),
       suspectCount: suspects.length,
       corrections: m.corrections.slice(0, OFX_PREVIEW_ROWS).map((c) => {
         const row = found?.corrected.get(c.correctsId);
@@ -685,7 +699,7 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     if (!mapping) mapping = guessCsvMapping(headers, rows.slice(1, 6));
 
     const sampleRows = previewCells(rows.slice(0, 6));
-    if (!mapping) return { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, errors: [] };
+    if (!mapping) return { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, suspects: [], suspectCount: 0, errors: [] };
 
     let mapped: Awaited<ReturnType<typeof mapCsvRows>>;
     try {
@@ -694,7 +708,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       throw badRequest((err as Error).message, "bad_mapping");
     }
     // The rows a commit would not insert: the same id, or the same purchase from the feed or by hand (audit a5-ingest-transfers-01).
-    const dupes = request.body.accountId ? await csvDuplicateIds(app.db, request.body.accountId, mapped.rows) : new Set<string>();
+    const found = request.body.accountId ? await matchCsvFile(app.db, request.body.accountId, mapped.rows) : null;
+    const dupes = found?.duplicates ?? new Set<string>();
+    const suspects = found ? suspectViews(mapped.rows, found.suspects) : [];
     return {
       headers: mapping.hasHeader === false ? headers.map((_, i) => `Column ${i + 1}`) : headers,
       sampleRows,
@@ -710,6 +726,8 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       })),
       totalRows: mapped.rows.length,
       duplicateCount: mapped.rows.filter((m) => dupes.has(m.externalId)).length,
+      suspects: suspects.slice(0, 200),
+      suspectCount: suspects.length,
       errors: mapped.errors.slice(0, 50),
     };
   });
@@ -748,9 +766,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       // The account it goes into is kept with the file, for the Import page's history (audit a5-ingest-transfers, second round).
       .values({ connectionId: profileId, kind: "csv", rawPayload: { csvText: request.body.csvText, mapping: request.body.mapping, accountId: acct.id } })
       .returning({ id: importLog.id });
-    let result: Awaited<ReturnType<typeof importCsvRows>>;
+    let result: Awaited<ReturnType<typeof importCsvFile>>;
     try {
-      result = await importCsvRows(app.db, { accountId: acct.id, rows: mapped.rows, importLogId: log!.id });
+      result = await importCsvFile(app.db, { accountId: acct.id, rows: mapped.rows, importSuspects: request.body.importSuspects, importLogId: log!.id });
       await app.db
         .update(importLog)
         .set({ status: "ok", finishedAt: new Date(), stats: { ...result, rowsRead: mapped.rows.length, rowsRejected: mapped.errors.length } })

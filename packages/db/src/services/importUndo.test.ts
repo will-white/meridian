@@ -59,6 +59,56 @@ describe.skipIf(!TEST_DATABASE_URL)("trades of two kinds of file, and undo", () 
     return out;
   };
 
+  describe("a file that names its securities by number only (Phase 6 review, OFX-1)", () => {
+    const whole = fixture.toString("latin1");
+    const listless = whole.replace(/<SECLISTMSGSRSV1>[\s\S]*<\/SECLISTMSGSRSV1>/, "");
+    const tradesOf = async (file: string) => (await mapOfxTrades(parseOfx(new TextEncoder().encode(file)).statements[0]!, { today: TODAY })).trades;
+    const securitiesOf = async (id: string) => (await rowsOf(id)).map((r) => [r.externalId, r.securityId]);
+
+    it("keeps the securities stored for its trades, for new rows of the same number too", async () => {
+      const id = await newAccount();
+      const known = trades.filter((x) => x.externalId !== "ofx:T1");
+      await run(id, known);
+      const before = await securitiesOf(id);
+      const unlisted = await tradesOf(listless);
+      expect(unlisted.filter((x) => x.securityUnlisted).length).toBeGreaterThan(3);
+      const vti = trades.find((x) => x.externalId === "ofx:T1")!;
+      const same = known.find((x) => x.ticker === vti.ticker)!;
+      const count = async () => (await t.db.select({ id: security.id }).from(security)).length;
+      const securities = await count();
+      const { result } = await run(id, unlisted);
+      // Before, every trade with a security was moved to a placeholder of its own.
+      expect(result).toMatchObject({ created: 1, updated: 0, securitiesCreated: 0 });
+      expect(await count()).toBe(securities);
+      const after = new Map((await securitiesOf(id)).map(([ext, sec]) => [ext!, sec]));
+      for (const [ext, sec] of before) expect(after.get(ext!), String(ext)).toBe(sec);
+      expect(after.get("ofx:T1")).toBe(after.get(same.externalId));
+    });
+  });
+
+  it("undo puts back the trades an import changed, with their lots, ledger rows and pairings", async () => {
+    const id = await newAccount();
+    await run(id, trades);
+    const before = await state(id);
+    // The institution corrects two rows: 100 shares become 90 at the same total, and a cash movement another amount.
+    const cash = trades.find((x) => x.type === "transfer" && x.quantity === null)!;
+    const corrected = trades.map((x) => (x.externalId === "ofx:T1" ? { ...x, quantity: f8("90") } : x === cash ? { ...x, amountCents: x.amountCents + 100n } : x));
+    const { result, importLogId } = await run(id, corrected);
+    expect(result).toMatchObject({ created: 0, updated: 2 });
+    expect((await state(id))[0]!.lots).not.toEqual(before[0]!.lots);
+    expect((await state(id))[0]!.ledger).not.toEqual(before[0]!.ledger);
+    expect(await undoImport(t.db, importLogId, AUDIT)).toMatchObject({ removed: 0, rowsRestored: 2 });
+    expect(await state(id)).toEqual(before);
+
+    // A row edited by hand after the import keeps the household's value.
+    const again = await run(id, corrected);
+    const t1 = (await rowsOf(id)).find((r) => r.externalId === "ofx:T1")!;
+    await updateInvestmentTxn(t.db, t1.id, { memo: "checked" }, { ...AUDIT, today: TODAY });
+    await updateInvestmentTxn(t.db, t1.id, { quantity: f8("91") }, { ...AUDIT, today: TODAY });
+    expect(await undoImport(t.db, again.importLogId, AUDIT)).toMatchObject({ rowsRestored: 1 });
+    expect((await rowsOf(id)).find((r) => r.externalId === "ofx:T1")!.quantity).toBe("91.00000000");
+  });
+
   it("100 shares at 50.00 with a commission of 25.00 is −502500, and one lot of that cost", async () => {
     const id = await newAccount();
     const { result } = await run(id, [buy("ofx:T1")]);
@@ -114,7 +164,7 @@ describe.skipIf(!TEST_DATABASE_URL)("trades of two kinds of file, and undo", () 
     expect(result).toMatchObject({ created: 14, ledgerCreated: 2 });
     const after = await state(id);
     expect(after[0]!.ledger.map((r) => [r[2], r[3]])).toEqual([[600000n, true], [-10000n, true]]);
-    expect(await undoImport(t.db, importLogId, AUDIT)).toEqual({ removed: 16, forgotten: 0, positionsRestored: false, balanceRestored: false });
+    expect(await undoImport(t.db, importLogId, AUDIT)).toEqual({ removed: 16, rowsRestored: 0, forgotten: 0, positionsRestored: false, balanceRestored: false });
     expect(await state(id)).toEqual(before);
     await expect(undoImport(t.db, importLogId, AUDIT)).rejects.toMatchObject({ status: 409, code: "already_undone" });
     await run(id, trades);
@@ -195,7 +245,7 @@ describe.skipIf(!TEST_DATABASE_URL)("trades of two kinds of file, and undo", () 
       expect((await state(id))[0]).toMatchObject({ balances: [["2026-10-10", 72100n, null, "csv"]], account: [72100n, "2026-10-10"] });
       expect(await implied(a)).toEqual([["2026-10-10", "60.00000000"]]);
       await expect(undoImport(t.db, first, AUDIT)).rejects.toMatchObject({ status: 409, code: "superseded" });
-      expect(await undoImport(t.db, second, AUDIT)).toEqual({ removed: 0, forgotten: 0, positionsRestored: true, balanceRestored: true });
+      expect(await undoImport(t.db, second, AUDIT)).toEqual({ removed: 0, rowsRestored: 0, forgotten: 0, positionsRestored: true, balanceRestored: true });
       expect(await state(id)).toEqual(afterFirst);
       expect(await implied(a)).toEqual([["2026-10-10", "50.00000000"]]);
       expect(await implied(b)).toEqual([]);

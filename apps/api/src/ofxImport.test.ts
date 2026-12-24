@@ -3,7 +3,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { account, balanceSnapshot, connection, holdingSnapshot, importLog, investmentTxn, job, lot, transaction } from "@meridian/db";
 import { INV_SEED_TODAY } from "@meridian/db/testing";
-import type { AccountView, ImportHistoryItem, OfxCommitBody, OfxImportResult, OfxPreviewResponse, UndoImportResponse } from "@meridian/shared";
+import type { AccountView, CsvPreviewResponse, ImportHistoryItem, OfxCommitBody, OfxImportResult, OfxPreviewResponse, UndoImportResponse } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
 import { freshInvestmentApp, viewerCookies, type InvestmentApp } from "./test/investments.js";
 
@@ -69,7 +69,7 @@ describe.skipIf(!TEST_DATABASE_URL)("OFX import routes", () => {
     expect((await history())[0]).toMatchObject({ id: result.importLogId, kind: "ofx", accountId: checking, accountName: "OFX checking", rowsRead: 4, created: 4, rowsHeld: 4, positionsDate: null, canUndo: true });
 
     const undone = await undo(result.importLogId);
-    expect(undone.json() as UndoImportResponse).toEqual({ removed: 4, forgotten: 0, positionsRestored: false, balanceRestored: false });
+    expect(undone.json() as UndoImportResponse).toEqual({ removed: 4, rowsRestored: 0, forgotten: 0, positionsRestored: false, balanceRestored: false });
     expect(await A.t.db.db.select().from(transaction).where(eq(transaction.accountId, checking))).toEqual([]);
     expect((await history())[0]).toMatchObject({ rowsHeld: 0, canUndo: false });
     expect(errorOf(await undo(result.importLogId))).toEqual([409, "already_undone"]);
@@ -140,9 +140,54 @@ describe.skipIf(!TEST_DATABASE_URL)("OFX import routes", () => {
     expect(edit.statusCode, edit.body).toBe(200);
     expect(errorOf(await undo(result.importLogId))).toEqual([409, "edited_rows"]);
     const undone = await undo(result.importLogId, { force: true });
-    expect(undone.json()).toEqual({ removed: 16, forgotten: 0, positionsRestored: true, balanceRestored: true });
+    expect(undone.json()).toEqual({ removed: 16, rowsRestored: 0, forgotten: 0, positionsRestored: true, balanceRestored: true });
     for (const table of [investmentTxn, holdingSnapshot, lot, balanceSnapshot, transaction] as const) expect(await A.t.db.db.select().from(table).where(eq(table.accountId, brokerage))).toEqual([]);
     expect((await A.t.db.db.select().from(account).where(eq(account.id, brokerage)))[0]).toMatchObject({ balanceCents: null, balanceDate: null });
+  });
+
+  it("a statement cut short is refused, in the preview and by the commit, and writes nothing (Phase 6 review, OFX-1 to OFX-3)", async () => {
+    const whole = fixture("investment.ofx").toString("latin1");
+    const before = await logs();
+    for (const cut of [whole.slice(0, whole.indexOf("</INVPOS>")), whole.slice(0, whole.lastIndexOf("<SECLISTMSGSRSV1>")), whole.slice(0, whole.lastIndexOf("</SECLIST>"))]) {
+      const seen = (await preview({ fileBase64: text(cut), statementIndex: 0, accountId: brokerage })).json() as OfxPreviewResponse;
+      expect(seen.statements[0]).toMatchObject({ refusal: { code: "cut_short" }, investment: null });
+      expect(errorOf(await commit({ fileBase64: text(cut), statementIndex: 0, accountId: brokerage }))).toEqual([400, "cut_short"]);
+    }
+    const bank = fixture("bank-sgml.ofx").toString("latin1");
+    expect(errorOf(await commit({ fileBase64: text(bank.slice(0, bank.indexOf("-277.5700") + 4)), statementIndex: 0, accountId: checking }))).toEqual([400, "cut_short"]);
+    expect(await logs()).toBe(before);
+  });
+
+  it("the same file without its list of securities changes nothing, and the preview says so (Phase 6 review, OFX-1)", async () => {
+    const id = await newAccount("OFX listless", "brokerage");
+    const whole = fixture("investment.ofx").toString("latin1");
+    const listless = text(whole.replace(/<SECLISTMSGSRSV1>[\s\S]*<\/SECLISTMSGSRSV1>/, ""));
+    expect((await commit({ fileBase64: b64("investment.ofx"), statementIndex: 0, accountId: id, importPositions: false })).statusCode).toBe(200);
+    const seen = (await preview({ fileBase64: listless, statementIndex: 0, accountId: id })).json() as OfxPreviewResponse;
+    const inv = seen.statements[0]!.investment!;
+    expect([inv.changedCount, inv.duplicateCount]).toEqual([0, inv.totalTrades]);
+    expect((await commit({ fileBase64: listless, statementIndex: 0, accountId: id, importPositions: false })).json()).toMatchObject({ trades: { created: 0, updated: 0, securitiesCreated: 0 } });
+  });
+
+  it("a bank id used again and a CSV after the statement: what the preview says is what the commit does (Phase 6 review, OFX-4 to OFX-6)", async () => {
+    const id = await newAccount("OFX reuse", "checking");
+    const page = (rows: string) => text(`OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKTRANLIST><DTSTART>20260901<DTEND>20261014${rows}</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`);
+    const row = (fit: string, date: string, amount: string, name: string) => `<STMTTRN><DTPOSTED>${date}<TRNAMT>${amount}<FITID>${fit}<NAME>${name}</STMTTRN>`;
+    await commit({ fileBase64: page(row("1", "20260901", "-4.50", "COFFEE") + row("2", "20261003", "-30.00", "GROCERY MART")), statementIndex: 0, accountId: id });
+    const next = page(row("1", "20261001", "-77.00", "SHOES") + row("2", "20261003", "-31.00", "GROCERY MART"));
+    const seen = (await preview({ fileBase64: next, statementIndex: 0, accountId: id })).json() as OfxPreviewResponse;
+    expect(seen.statements[0]!.warnings.join(" ")).toContain("1 row has a bank id the ledger knows for a different purchase");
+    expect(seen.statements[0]!.bank).toMatchObject({ duplicateCount: 1, changedCount: 1, rows: [{ duplicate: false, changed: false }, { externalId: "ofx:2", duplicate: true, changed: true }] });
+    expect((await commit({ fileBase64: next, statementIndex: 0, accountId: id })).json()).toMatchObject({ bank: { created: 1, updated: 1 } });
+
+    const csvText = "Date,Description,Amount\n2026-10-02,GROCERY MART,-31.00\n2026-10-05,BOOKS,-9.00";
+    const csv = (await A.t.call({ method: "POST", url: "/api/import/csv/preview", payload: { csvText, accountId: id } })).json() as CsvPreviewResponse;
+    expect(csv).toMatchObject({ duplicateCount: 0, suspectCount: 1, suspects: [{ date: "2026-10-02", ledger: { date: "2026-10-03", amountCents: "-3100" } }] });
+    const send = (more: object) => A.t.call({ method: "POST", url: "/api/import/csv/commit", payload: { csvText, accountId: id, mapping: csv.mapping, ...more } });
+    const done = (await send({})).json() as { importLogId: string };
+    expect(done).toMatchObject({ created: 1, duplicates: 0, suspects: 1 });
+    await undo(done.importLogId);
+    expect((await send({ importSuspects: true })).json()).toMatchObject({ created: 2, suspects: 0 });
   });
 
   it("cash stated twice and positions that cannot be read need the household's word", async () => {
@@ -176,7 +221,7 @@ describe.skipIf(!TEST_DATABASE_URL)("OFX import routes", () => {
     const p = (await A.t.call({ method: "POST", url: "/api/import/positions/preview", payload: { csvText: positions, accountId: id, asOfDate: "2026-10-01" } })).json() as { mapping: unknown };
     const done = await A.t.call({ method: "POST", url: "/api/import/positions/commit", payload: { csvText: positions, accountId: id, asOfDate: "2026-10-01", mapping: p.mapping, today: TODAY } });
     expect(done.statusCode, done.body).toBe(200);
-    expect((await undo((done.json() as { importLogId: string }).importLogId)).json()).toEqual({ removed: 0, forgotten: 0, positionsRestored: true, balanceRestored: true });
+    expect((await undo((done.json() as { importLogId: string }).importLogId)).json()).toEqual({ removed: 0, rowsRestored: 0, forgotten: 0, positionsRestored: true, balanceRestored: true });
     expect(await A.t.db.db.select().from(holdingSnapshot).where(eq(holdingSnapshot.accountId, id))).toEqual([]);
   });
 

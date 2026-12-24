@@ -8,6 +8,7 @@ import {
   isCashKey,
   mulToCents,
   sanitizeText,
+  nearestSameAmount,
   type EngineWarning,
   type Fixed8,
   type InvestmentTxnSource,
@@ -345,7 +346,11 @@ export async function linkToLedger(tx: DbOrTx, rows: readonly LinkCandidate[]): 
   let linked = 0;
   const links: Array<{ txnId: string; ledgerId: string }> = [];
   const byAccount = new Map<string, LinkCandidate[]>();
-  for (const r of rows) byAccount.set(r.accountId, [...(byAccount.get(r.accountId) ?? []), r]);
+  for (const r of rows) {
+    const own = byAccount.get(r.accountId);
+    if (own) own.push(r);
+    else byAccount.set(r.accountId, [r]);
+  }
   for (const [accountId, list] of byAccount) {
     const dates = list.map((r) => r.date).sort();
     const lo = addDays(dates[0]!, -LEDGER_LINK_DAYS);
@@ -366,20 +371,8 @@ export async function linkToLedger(tx: DbOrTx, rows: readonly LinkCandidate[]): 
           sql`${transaction.id} not in ${taken}`,
         ),
       );
-    const used = new Set<string>();
-    const ordered = [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    for (const row of ordered) {
-      let best: { id: string; date: IsoDate; distance: number } | undefined;
-      for (const c of candidates) {
-        if (used.has(c.id) || c.amountCents !== row.amountCents) continue;
-        const distance = Math.abs(dayDiff(c.date, row.date));
-        if (distance > LEDGER_LINK_DAYS) continue;
-        if (!best || distance < best.distance || (distance === best.distance && (c.date < best.date || (c.date === best.date && c.id < best.id)))) {
-          best = { id: c.id, date: c.date, distance };
-        }
-      }
-      if (!best) continue;
-      used.add(best.id);
+    const byId = [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const [row, best] of nearestSameAmount(byId, candidates, LEDGER_LINK_DAYS)) {
       await tx.update(investmentTxn).set({ ledgerTransactionId: best.id, updatedAt: new Date() }).where(eq(investmentTxn.id, row.id));
       links.push({ txnId: row.id, ledgerId: best.id });
       linked++;
@@ -1159,6 +1152,69 @@ export async function findSameTrades(tx: DbOrTx, accountId: string, items: reado
   return out;
 }
 
+/**
+ * The security stored for a trade whose security the file names only by its number (no entry in
+ * its `SECLIST`): the row's own, or that of a row of the file with the same number. Without this
+ * the same file, downloaded without its list, would move every trade to a placeholder.
+ */
+export function unlistedSecurities(trades: readonly MappedTrade[], stored: ReadonlyMap<string, { securityId: string | null }>): (t: MappedTrade) => string | undefined {
+  const keyOf = (t: MappedTrade) => `${t.cusip ?? ""}|${t.name ?? ""}`;
+  const byKey = new Map<string, string>();
+  for (const t of trades) {
+    const id = t.securityUnlisted ? stored.get(t.externalId)?.securityId : null;
+    if (id && !byKey.has(keyOf(t))) byKey.set(keyOf(t), id);
+  }
+  return (t) => (t.securityUnlisted ? (stored.get(t.externalId)?.securityId ?? byKey.get(keyOf(t))) : undefined);
+}
+
+/** The columns a file's import may change, as an import log keeps them (bigints as text). */
+const TRADE_FIELDS = ["date", "sequence", "type", "securityId", "quantity", "price", "amountCents", "feeCents", "splitNum", "splitDen", "transferDirection", "rawDescription", "costBasisCents", "acquiredDate"] as const;
+type TradeFields = Record<(typeof TRADE_FIELDS)[number], string | number | null>;
+export interface UpdatedTradeRow {
+  id: string;
+  was: TradeFields;
+  left: TradeFields;
+}
+
+const tradeFields = (r: TxnRow): TradeFields => Object.fromEntries(TRADE_FIELDS.map((k) => [k, typeof r[k] === "bigint" ? r[k].toString() : r[k]])) as TradeFields;
+
+/**
+ * Put back the investment rows an import changed, except one changed since (by hand or by a
+ * later import). Its ledger row follows as after an edit. Lots picked by hand that the import
+ * dropped are not brought back. The caller holds the ledger lock and rebuilds the lots.
+ */
+export async function restoreTradeRows(tx: DbOrTx, rows: readonly UpdatedTradeRow[]): Promise<{ restored: number; accountIds: string[] }> {
+  const accounts = new Set<string>();
+  let restored = 0;
+  const transferDates: IsoDate[] = [];
+  for (const { id, was, left } of rows) {
+    const [row] = await tx.select().from(investmentTxn).where(eq(investmentTxn.id, id)).for("update");
+    if (!row || row.userEdited) continue;
+    const now = tradeFields(row);
+    if (TRADE_FIELDS.some((k) => now[k] !== left[k])) continue;
+    if (was.securityId !== null && (await tx.select({ id: security.id }).from(security).where(eq(security.id, String(was.securityId)))).length === 0) continue;
+    const cents = (v: string | number | null) => (v === null ? null : BigInt(v));
+    const set = { ...was, amountCents: cents(was.amountCents)!, feeCents: cents(was.feeCents)!, costBasisCents: cents(was.costBasisCents) } as Partial<TxnInsert> & Pick<TxnRow, "type" | "securityId" | "date" | "amountCents">;
+    if (row.transferGroupId && (["type", "securityId", "quantity", "transferDirection"] as const).some((k) => was[k] !== left[k])) {
+      const legs = await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, row.transferGroupId)).returning({ accountId: investmentTxn.accountId });
+      for (const l of legs) accounts.add(l.accountId);
+    }
+    if (set.securityId !== row.securityId) await writeLotPicks(tx, id, []);
+    const twin = row.ledgerTransactionId ? await ownedLedgerTwin(tx, row) : null;
+    if (twin && (await followOwnedTwin(tx, twin, set, row))) set.ledgerTransactionId = null;
+    const [back] = await tx.update(investmentTxn).set({ ...set, updatedAt: new Date() }).where(eq(investmentTxn.id, id)).returning();
+    if (back!.ledgerTransactionId === null) await settleLedgerSide(tx, back!, await loadInvestmentAccount(tx, row.accountId), null);
+    if (back!.type === "transfer" && back!.securityId !== null) transferDates.push(back!.date);
+    accounts.add(row.accountId);
+    restored++;
+  }
+  if (transferDates.length > 0) {
+    transferDates.sort();
+    for (const a of (await pairInvestmentTransfers(tx, { since: transferDates[0]!, until: transferDates[transferDates.length - 1]! })).touchedAccounts) accounts.add(a);
+  }
+  return { restored, accountIds: [...accounts] };
+}
+
 interface DesiredRow {
   trade: MappedTrade;
   values: TxnInsert;
@@ -1201,7 +1257,19 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
   const choices = new Map<number, SecurityChoice>();
   for (const c of input.choices ?? []) if (c.security) choices.set(c.rowIndex, c.security);
 
+  // Rows the account has by id.
+  const existing = new Map<string, TxnRow>();
+  const ids = input.trades.map((t) => t.externalId);
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await tx
+      .select()
+      .from(investmentTxn)
+      .where(and(eq(investmentTxn.accountId, input.accountId), inArray(investmentTxn.externalId, ids.slice(i, i + 500))));
+    for (const r of rows) existing.set(r.externalId!, r);
+  }
+
   // 1. Securities.
+  const storedSecurity = unlistedSecurities(input.trades, existing);
   const resolvedByKey = new Map<string, string>();
   const desired: DesiredRow[] = [];
   for (const t of input.trades) {
@@ -1210,7 +1278,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     if (hasIdentity && !(t.type === "transfer" && t.kind !== "transfer_in" && t.kind !== "transfer_out")) {
       const choice = choices.get(t.rowIndex);
       const key = choice ? `row:${t.rowIndex}` : `${t.ticker ?? ""}|${t.cusip ?? ""}|${t.name ?? ""}`;
-      let id = resolvedByKey.get(key);
+      let id = choice ? resolvedByKey.get(key) : (storedSecurity(t) ?? resolvedByKey.get(key));
       if (!id) {
         if (choice) {
           const chosen = await chooseTradeSecurity(tx, choice, input.ctx, { ticker: t.ticker, cusip: t.cusip, name: t.name });
@@ -1268,19 +1336,9 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     });
   }
 
-  // 2. Existing rows by external id.
-  const existing = new Map<string, TxnRow>();
-  const ids = desired.map((d) => d.values.externalId!);
-  for (let i = 0; i < ids.length; i += 500) {
-    const rows = await tx
-      .select()
-      .from(investmentTxn)
-      .where(and(eq(investmentTxn.accountId, input.accountId), inArray(investmentTxn.externalId, ids.slice(i, i + 500))));
-    for (const r of rows) existing.set(r.externalId!, r);
-  }
-
-  // 3. Diff or insert.
+  // 2. Diff or insert.
   let fresh: DesiredRow[] = [];
+  const updatedRows = new Map<string, TxnRow>();
   const unpairedGroups = new Set<string>();
   let picksCleared = 0;
   for (const d of desired) {
@@ -1306,7 +1364,8 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     if (!sameNullable(row.splitNum, v.splitNum ?? null)) patch.splitNum = v.splitNum ?? null;
     if (!sameNullable(row.splitDen, v.splitDen ?? null)) patch.splitDen = v.splitDen ?? null;
     if (!sameNullable(row.transferDirection, v.transferDirection ?? null)) patch.transferDirection = v.transferDirection ?? null;
-    if (!sameNullable(row.rawDescription, v.rawDescription ?? null)) patch.rawDescription = v.rawDescription ?? null;
+    // Without the security's name in the file the text says less than the stored one.
+    if (!d.trade.securityUnlisted && !sameNullable(row.rawDescription, v.rawDescription ?? null)) patch.rawDescription = v.rawDescription ?? null;
     if (Object.keys(patch).length === 0) {
       result.unchanged++;
       continue;
@@ -1350,10 +1409,21 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     }
     patch.updatedAt = new Date();
     await tx.update(investmentTxn).set(patch).where(eq(investmentTxn.id, row.id));
+    updatedRows.set(row.id, row);
     result.updated++;
   }
   for (const groupId of unpairedGroups) {
     await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, groupId));
+  }
+
+  // What the updated rows were, and are now, is kept with the file, so an undo puts them back (Phase 6 review, OFX-1).
+  if (input.importLogId && updatedRows.size > 0) {
+    const updated: UpdatedTradeRow[] = [];
+    const changedIds = [...updatedRows.keys()];
+    for (let i = 0; i < changedIds.length; i += 500) {
+      for (const now of await tx.select().from(investmentTxn).where(inArray(investmentTxn.id, changedIds.slice(i, i + 500)))) updated.push({ id: now.id, was: tradeFields(updatedRows.get(now.id)!), left: tradeFields(now) });
+    }
+    await rememberBefore(tx, input.importLogId, { trades: updated });
   }
 
   // The same trade from another kind of file, or entered by hand, is not a second one.
@@ -1361,7 +1431,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
   result.alreadyThere = same.size;
   fresh = fresh.filter((d) => !same.has(d.trade.externalId));
 
-  // 4. New rows (ON CONFLICT DO NOTHING guards a concurrent import).
+  // 3. New rows (ON CONFLICT DO NOTHING guards a concurrent import).
   const insertedByExternalId = new Map<string, string>();
   for (let i = 0; i < fresh.length; i += 500) {
     const batch = fresh.slice(i, i + 500);
@@ -1376,7 +1446,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
   result.unchanged += fresh.length - insertedByExternalId.size;
   result.createdIds = [...insertedByExternalId.values()];
 
-  // 5. Ledger links for the new income and cash rows.
+  // 4. Ledger links for the new income and cash rows.
   const linkable: LinkCandidate[] = [];
   for (const d of fresh) {
     const id = insertedByExternalId.get(d.values.externalId!);
@@ -1400,7 +1470,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     });
   }
 
-  // 6. Share-transfer pairing over the import's date range.
+  // 5. Share-transfer pairing over the import's date range.
   const dates = desired.map((d) => d.trade.date).sort();
   const shareTransfers = desired.some((d) => d.trade.type === "transfer" && d.values.securityId);
   let touched = new Set<string>();
@@ -1410,7 +1480,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     touched = new Set(paired.touchedAccounts);
   }
 
-  // 7. Lots.
+  // 6. Lots.
   if (result.created + result.updated + picksCleared + result.transfersPaired + unpairedGroups.size > 0) {
     touched.add(input.accountId);
     const rebuilt = await rebuildLotsForAccounts(tx, [...touched]);

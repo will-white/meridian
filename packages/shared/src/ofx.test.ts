@@ -41,7 +41,11 @@ describe("values", () => {
     expect(cents(".5")).toBe(50n);
     expect(cents("7.")).toBe("unreadable_amount");
     expect(cents("1,234.56")).toBe("unreadable_amount");
-    expect(cents("1,234")).toBe("sub_cent");
+    // Three digits after a comma: 1 234 dollars or 1.234, and "1,000" would read as one dollar (Phase 6 review, OFX-7).
+    for (const either of ["1,234", "1,000", "-12,500", "+3,000", ",500"]) expect(cents(either), either).toBe("unreadable_amount");
+    expect(cents("1,5")).toBe(150n);
+    expect(cents("-1000,0000")).toBe(-100000n);
+    expect(cents("1.000")).toBe(100n); // a point is never a thousands separator in OFX as banks write it
     expect(cents("1.005")).toBe("sub_cent");
     expect(cents("999999999999999")).toBe("amount_too_large");
     for (const bad of ["", "-", ".", "1e3", "$5", "NaN"]) expect(cents(bad), bad).toBe("unreadable_amount");
@@ -53,6 +57,8 @@ describe("values", () => {
     expect(parseOfxDecimal("0000000000000001.5")).toBeUndefined(); // more than 15 digits
     expect(parseOfxDecimal("1234567890123")).toBeUndefined(); // more than numeric(20,8) holds
     expect(parseOfxDecimal("1,234.5")).toBeUndefined();
+    expect(parseOfxDecimal("1,000")).toBeUndefined();
+    expect(parseOfxDecimal("10,5")).toBe(1050000000n);
   });
 
   it("an account is shown by at most its last four characters", async () => {
@@ -79,7 +85,7 @@ describe("bank and card statements", () => {
     expect(file).toMatchObject({ version: 1, encoding: "windows-1252", institution: "Example Bank", warnings: [] });
     expect(file.statements).toHaveLength(1);
     const s = file.statements[0]!;
-    expect(s).toMatchObject({ index: 0, kind: "bank", institutionId: "999000001", accountNumber: "000123456789", accountType: "CHECKING", start: "2026-10-01", end: "2026-10-15", currency: "USD", refusal: null, rowCount: 4, cutShort: false, warnings: [] });
+    expect(s).toMatchObject({ index: 0, kind: "bank", institutionId: "999000001", accountNumber: "000123456789", accountType: "CHECKING", start: "2026-10-01", end: "2026-10-15", currency: "USD", refusal: null, rowCount: 4, warnings: [] });
     const mapped = await mapOfxBankRows(s, { today: TODAY });
     expect(mapped.rows).toEqual(expected);
     expect(mapped.errors).toEqual([]);
@@ -239,12 +245,45 @@ describe("the tokenizer", () => {
     expect(codeOf(enc(`${HEADER}<OFX></OFX>`))).toBe("no_statement");
   });
 
-  it("a file cut between two rows is read, and says that rows may be missing", async () => {
-    const whole = HEADER + bank(row("<DTPOSTED>20261002<TRNAMT>-1<FITID>1<NAME>X") + row("<DTPOSTED>20261003<TRNAMT>-2<FITID>2<NAME>Y"));
-    const s = parseOfx(enc(whole.slice(0, whole.indexOf("</BANKTRANLIST>")))).statements[0]!;
-    expect(s.cutShort).toBe(true);
-    expect(s.warnings).toHaveLength(1);
-    expect((await mapOfxBankRows(s, { today: TODAY })).rows).toHaveLength(2);
+  /** The error, or each statement's refusal, of a file that ends after `length` characters. */
+  const cutAt = (whole: string, length: number) => {
+    try {
+      const file = parseOfx(enc(whole.slice(0, length)));
+      return file.statements.map((s) => s.refusal?.code ?? "ok").join(" ") + (file.warnings.some((w) => w.includes("ends early")) ? " early" : "");
+    } catch (err) {
+      return (err as OfxError).code;
+    }
+  };
+
+  it("a statement the file does not finish is refused: its dates promise rows that are missing (Phase 6 review, OFX-2 and OFX-3)", () => {
+    // It was read with a warning before; its range then made ledger rows look replaced, and "-277" of "-277.57" was an amount.
+    const whole = HEADER + bank(row("<DTPOSTED>20261002<TRNAMT>-1<FITID>1<NAME>X") + row("<DTPOSTED>20261003<TRNAMT>-277.57<FITID>2<NAME>Y"));
+    const end = whole.indexOf("</STMTRS>") + "</STMTRS>".length;
+    expect(cutAt(whole, whole.length)).toBe("ok");
+    for (let n = whole.indexOf("<STMTRS>") + "<STMTRS>".length; n < end; n++) expect(["cut_short", "malformed", "no_statement"], whole.slice(n - 12, n)).toContain(cutAt(whole, n));
+    expect(cutAt(whole, whole.indexOf("</BANKTRANLIST>"))).toBe("cut_short");
+    // Cut after it: nothing of the statement is missing.
+    expect(cutAt(whole, end)).toBe("ok early");
+    // Of two statements only the second is unfinished.
+    const one = bank(row("<DTPOSTED>20261002<TRNAMT>-1<FITID>1<NAME>X")).replace(/^<OFX>|<\/OFX>$/g, "");
+    const two = `${HEADER}<OFX>${one}${one}</OFX>`;
+    expect(cutAt(two, two.lastIndexOf("</BANKTRANLIST>"))).toBe("ok cut_short");
+    // The value the file ends in is not kept as if it were whole.
+    const torn = parseOfx(enc(whole.slice(0, whole.indexOf("277.57") + 3))).statements[0]!;
+    expect(torn.refusal?.message).toMatch(/Download it again/);
+    expect(torn.rowCount).toBe(2);
+  });
+
+  it("an investment statement is refused when the file ends before its list of securities does (Phase 6 review, OFX-1)", () => {
+    const whole = new TextDecoder().decode(fixture("investment.ofx"));
+    expect(cutAt(whole, whole.length)).toBe("ok");
+    const to = (tag: string) => whole.lastIndexOf(tag);
+    expect(cutAt(whole, to("<SECLISTMSGSRSV1>"))).toBe("cut_short");
+    expect(cutAt(whole, to("</SECINFO>"))).toBe("cut_short");
+    expect(cutAt(whole, to("</SECLIST>"))).toBe("cut_short");
+    expect(cutAt(whole, to("</SECLIST>") + "</SECLIST>".length)).toBe("ok early");
+    // The same list missing from a file that is whole is only unnamed securities.
+    expect(cutAt(whole.replace(/<SECLISTMSGSRSV1>[\s\S]*<\/SECLISTMSGSRSV1>/, ""), Infinity)).toBe("ok");
   });
 
   it("limits: size, elements, statements, rows", () => {
