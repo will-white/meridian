@@ -138,6 +138,7 @@ export function TotpVerifyPage({ status }: { status: AuthStatus }) {
         <button type="button" className="link" onClick={() => logout.mutate()}>
           Use a different account
         </button>
+        <ErrorText error={logout.error} />
       </form>
     </AuthFrame>
   );
@@ -171,6 +172,7 @@ export function TotpEnrollPage({ status }: { status: AuthStatus }) {
           <button type="button" className="link" onClick={() => logout.mutate()}>
             Sign out
           </button>
+          <ErrorText error={logout.error} />
         </div>
       ) : (
         <form

@@ -27,3 +27,32 @@ export function Card({ title, children, actions }: { title?: string; children: R
     </section>
   );
 }
+
+/**
+ * The errors of the queries a page or panel is drawn from, each message once: when the server is
+ * down they all fail the same way (audit b8-web-layout-13). List every query here whose data the
+ * page shows, also the ones that only fill a select or name a row: a list that did not load must
+ * not look like an empty one.
+ */
+export function LoadErrors({ of }: { of: ReadonlyArray<{ error: unknown }> }) {
+  const messages = new Set(of.filter((q) => q.error).map((q) => (q.error instanceof Error ? q.error.message : String(q.error))));
+  return (
+    <>
+      {[...messages].map((message) => (
+        <p key={message} className="error">
+          {message}
+        </p>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The option of a select's current value when the list of options lacks it: the list has not
+ * loaded (or could not be), or no longer has it. Without it the browser shows the first option,
+ * which says something else ("All accounts", "none").
+ */
+export function CurrentOption({ value, options, label }: { value: string; options: ReadonlyArray<{ id: string }>; label: string }) {
+  if (value === "" || options.some((o) => o.id === value)) return null;
+  return <option value={value}>{label}</option>;
+}

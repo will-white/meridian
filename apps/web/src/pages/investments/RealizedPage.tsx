@@ -8,7 +8,7 @@ import { accountTypeLabel, money, shortDate } from "../../lib/format.js";
 import { localToday } from "../../lib/plan.js";
 import { changeTone, formatQuantity, investmentAccountOptions, signedMoney } from "../../lib/investments.js";
 import { disposalNote, realizedRange, realizedYears, splitDisposals, termLabel } from "../../lib/lots.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, CurrentOption, Empty, LoadErrors } from "../../components/ui.js";
 import { INVESTMENTS_STALE_MS } from "../../components/investments/queries.js";
 import "./investments.css";
 
@@ -109,13 +109,13 @@ export function RealizedPage() {
                   {a.name} ({accountTypeLabel(a.type)})
                 </option>
               ))}
+              <CurrentOption value={accountId} options={accountOptions} label="(selected account)" />
             </select>
           </label>
         </div>
       </div>
-      <ErrorText error={realized.error} />
-      <ErrorText error={accounts.error} />
-      {!r && realized.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[realized, accounts]} />
+      {!r && realized.isPending && <p className="muted">Loading…</p>}
       {r && s && parts && (
         <Card
           title={`Realized gains · ${range.choice === "custom" ? `${shortDate(range.first)} to ${shortDate(range.to)}` : range.label}`}

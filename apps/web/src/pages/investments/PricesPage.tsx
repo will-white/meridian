@@ -6,7 +6,7 @@ import { api } from "../../lib/api.js";
 import { shortDate } from "../../lib/format.js";
 import { localToday } from "../../lib/plan.js";
 import { countsLine, lastRunText, NOT_CONFIGURED_TEXT, refreshResultText, scheduleText } from "../../lib/reconcileView.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../../components/ui.js";
 import { invalidatePrices } from "../../components/investments/PriceHistoryDrawer.js";
 import { PriceStatusTable } from "../../components/investments/PriceStatusTable.js";
 import { INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
@@ -77,10 +77,10 @@ export function PricesPage() {
           </div>
         )}
       </div>
-      <ErrorText error={status.error} />
+      <LoadErrors of={[status, settings]} />
       <ErrorText error={refresh.error} />
       <ErrorText error={rebuild.error} />
-      {!s && status.isLoading && <p className="muted">Loading…</p>}
+      {!s && status.isPending && <p className="muted">Loading…</p>}
       {s && (
         <>
           {!s.configured && <p className="prices-banner">{NOT_CONFIGURED_TEXT}</p>}

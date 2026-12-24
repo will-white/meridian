@@ -27,6 +27,9 @@ import { PricesPage } from "./pages/investments/PricesPage.js";
 import { RealizedPage } from "./pages/investments/RealizedPage.js";
 import { ReconcilePage } from "./pages/investments/ReconcilePage.js";
 import { SecuritiesPage } from "./pages/investments/SecuritiesPage.js";
+import { PlannerRulesPage } from "./pages/retirement/PlannerRulesPage.js";
+import { ProfilePage } from "./pages/retirement/ProfilePage.js";
+import { RetirementLayout } from "./pages/retirement/RetirementLayout.js";
 
 /**
  * The auth status decides the screen. Once a status was loaded it is what renders, also while a
@@ -38,12 +41,13 @@ import { SecuritiesPage } from "./pages/investments/SecuritiesPage.js";
 export function App() {
   const status = useAuthStatus();
   if (!status.data) {
-    if (!status.isError) return <main className="auth-frame muted">Loading…</main>;
+    // A repeated attempt (the button, or lib/recovery.ts) clears the error while it runs; the message stays until one is answered.
+    if (status.errorUpdateCount === 0) return <main className="auth-frame muted">Loading…</main>;
     return (
       <main className="auth-frame">
         <div className="auth-card" role="alert">
           <div className="brand big">Meridian</div>
-          <p className="error">The API is unreachable. Is the server running?</p>
+          <p className="error">The API is unreachable. Is the server running? The app tries again on its own.</p>
           <button type="button" onClick={() => void status.refetch()} disabled={status.isFetching}>
             {status.isFetching ? "Trying…" : "Try again"}
           </button>
@@ -87,6 +91,13 @@ export function App() {
           <Route path="reconcile" element={<ReconcilePage />} />
           <Route path="securities" element={<SecuritiesPage />} />
           <Route path="accounts/:id" element={<AccountInvestmentsPage />} />
+        </Route>
+        {/* Phase 4: the Retirement shell (strategies-outputs-web §5.1). */}
+        <Route path="/retirement" element={<RetirementLayout />}>
+          <Route index element={<Navigate to="/retirement/profile" replace />} />
+          <Route path="profile" element={<ProfilePage />} />
+          <Route path="rules" element={<PlannerRulesPage />} />
+          <Route path="*" element={<Navigate to="/retirement/profile" replace />} />
         </Route>
         <Route path="/prices" element={<Navigate to="/investments/prices" replace />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -235,6 +235,7 @@ function PasskeysCard() {
         </p>
         <ErrorText error={passkeys.error} />
         <ErrorText error={remove.error} />
+        {passkeys.isPending && <p className="muted small">Loading the passkeys…</p>}
         {passkeys.data !== undefined && list.length === 0 && <p className="muted small">No passkeys yet.</p>}
         {list.length > 0 && (
           <ul className="list">
@@ -336,39 +337,42 @@ function SessionsCard() {
       <ErrorText error={signOut.error} />
       <ErrorText error={signOutOthers.error} />
       {signOutOthers.data && <p className="notice">{signOutOthers.data.revoked === 1 ? "1 session signed out." : `${signOutOthers.data.revoked} sessions signed out.`}</p>}
-      <div className="security-scroll">
-        <table className="table small">
-          <thead>
-            <tr>
-              <th>Device</th>
-              <th>Address</th>
-              <th>Signed in</th>
-              <th>Last used</th>
-              <th>Ends</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((s) => (
-              <tr key={s.id}>
-                <td title={s.userAgent ?? undefined}>
-                  {describeDevice(s.userAgent)}
-                  {s.current && <Badge tone="ok">this browser</Badge>}
-                </td>
-                <td>{s.ip ?? "—"}</td>
-                <td>{when(s.createdAt)}</td>
-                <td>{relativeTime(s.lastSeenAt)}</td>
-                <td>{when(s.expiresAt)}</td>
-                <td>
-                  <button type="button" className="link danger small" onClick={() => signOut.mutate(s)} disabled={signOut.isPending}>
-                    Sign out
-                  </button>
-                </td>
+      {sessions.isPending && <p className="muted small">Loading the sessions…</p>}
+      {sessions.data !== undefined && (
+        <div className="security-scroll">
+          <table className="table small">
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Address</th>
+                <th>Signed in</th>
+                <th>Last used</th>
+                <th>Ends</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {list.map((s) => (
+                <tr key={s.id}>
+                  <td title={s.userAgent ?? undefined}>
+                    {describeDevice(s.userAgent)}
+                    {s.current && <Badge tone="ok">this browser</Badge>}
+                  </td>
+                  <td>{s.ip ?? "—"}</td>
+                  <td>{when(s.createdAt)}</td>
+                  <td>{relativeTime(s.lastSeenAt)}</td>
+                  <td>{when(s.expiresAt)}</td>
+                  <td>
+                    <button type="button" className="link danger small" onClick={() => signOut.mutate(s)} disabled={signOut.isPending}>
+                      Sign out
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <p className="muted small settings-note">A session ends after a stretch without use or at its "Ends" time, whichever comes first.</p>
     </Card>
   );
@@ -435,60 +439,63 @@ function MembersCard() {
       <ErrorText error={setPassword.error} />
       <ErrorText error={resetTotp.error} />
       <ErrorText error={remove.error} />
-      <div className="security-scroll">
-        <table className="table small">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Two-factor</th>
-              <th>Last sign-in</th>
-              <th>Sessions</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {(users.data ?? []).map((u) => (
-              <tr key={u.id}>
-                <td>{u.username}</td>
-                <td>{u.role === "owner" ? "Owner" : "Viewer"}</td>
-                <td>{u.totpEnrolled ? <Badge tone="ok">on</Badge> : <Badge tone="warn">set up at next sign-in</Badge>}</td>
-                <td>{u.lastSignInAt ? when(u.lastSignInAt) : "never"}</td>
-                <td>{u.activeSessions}</td>
-                <td>
-                  {u.role === "viewer" && (
-                    <span className="row wrap">
-                      <button type="button" className="link small" onClick={() => setSetting(setting?.id === u.id ? null : { id: u.id, password: "", confirm: "" })}>
-                        Set password
-                      </button>
-                      <button
-                        type="button"
-                        className="link small"
-                        disabled={!u.totpEnrolled || resetTotp.isPending}
-                        onClick={() => {
-                          if (window.confirm(`Clear ${u.username}'s authenticator and passkeys? They are signed out and set up a new authenticator at their next sign-in.`)) resetTotp.mutate(u.id);
-                        }}
-                      >
-                        Reset two-factor
-                      </button>
-                      <button
-                        type="button"
-                        className="link danger small"
-                        disabled={remove.isPending}
-                        onClick={() => {
-                          if (window.confirm(`Remove ${u.username}? They are signed out and can no longer sign in.`)) remove.mutate(u);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  )}
-                </td>
+      {users.isPending && <p className="muted small">Loading the members…</p>}
+      {users.data !== undefined && (
+        <div className="security-scroll">
+          <table className="table small">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Two-factor</th>
+                <th>Last sign-in</th>
+                <th>Sessions</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {(users.data ?? []).map((u) => (
+                <tr key={u.id}>
+                  <td>{u.username}</td>
+                  <td>{u.role === "owner" ? "Owner" : "Viewer"}</td>
+                  <td>{u.totpEnrolled ? <Badge tone="ok">on</Badge> : <Badge tone="warn">set up at next sign-in</Badge>}</td>
+                  <td>{u.lastSignInAt ? when(u.lastSignInAt) : "never"}</td>
+                  <td>{u.activeSessions}</td>
+                  <td>
+                    {u.role === "viewer" && (
+                      <span className="row wrap">
+                        <button type="button" className="link small" onClick={() => setSetting(setting?.id === u.id ? null : { id: u.id, password: "", confirm: "" })}>
+                          Set password
+                        </button>
+                        <button
+                          type="button"
+                          className="link small"
+                          disabled={!u.totpEnrolled || resetTotp.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Clear ${u.username}'s authenticator and passkeys? They are signed out and set up a new authenticator at their next sign-in.`)) resetTotp.mutate(u.id);
+                          }}
+                        >
+                          Reset two-factor
+                        </button>
+                        <button
+                          type="button"
+                          className="link danger small"
+                          disabled={remove.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Remove ${u.username}? They are signed out and can no longer sign in.`)) remove.mutate(u);
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {setting && (
         <form
           className="settings-fields security-inline"
@@ -574,6 +581,7 @@ function ActivityCard({ owner }: { owner: boolean }) {
   return (
     <Card title="Sign-in activity">
       <ErrorText error={activity.error} />
+      {activity.isPending && <p className="muted small">Loading the activity…</p>}
       {warning && <p className="security-warning">{warning}</p>}
       {activity.data && items.length === 0 && <Empty>No sign-ins recorded yet.</Empty>}
       {items.length > 0 && (

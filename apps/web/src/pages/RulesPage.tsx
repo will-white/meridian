@@ -16,25 +16,26 @@ import {
   type RuleForm,
   type StringField,
 } from "../lib/rulesForm.js";
-import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import "./RulesPage.css";
 
-function describeConditions(c: RuleView["conditions"], accounts: Map<string, string>): string {
+/** The names of accounts and categories are undefined until their lists have loaded: nothing is called removed before (audit b8-web-layout-13). */
+function describeConditions(c: RuleView["conditions"], accounts: Map<string, string> | undefined): string {
   const parts: string[] = [];
   const op = (o: string) => STRING_OPS.find(([k]) => k === o)?.[1] ?? o;
   if (c.payee) parts.push(`payee ${op(c.payee.op)} "${c.payee.value}"`);
   if (c.description) parts.push(`description ${op(c.description.op)} "${c.description.value}"`);
   if (c.amount) parts.push(`amount ${c.amount.minCents !== undefined ? money(c.amount.minCents) : "…"} to ${c.amount.maxCents !== undefined ? money(c.amount.maxCents) : "…"}`);
-  if (c.accountId) parts.push(`account ${accounts.get(c.accountId) ?? "(removed)"}`);
+  if (c.accountId) parts.push(`account ${accounts ? (accounts.get(c.accountId) ?? "(removed)") : "(name not loaded)"}`);
   if (c.dayOfMonth) parts.push(`day ${c.dayOfMonth.min}–${c.dayOfMonth.max}`);
   return parts.join(" and ");
 }
 
-function describeActions(a: RuleView["actions"], categories: Map<string, string>): string {
+function describeActions(a: RuleView["actions"], categories: Map<string, string> | undefined): string {
   const parts: string[] = [];
   if (a.setPayee) parts.push(`payee → ${a.setPayee}`);
-  if (a.setCategoryId !== undefined) parts.push(`category → ${a.setCategoryId ? (categories.get(a.setCategoryId) ?? "(deleted category: sets nothing)") : "none"}`);
+  if (a.setCategoryId !== undefined) parts.push(`category → ${a.setCategoryId ? (categories ? (categories.get(a.setCategoryId) ?? "(deleted category: sets nothing)") : "(name not loaded)") : "none"}`);
   if (a.addTags?.length) parts.push(`tags +${a.addTags.join(", +")}`);
   if (a.markTransfer !== undefined) parts.push(a.markTransfer ? "mark transfer" : "not a transfer");
   if (a.stop) parts.push("stop");
@@ -237,8 +238,8 @@ export function RulesPage() {
     },
   });
 
-  const catNames = new Map((categories.data ?? []).map((c) => [c.id, c.name]));
-  const acctNames = new Map((accounts.data ?? []).map((a) => [a.id, a.name]));
+  const catNames = categories.data && new Map(categories.data.map((c) => [c.id, c.name]));
+  const acctNames = accounts.data && new Map(accounts.data.map((a) => [a.id, a.name]));
   const list = rules.data ?? [];
   const move = (index: number, delta: number) => {
     const ids = list.map((r) => r.id);
@@ -289,7 +290,7 @@ export function RulesPage() {
         </p>
       )}
       {notice && <p className="notice">{notice}</p>}
-      <ErrorText error={rules.error} />
+      <LoadErrors of={[rules, categories, accounts]} />
       <ErrorText error={toggle.error} />
       <ErrorText error={run.error} />
       <ErrorText error={remove.error} />
@@ -377,6 +378,7 @@ export function RulesPage() {
       <Card title="History">
         <p className="muted small">Every change to a rule is kept. Revert sends the earlier state back; a deleted rule comes back at its old place and does not run over existing transactions.</p>
         <ErrorText error={history.error} />
+        {history.isPending && <p className="muted">Loading the history…</p>}
         {history.data && history.data.items.length === 0 && <Empty>No changes yet.</Empty>}
         {history.data && history.data.items.length > 0 && (
           <ul className="rule-history">

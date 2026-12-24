@@ -27,6 +27,7 @@ import {
   type RetirementBaseline,
   type RetirementMeta,
   type ScenarioView,
+  type SimInput,
   type StrategyKind,
   type TaxableRebalance,
 } from "@meridian/shared";
@@ -592,6 +593,8 @@ export interface InlineIssues {
   /** The issues of each document path, for the field they belong to. */
   byPath: Map<string, PlanIssue[]>;
   effective?: EffectiveInputsView;
+  /** The frozen input, when no issue is an error: the resolved contributions and dates the form shows. */
+  input?: SimInput;
 }
 
 /**
@@ -619,5 +622,6 @@ export function inlineIssues(
   for (const issue of result.issues) byPath.set(issue.path, [...(byPath.get(issue.path) ?? []), issue]);
   const out: InlineIssues = { issues: result.issues, byPath };
   if (result.effective !== undefined) out.effective = effectiveInputsView(result.effective);
+  if (result.input !== undefined) out.input = result.input;
   return out;
 }

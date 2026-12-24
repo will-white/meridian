@@ -7,7 +7,7 @@ import { money, shortDate } from "../../lib/format.js";
 import { localToday, monthLabel } from "../../lib/plan.js";
 import { asOfFromParams, investmentAccountOptions, periodFromParams, periodQuery, showAccountFilter } from "../../lib/investments.js";
 import { feedModeLabel, incomeEmptyText, incomeKindLabel, linkStatusLabel, linkStatusTone, yieldText } from "../../lib/performanceView.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, Empty, LoadErrors } from "../../components/ui.js";
 import { AccountWarnings } from "../../components/investments/AccountWarnings.js";
 import { FidelityBadge } from "../../components/investments/FidelityBadge.js";
 import { IncomeChart } from "../../components/investments/IncomeChart.js";
@@ -87,9 +87,8 @@ export function IncomePage() {
           )}
         </div>
       </div>
-      <ErrorText error={income.error} />
-      <ErrorText error={accounts.error} />
-      {!v && income.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[income, accounts]} />
+      {!v && income.isPending && <p className="muted">Loading…</p>}
       {v && noAccounts && (
         <Card>
           <Empty>

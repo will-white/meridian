@@ -19,7 +19,7 @@ import {
   unreadableDateText,
 } from "../../lib/importMapping.js";
 import { localToday } from "../../lib/plan.js";
-import { Badge, Card, Empty, ErrorText } from "../ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { PositionsMappingEditor } from "./PositionsMappingEditor.js";
 import { nextFileKey, PREVIEW_KEY } from "./previewQuery.js";
@@ -39,7 +39,7 @@ import { useCsvPreview } from "./useCsvPreview.js";
  * the mapping and `asOfRequired` (audit decision A9), the editor appears, and
  * the rows are previewed once the date is entered.
  */
-export function PositionsImport({ accounts, connections }: { accounts: readonly AccountView[]; connections: readonly ConnectionView[] }) {
+export function PositionsImport({ accounts, connections }: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
   const viewer = useIsViewer();
   if (viewer) return <ImportsAreOwnerOnly what="brokerage positions" />;
   return <PositionsImportEditor accounts={accounts} connections={connections} />;
@@ -56,10 +56,10 @@ export function ImportsAreOwnerOnly({ what }: { what: string }) {
   );
 }
 
-function PositionsImportEditor({ accounts, connections }: { accounts: readonly AccountView[]; connections: readonly ConnectionView[] }) {
+function PositionsImportEditor({ accounts, connections }: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
   const qc = useQueryClient();
   const today = useMemo(() => localToday(), []);
-  const investmentAccounts = accounts.filter((a) => isInvestmentAccountType(a.type) && !a.closed);
+  const investmentAccounts = (accounts ?? []).filter((a) => isInvestmentAccountType(a.type) && !a.closed);
   const profiles = connections.filter((c) => c.type === "csv" && c.csvKind === "positions" && c.positionsMapping);
   const securities = useQuery({ queryKey: ["securities", "all"], queryFn: () => api<SecurityView[]>("/investments/securities") });
 
@@ -179,7 +179,8 @@ function PositionsImportEditor({ accounts, connections }: { accounts: readonly A
             ))}
           </select>
         </div>
-        {investmentAccounts.length === 0 && (
+        {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+        {accounts !== undefined && investmentAccounts.length === 0 && (
           <Empty>
             Add a brokerage or retirement account first (<Link to="/accounts">Accounts page</Link>).
           </Empty>
@@ -188,7 +189,7 @@ function PositionsImportEditor({ accounts, connections }: { accounts: readonly A
       </Card>
 
       {preview.reading && <p className="muted">Reading file…</p>}
-      <ErrorText error={preview.error} />
+      <LoadErrors of={[preview, securities]} />
 
       {p && (
         <Card key={`mapping-${fileKey}`} title="2. Column mapping" actions={<span className="muted small">{p.rowsRead} data rows</span>}>

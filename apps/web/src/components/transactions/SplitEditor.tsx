@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { CategoryView, TransactionView } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { MAX_SPLIT_LINES, buildSplitLines, initialSplitDraft, splitRemainderLabel, type SplitDraftLine, type SplitRequestLine } from "../../lib/splits.js";
-import { ErrorText } from "../ui.js";
+import { CurrentOption, ErrorText } from "../ui.js";
 
 export interface SplitEditorProps {
   transaction: TransactionView;
@@ -54,6 +54,7 @@ export function SplitEditor({ transaction, categories, pending, error, onSave, o
                   {c.name}
                 </option>
               ))}
+            <CurrentOption value={line.categoryId} options={categories} label={transaction.splits.find((s) => s.categoryId === line.categoryId)?.categoryName ?? "(its category)"} />
           </select>
           <input value={line.amount} onChange={(e) => patch(i, { amount: e.target.value })} inputMode="decimal" placeholder="0.00" aria-label={`Line ${i + 1} amount`} className="split-amount" />
           <input value={line.memo} onChange={(e) => patch(i, { memo: e.target.value })} maxLength={200} placeholder="memo (optional)" aria-label={`Line ${i + 1} memo`} className="grow" />

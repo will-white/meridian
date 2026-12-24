@@ -53,7 +53,8 @@ export function RowActions({
       {!t.isTransfer && (
         <div>
           <strong className="small">Pair with the other leg of a transfer</strong>
-          {candidates.isLoading && <div className="muted small">Looking for equal and opposite rows…</div>}
+          <ErrorText error={candidates.error} />
+          {candidates.isPending && <div className="muted small">Looking for equal and opposite rows…</div>}
           {candidates.data && candidates.data.length === 0 && <div className="muted small">No equal and opposite row in another account within two weeks.</div>}
           <ul className="plain">
             {(candidates.data ?? []).map((c) => (

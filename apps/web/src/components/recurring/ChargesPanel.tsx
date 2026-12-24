@@ -69,7 +69,9 @@ export function ChargesPanel({ item, mutations }: { item: RecurringView; mutatio
       </div>
       <ErrorText error={charges.error} />
       <ErrorText error={mutations.unlink.error} />
-      {linked.length === 0 && !charges.isLoading && <Empty>No charges are linked yet.</Empty>}
+      {charges.isPending && <p className="muted small">Loading the charges…</p>}
+      {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+      {charges.data !== undefined && linked.length === 0 && <Empty>No charges are linked yet.</Empty>}
       {linked.length > 0 && (
         <table className="table small register rec-charge-table">
           <tbody>
@@ -100,8 +102,8 @@ export function ChargesPanel({ item, mutations }: { item: RecurringView; mutatio
           </div>
           <ErrorText error={candidates.error} />
           <ErrorText error={mutations.link.error} />
-          {candidates.isLoading && <p className="muted small">Searching…</p>}
-          {!candidates.isLoading && linkable.length === 0 && <Empty>No matching transactions to link.</Empty>}
+          {candidates.isPending && <p className="muted small">Searching…</p>}
+          {candidates.data !== undefined && linkable.length === 0 && <Empty>No matching transactions to link.</Empty>}
           {linkable.length > 0 && (
             <table className="table small register rec-charge-table">
               <tbody>

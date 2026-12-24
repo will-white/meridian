@@ -7,7 +7,7 @@ import { api } from "../../lib/api.js";
 import { money, shortDate } from "../../lib/format.js";
 import { localToday } from "../../lib/plan.js";
 import { commitBlockText, commitResultText, defaultStatementDate, dollarsInputToCents, parseReconcileRows, rowsFromLines, type ReconcileRowForm } from "../../lib/reconcileView.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, CurrentOption, Empty, ErrorText, LoadErrors } from "../../components/ui.js";
 import { FidelityBadge } from "../../components/investments/FidelityBadge.js";
 import { ReconcileForm } from "../../components/investments/ReconcileForm.js";
 import { invalidateReconcile, ReconcileHistory } from "../../components/investments/ReconcileHistory.js";
@@ -88,7 +88,7 @@ export function ReconcilePage() {
 
   const preview = useQuery({
     queryKey: ["reconcile", "preview", debouncedBody],
-    queryFn: () => api<ReconcilePreviewResponse>("/reconcile/preview", { method: "POST", body: debouncedBody }),
+    queryFn: () => api<ReconcilePreviewResponse>("/reconcile/preview", { method: "POST", body: debouncedBody, read: true }),
     enabled: debouncedBody !== null,
     staleTime: INVESTMENTS_STALE_MS,
     placeholderData: keepPreviousData,
@@ -134,6 +134,7 @@ export function ReconcilePage() {
                   {a.name}
                 </option>
               ))}
+              {accounts.data === undefined && <CurrentOption value={accountId} options={[]} label="(selected account)" />}
             </select>
           </label>
           <label className="inline">
@@ -142,7 +143,8 @@ export function ReconcilePage() {
           </label>
         </div>
       </div>
-      <ErrorText error={accounts.error} />
+      <LoadErrors of={[accounts, securities]} />
+      {accounts.isPending && <p className="muted">Loading…</p>}
       {accounts.data && investmentAccounts.length === 0 && (
         <Card>
           <Empty>

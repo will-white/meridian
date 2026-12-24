@@ -4,7 +4,7 @@ import type { HoldingSnapshotView, ManualPositionsBody, SecurityView } from "@me
 import { api } from "../../lib/api.js";
 import { money } from "../../lib/format.js";
 import { buildPositionsBody, derivedPriceText, derivedValueText, emptyPositionRow, parsePositionRows, positionRowsFromSnapshot, statementTotalNote, type PositionRowForm } from "../../lib/investmentForms.js";
-import { ErrorText } from "../ui.js";
+import { ErrorText, LoadErrors } from "../ui.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS } from "./queries.js";
 import { SecurityPicker } from "./SecurityPicker.js";
 
@@ -137,7 +137,7 @@ export function PositionsEditor({ accountId, initial, defaultDate, today, onClos
         </button>
       </div>
       {clientError && <ErrorText error={new Error(clientError)} />}
-      <ErrorText error={save.error} />
+      <LoadErrors of={[save, securities]} />
     </form>
   );
 }

@@ -1,0 +1,154 @@
+# Phase 5 build plan: Retirement planner v2
+
+Source of truth: the design spec linked from `CLAUDE.md`. Scope (spec, "Build phases", item 5): Roth conversion and claiming-age optimizers, IRMAA, ACA, Colorado tax, safe-spending and earliest-retirement solvers, scenario comparison; from the planner chapter also the withdrawal-order comparison and sensitivity. Gate: optimizer results reproduce under a fixed seed and beat the naive strategy on the test scenarios, or the result explains why not.
+
+Designs, amended by the lead after a critique against the spec, the code and each other:
+
+- `docs/design/phase-5/charges.md`: IRMAA, marketplace premium and credit, state income tax, the cliff search in the gross-up, data files, version 2 of the documents, reference scenario R5.
+- `docs/design/phase-5/optimizers.md`: withdrawal orders, conversion rules, after-tax wealth, the study driver and the six studies, `plan_study`, routes 25 to 32, comparison, pages, gate.
+
+Precedence: the spec, this document, then the two designs. Neither starts before the Phase 4 gate passes. The working rules are in `docs/completion-plan.md`.
+
+## 1. Binding decisions
+
+1. **Decisions C1 to C15 of `charges.md` and P1 to P10 of `optimizers.md` are accepted**, with the points below.
+2. **One version 2 of each document, once.** `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable` move to 2 in step B1 with the fields of both designs. `RetirementBaseline` and `FanSeries` stay at 1. No other step changes a stored shape; a missing field found later goes back to lane B before anything is released.
+3. **One migration**, in B1: the series kinds `lifetime_charges_real_cents` and `ending_deferred_real_cents` in both CHECKs of `sim_run_series`, and the table `plan_study`.
+4. **Upgrades.** Frozen v1 inputs upgrade with every charge off. Saved profiles and scenarios upgrade with all charges on, and the first page view after the update says so.
+5. **Charges leave v1's numbers alone when off.** The six T41 digests and the expected values of R1 to R4 do not change in this phase. A digest that moves is a bug.
+6. **The objective of every money comparison is after-tax ending wealth** (`optimizers.md` §2.1): cash, taxable and Roth in full, pre-tax and HSA less the heirs' rate, default 22%. It already carries every tax and charge the path paid.
+7. **`EngineHooks.planWithdrawals` returns a boolean**; both new orders go through `planWithdrawalsWith` with another `buildTiers`.
+8. **The hook sees what `assess` uses.** `YearView` gains `qualifiedMedical` and `bracketTop`. Without the first, an HSA would pay healthcare early and the IRMAA surcharge last, though both are qualified.
+9. **Conversion candidates are resolved, not patched**, so a household without a Roth account gets the resolver's synthetic one.
+10. **`today` is not part of `study_hash`.** The resolver reads it only for the age of the balances.
+11. **`shared` holds the statistics' constants** as literals; an engine test asserts they equal `WILSON_Z` and `invNorm(0.995)`.
+12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here.
+13. **`ENGINE_VERSION` becomes `2.0.0`** in A3 and `DATA_VERSION` moves in A1. Old runs open; a percentile path that was not stored answers `409 engine_changed`, as now.
+14. **Hand cases live where the code is.** `packages/retirement/src/gate.test.ts` imports the engine's and the studies' suites; `apps/api/src/plannerV2Gate.test.ts` drives real studies. (`optimizers.md` §13 item 6 put them all in the second file, which cannot import another package's tests.)
+15. **Household G1m** (a marketplace quote) is part of the gate, because no other gate household has a premium credit at stake.
+
+## 2. Contracts between the lanes
+
+| Contract | Written by | Read by |
+| --- | --- | --- |
+| Version 2 schemas, `upgrade*` functions, `STATE_TAX_MODULES`, `StudyKind`, `StudyInput`, `StudyResult`, `StudyView`, `ComparisonResponse`, `paired.ts`, `compare.ts` (all in `packages/shared/src/retirement/`) | B | A, C |
+| `CT`, `CI`, `CH` slots, `Assessment.charges` and `cliffRoom`, `CLIFF_NONE` (`charges.md` §2.3, §3) | A | A |
+| `PathScores`, `SimPool.score(input, { from, to }, opts)` (`optimizers.md` §3.6), from `@meridian/retirement/node` | A | B |
+| `StudyDeps`, `runStudy` from `@meridian/retirement/studies` (new export path, so `src/index.ts` is not shared) | B | B's worker job |
+| `realPlannerEnv()` in `packages/retirement/src/plannerEnv.ts` | A | B (API and worker) |
+| Routes 25 to 32 (`optimizers.md` §8) in `packages/shared/src/retirement/api.ts` | B | C |
+| The R5 files `r5.input.json`, `r5.expected.csv`; charge columns at the end of the reference CSV | C | A |
+
+A lane that needs a change in another lane's file asks for it by a note in its section of §7 and works on; it does not edit the file.
+
+## 3. Lanes
+
+Three lanes, each in its own worktree. A path belongs to one lane. The only exception is **B1**, below.
+
+### Lane A: engine
+
+Owns `packages/retirement/**` except `package.json`, `src/studies/`, `reference/`, `src/reference.test.ts`, `src/referenceKit.ts` and `src/testing/referenceScenarios.ts`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| A1 | `data/tax/irmaa.json`, `aca.json`, `states/CO.json`, manifest, checksum, runbook; `src/tax/charges/` (layout, chargeData, compile, irmaa, aca, state, co, charges) as pure functions. New files only | nothing | I1 to I10, A1 to A11, S1 to S7; data tests; `charges.heap.test.ts` |
+| A2 | `returnShift`; `END_DEFERRED_REAL` with its series and `endingAfterTaxReal`; orders `proportional` and `bracket_fill` | B1 | O1, O15 to O18; T41 unchanged |
+| A3 | Charges in the loop: `Assessment`, `CARRY` status, `PP.TRAD_PENALTY`, `yearCharges`, `preStartYear`, the `net` change, `qualifiedMedical`; stubs | A1, B1 | cash identity, H1, zero allocation with charges on; T41 and R1 to R4 unchanged |
+| A4 | The cliff search and the boolean return | A3 | K1 to K6; the funded-if-fundable property |
+| A5 | `src/conversions.ts` (`fillConversions`, level rules), `compileConversions` | A4 | O8 to O14, O19; the properties of `optimizers.md` §10.3 |
+| A6 | `pool.score`, `plannerEnv.ts` | A2 (columns of A3 and A5 as they land) | O20; `score` equals `run` bit for bit |
+| A7 | `YearTable` and `SimSummary` v2 from `PathDetail`, `lifetime_charges_real_cents`, warnings, `notModelled.ts`, `rulesView.ts`; the engine half of `gate.test.ts` | A3 | `addUp` totals, K8, year identity from the stored table |
+| A8 | Speed with all charges and a fill on, 10,000 paths of R5's plan and of the bench workload; record in §7 | A5 | numbers against `optimizers.md` §9; tune only if `assess` grew by more than a quarter |
+
+Order: A6 early, so that lane B gets the real scorer; its charge columns are 0 until A3.
+
+### Lane B: contracts, data, services, studies
+
+Owns `packages/shared/**`, `packages/db/**`, `apps/api/**`, `apps/worker/**`, `packages/retirement/src/studies/`, `packages/retirement/package.json`, `deploy/services.yml` and `.env.example` (one new setting), `docs/phase-5-gate.md`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| B1 | **First, alone on its files, pushed within the first session.** Version 2 schemas with the fields of both designs, frozen v1 schemas, upgrades, enum mirrors, the migration, the callers of `charges.md` §10.4. The tree compiles and is green | nothing | upgrade tests from the stored v1 fixtures; a v1 profile with a v1 scenario patch shows no invented edits; `retirementMigration.test.ts` |
+| B2 | Resolver: charge fields, warnings, synthetic Roth accounts for rules, `conversions_both`, Medicare enrollment | B1 | one test per warning; hash stable under renames |
+| B3 | `paired.ts`, `compare.ts`; `retirementCompare.ts` | B1 | O2 to O4, O7, O26; pairing refused for each listed reason |
+| B4 | `src/studies/`: candidates, driver, selection, verdict, the six kinds, on a fake scorer | B1 | O5, O6, O21 to O25; same bytes twice |
+| B5 | `retirementStudies.ts`, `retirementStudy.ts` (job), `sweepStaleJobs`, routes 25 to 32, `applyStudy` | B4; A6 for the real pool | lifecycle suites; viewer 403; `apply` round trip by hash for each kind |
+| B6 | `plannerV2Gate.test.ts` and `docs/phase-5-gate.md` | A5, A7, C2 | §5 |
+
+**B1's mechanical edits in other lanes' files**, and nothing more there: `packages/retirement/src/testing/simInput.ts`, `src/testing/referenceScenarios.ts`, `src/results/summary.ts`, `src/results/yearTable.ts` (version number only), `reference/fixtures/r1` to `r4.input.json` (upgraded with charges off), and the literals in `apps/web/src/lib/retirementFixtures.ts` and tests that no longer compile. Lanes A and C do not touch these until B1 is on the branch.
+
+Between B1 and A3 the settings can name charges the engine does not compute. That is truthful in the results (`charges` is absent, which means not modelled), and no form offers the new settings before lane C's C4.
+
+### Lane C: independent calculator, then web
+
+Owns `packages/retirement/reference/**`, `src/reference.test.ts`, `src/referenceKit.ts`, `src/testing/referenceScenarios.ts` (after B1), and `apps/web/**`.
+
+| Step | Work | Needs | Proven by |
+| --- | --- | --- | --- |
+| C1 | `sheets/r5.md`, then `reference/independent/irmaa.ts`, `aca.ts`, `stateCo.ts` and the solver over intervals, `r5` and `r5-off`. **Written from the sheet and the sources, without reading `src/tax/charges/`.** | nothing (new files); the fixture's input after B1 | the five events of `charges.md` §12 occur; the source scan test |
+| C2 | R5 through the engine | A5, A7 | every cell within R1's tolerance; `r5-off` equals the v1-style run. A difference is settled by a third hand derivation, never by copying |
+| C3 | Year table columns, "not modelled" cells, rules page section, comparison page, `settingLabel` | B1, B3 | unit tests on fixtures |
+| C4 | Profile and run-settings fields (quotes, prior MAGI, Medicare, charges, order, conversion rule, heirs' rate) | B2 | the form round-trips a v2 document; issues land on their step |
+| C5 | Decisions, Study and Compare pages with all states of `optimizers.md` §12 | B5's contracts (fixtures first, then real) | Chromium at desktop width and 390 px, each state; viewer sees no controls |
+
+C1 and C2 come before the web work reaches its middle: the gate waits for them.
+
+## 4. Build order
+
+```
+A1 ─────────┐
+B1 ── B2 ── B3 ── B4 ── B5 ───────────── B6 (gate)
+      │ A2, A6 ─ A3 ─ A4 ─ A5 ─ A7 ─ A8 ─┘
+C1 ───┴ C3 ── C4 ── C5 ─────── C2 ────────┘
+```
+
+B1 is the only step that blocks all lanes. A1 and C1 are chosen to fill that time.
+
+## 5. Gate
+
+Met when all of these hold; the figures go into `docs/phase-5-gate.md`.
+
+1. **Reproducible.** Every study of G1, G1m, G2, G3, G4 run twice with `force`, on 0 and on 3 threads: equal `canonicalJson(StudyResult)`.
+2. **Better or explained.** On fresh paths, the table of `optimizers.md` §13, with a third seed giving the same verdict for G1 and for G3's claiming. A household that does not beat naive carries at least one reason code whose numbers were checked by hand. No household is tuned until it wins.
+3. **No silent harm.** No recommended candidate has distinguishably lower success.
+4. **Search check.** G1's winner is not distinguishably worse than the best of 31 level amounts, or within 2% of its gain.
+5. **Solvers.** The two inequalities of each solver recomputed with plain `runSimulation`.
+6. **Applied means the same.** A winner saved as a scenario and run gives the study's success count and percentiles.
+7. **Independent calculator.** R5 agrees; R1 to R4 and the T41 digests unchanged.
+8. Hand cases of both designs pass in `gate.test.ts`.
+9. Then a review by agents who built none of it, and a fix round.
+
+Gate runs are long: run it alone, not beside other suites.
+
+## 6. Deviations from the spec, unverified figures, owner's questions
+
+**Deviations** (flagged, none blocks)
+
+- *Annual steps only* (spec: "monthly optional"), as in Phase 4.
+- *Claiming ages in whole years*, plus the plan's own age.
+- *Lifetime after-tax income* counts what was spent plus what is left after tax.
+- *Conversion search* is a fixed candidate list with one refinement, one question at a time, not a joint or year-by-year optimum. Gate item 4 measures the loss.
+- *IRMAA-aware ceilings* use the current year's thresholds; those that will judge the income are two years away.
+- *Not modelled*, listed on the rules page: SSA-44 appeals, Medicaid, Colorado's own premium help and credits, TABOR refunds, states other than Colorado (a warning, never a 0), the heirs' Roth clock.
+
+**Figures.** The lead read the originals again on 2026-12-24 and found both designs' figures right: IRMAA 2026 and 2027, both applicable-percentage tables, the 2026 poverty guidelines, DR 1098's schedule, Colorado's subtraction rules and addback. Not verified against a primary source, to be listed in the gate document:
+
+1. How IRMAA thresholds are indexed after 2027 (rounding, base period, top tier) and that the look-back return's status picks the table: secondary.
+2. Colorado: the 4.4% rate for 2026 and that brackets are not indexed (secondary); caps and income limits not indexed, the senior deduction not added back, **conversions qualifying for the subtraction** (unverified; it moves the conversion study).
+3. The 2027 Colorado schedule comes from a withholding form, not the statute, and a suit is pending (secondary).
+4. No extension of the enhanced premium credit for 2027 (secondary). Recheck before A1.
+5. The rating-age rule (45 CFR 147.102, secondary); the CMS age curve is dated 2017.
+6. Guidelines, percentages and surcharges after 2027 are the model's projection.
+7. The heirs' rate of 22% is an assumption. Prototype gains and run times in `optimizers.md` were measured without charges.
+
+**Questions for the owner**, each with the default that is built: Colorado's 2027 rates (graduated); conversions and the Colorado subtraction (they qualify); no IRMAA appeal; charges on in saved scenarios; full premium below the poverty line; heirs' rate 22%; rank by average gain with a positive median; claiming ranked by success; meaning of lifetime income (spent plus left); ±1% on stocks, bonds and bills with inflation unchanged; bank syncs wait while a study runs (at most 15 minutes).
+
+## 7. Build record
+
+One section per lane; each lane writes only in its own.
+
+### Lane A
+
+### Lane B
+
+### Lane C

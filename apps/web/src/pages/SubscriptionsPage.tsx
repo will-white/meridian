@@ -41,7 +41,7 @@ export function SubscriptionsPage() {
       </div>
       <ErrorText error={subs.error} />
       <ErrorText error={mutations.update.error} />
-      {subs.isLoading && <p className="muted">Loading…</p>}
+      {subs.isPending && <p className="muted">Loading…</p>}
       {data && (
         <div className="subs-totals">
           <div className="subs-stat">

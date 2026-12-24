@@ -66,6 +66,12 @@ export function Layout() {
             {status.error instanceof Error ? status.error.message : NETWORK_ERROR_MESSAGE}
           </p>
         )}
+        {/* Still signed in: a sign-out that failed must not pass for one that worked (audit b8-web-layout-13). */}
+        {logout.error && (
+          <p className="shell-notice warn" role="alert">
+            You are still signed in: the sign-out failed. {logout.error.message}
+          </p>
+        )}
         {update.ready && (
           <p className="shell-notice" role="status">
             A new version of Meridian is ready.{" "}

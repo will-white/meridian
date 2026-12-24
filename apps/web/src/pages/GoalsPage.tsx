@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { AccountView, CategoryDetailView, GoalStatus, GoalView } from "@meridian/shared";
 import { GoalStatus as GoalStatusEnum } from "@meridian/shared";
 import { useIsViewer } from "../components/investments/queries.js";
-import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
+import { Badge, Card, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { api, query } from "../lib/api.js";
 import { money, shortDate, titleCase } from "../lib/format.js";
 import { localToday, monthLabel } from "../lib/plan.js";
@@ -69,6 +69,7 @@ function GoalForm({ goal, categories, accounts, goals, currentMonth, pending, er
                 {c.label}
               </option>
             ))}
+            {editing && <CurrentOption value={f.categoryId} options={categories} label={goal?.categoryName ?? "(current category)"} />}
             {!editing && <option value={NEW_CATEGORY}>+ New savings category…</option>}
           </select>
         </label>
@@ -100,6 +101,7 @@ function GoalForm({ goal, categories, accounts, goals, currentMonth, pending, er
                 {a.takenBy !== null ? ` (feeds ${a.takenBy})` : ""}
               </option>
             ))}
+            <CurrentOption value={f.linkedAccountId} options={accountOptions} label={goal?.linkedAccountName ?? "(current account)"} />
           </select>
           <span className="muted small">An account's transfers count toward one active goal, so each transfer is counted once.</span>
         </label>
@@ -285,7 +287,7 @@ export function GoalsPage() {
           )}
         </div>
       </div>
-      <ErrorText error={goals.error} />
+      <LoadErrors of={[goals, categories, accounts]} />
       <ErrorText error={remove.error} />
       {creating && !viewer && (
         <Card title="New goal">
@@ -305,8 +307,10 @@ export function GoalsPage() {
           />
         </Card>
       )}
-      {!goals.isLoading && all.length === 0 && !creating && <Empty>No goals yet. A goal lives on a savings category; its monthly contribution plans that row for you.</Empty>}
-      {!goals.isLoading && all.length > 0 && visible.length === 0 && <Empty>Every goal is completed or archived.</Empty>}
+      {goals.isPending && <p className="muted">Loading goals…</p>}
+      {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+      {goals.data !== undefined && all.length === 0 && !creating && <Empty>No goals yet. A goal lives on a savings category; its monthly contribution plans that row for you.</Empty>}
+      {all.length > 0 && visible.length === 0 && <Empty>Every goal is completed or archived.</Empty>}
       {visible.map((g) =>
         editingId === g.id && !viewer ? (
           <Card key={g.id} title={`Edit ${g.name}`}>

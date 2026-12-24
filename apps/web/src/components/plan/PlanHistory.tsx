@@ -4,7 +4,7 @@ import { PLAN_HISTORY_ENTITIES, type AuditList, type AuditUndoResponse } from "@
 import { api, ApiError, query } from "../../lib/api.js";
 import { monthLabel } from "../../lib/plan.js";
 import { describeEntry, groupBatches, historyTime, type HistoryBatch, type HistoryNames } from "../../lib/planHistory.js";
-import { ErrorText } from "../ui.js";
+import { ErrorText, LoadErrors } from "../ui.js";
 
 export interface PlanHistoryProps {
   /** Names the plan knows (categories, groups); accounts are read here. */
@@ -91,9 +91,9 @@ export function PlanHistory({ names: planNames, cell, canUndo, today, onClose, o
         Planned amounts, categories, groups, goals, recurring items and settings, newest first; each group is one change (a fill-right, a plan from average, an edit).{" "}
         {canUndo ? (cell ? "Undo puts this cell back as it was before that change." : "Undo puts everything a change did back as it was before it: what it created is removed, what it deleted returns.") : "Owners can undo a change."}
       </p>
-      <ErrorText error={history.error} />
+      <LoadErrors of={[history, accounts]} />
       <ErrorText error={undo.error} />
-      {history.isLoading && <p className="muted small">Loading the history…</p>}
+      {history.isPending && <p className="muted small">Loading the history…</p>}
       {history.data && batches.length === 0 && <p className="muted small">No changes recorded{cell ? " for this cell" : ""} yet.</p>}
       <ol className="plan-history-list">
         {batches.map((b) => (

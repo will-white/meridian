@@ -10,7 +10,7 @@ import { changeTone, formatQuantity, signedMoney, taxTreatmentLabel } from "../.
 import { accountTabFromParam, dollarsToCentsSigned, isDisposal, lastReconciliationText, lotPickLabel, positionsMatchText, tradeTypeLabel, tradeTypeTone, txnSourceText, txnSummary } from "../../lib/investmentForms.js";
 import { reconciliationLine } from "../../lib/importMapping.js";
 import { feedModeLabel } from "../../lib/performanceView.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../../components/ui.js";
 import { FidelityBadge } from "../../components/investments/FidelityBadge.js";
 import { LotPickDialog } from "../../components/investments/LotPickDialog.js";
 import { PositionsEditor } from "../../components/investments/PositionsEditor.js";
@@ -77,8 +77,15 @@ export function AccountInvestmentsPage() {
     },
   });
 
-  if (accounts.isLoading) return <p className="muted">Loading…</p>;
-  if (accounts.error) return <ErrorText error={accounts.error} />;
+  // Once the account is known a failed refetch keeps the page, and what is typed in it (audit b8-web-layout-13).
+  if (accounts.data === undefined) {
+    return (
+      <>
+        <LoadErrors of={[accounts, securities]} />
+        {!accounts.error && <p className="muted">Loading…</p>}
+      </>
+    );
+  }
   if (!account) return <Empty>No such account.</Empty>;
   if (!investment) {
     return (
@@ -93,6 +100,7 @@ export function AccountInvestmentsPage() {
 
   return (
     <>
+      <LoadErrors of={[accounts, securities]} />
       <div className="inv-toolbar">
         <h2>
           {investment.name}
@@ -243,8 +251,8 @@ function PositionsTab({ accountId, dateParam, onDate, today, viewer }: { account
           </div>
         }
       >
-        <ErrorText error={snapshots.error} />
-        <ErrorText error={snapshot.error} />
+        <LoadErrors of={[snapshots, snapshot]} />
+        {(snapshots.isPending || (date !== null && snapshot.isPending)) && <p className="muted">Loading…</p>}
         <ErrorText error={remove.error} />
         {editor !== "closed" && !viewer && (
           <PositionsEditor key={`${editor}-${date ?? "none"}`} accountId={accountId} initial={editor === "edit" ? s : null} defaultDate={editor === "edit" && date ? date : today} today={today} onClose={() => setEditor("closed")} onSaved={onSaved} />
@@ -431,7 +439,7 @@ function TradesTab({ account, accounts, securities, today, viewer }: { account: 
       )}
       <ErrorText error={txns.error} />
       <ErrorText error={remove.error} />
-      {txns.isLoading && <p className="muted">Loading…</p>}
+      {txns.isPending && <p className="muted">Loading…</p>}
       {txns.data && rows.length === 0 && (
         <Empty>
           No trades recorded. <Link to="/import?kind=trades">Import trade history</Link> or record trades by hand; with a complete history the account's value comes from its lots and gains are computed per lot.
