@@ -426,6 +426,21 @@ describe("C26 contributions: the year-0 amount scales with the salary paid in th
     const ct = compileContributions(input, clock, compileIncomes(input, clock), index, owners);
     expect(Array.from(ct.account)).toEqual([0, 1, 4, 5]);
   });
+
+  it("C26 anyInYear is 0 exactly in the years in which nobody can contribute", () => {
+    const run = prepare(fixtureSimInput());
+    const cpi = constantCpi(0.025, run.years);
+    const seen = { some: 0, none: 0 };
+    for (let t = 0; t < run.years; t++) {
+      const { employee, employer } = contributionsYear(run, t, cpi);
+      const any = [...employee, ...employer].some((x) => x !== 0);
+      expect(run.contributions.anyInYear[t]).toBe(any ? 1 : 0);
+      if (any) seen.some++;
+      else seen.none++;
+    }
+    expect(seen.some).toBeGreaterThan(0);
+    expect(seen.none).toBeGreaterThan(0);
+  });
 });
 
 describe("C39 scheduled conversions as data for the loop", () => {

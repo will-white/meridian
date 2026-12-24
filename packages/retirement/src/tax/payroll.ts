@@ -13,7 +13,10 @@
  * of tax-rmd-ss §4.1 for previews and tests.
  */
 
-import { PR, PT, PT_REC, type FilingStatusIndex } from "./layout.js";
+import { PR as PR_, PT as PT_, PT_REC as PT_REC_, type FilingStatusIndex } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const PR = PR_, PT = PT_, PT_REC = PT_REC_;
 
 /**
  * The employee payroll tax of the period on the program record `p` at offset `o`, into `out`

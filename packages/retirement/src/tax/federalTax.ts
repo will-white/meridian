@@ -20,15 +20,38 @@
 import { addUp, type TaxFilingStatus, type TaxYearDetail } from "@meridian/shared";
 import { centsToDollars, dollarsToCentsBigInt, ratioToBp } from "../units.js";
 import { compileTaxLaw, fillYearAtFactors } from "./compile.js";
-import { PROG_REC, TAX_IN, TAX_IN_DOLLAR_SLOTS, TAX_OUT, TAX_REC, TI, TO, TR, taxOffset, type FilingStatusIndex } from "./layout.js";
+import { PROG_REC as PROG_REC_, TAX_IN as TAX_IN_, TAX_IN_DOLLAR_SLOTS as TAX_IN_DOLLAR_SLOTS_, TAX_OUT as TAX_OUT_, TAX_REC as TAX_REC_, TI as TI_, TO as TO_, TR as TR_, taxOffset, type FilingStatusIndex } from "./layout.js";
 import { loadTaxData, type TaxData } from "./taxData.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const PROG_REC = PROG_REC_, TAX_IN = TAX_IN_, TAX_IN_DOLLAR_SLOTS = TAX_IN_DOLLAR_SLOTS_, TAX_OUT = TAX_OUT_,
+  TAX_REC = TAX_REC_, TI = TI_, TO = TO_, TR = TR_;
 
 /** Ordinary tax on taxable income `z` from the bracket table at `o` (0 for `z ≤ 0`). */
 function bracketTax(t: Float64Array, o: number, z: number): number {
   if (z <= 0) return 0;
-  let i = 6;
-  while (i > 0 && !(t[o + TR.THR0 + i]! < z)) i--;
+  // The last bracket that starts below z; the starts ascend, and most incomes lie in the first few.
+  let i = 0;
+  while (i < 6 && t[o + TR.THR0 + i + 1]! < z) i++;
   return t[o + TR.BASE0 + i]! + (z - t[o + TR.THR0 + i]!) * t[o + TR.RATE0 + i]!;
+}
+
+/** Scratch of `fullYearInput`: one per thread. */
+const FULL_YEAR = new Float64Array(TAX_IN);
+
+/** The dollars of a part year as those of a full one; the other slots as they are. The fraction is read here: a double passed to a call V8 does not inline is boxed. */
+function fullYearInput(x: Float64Array): Float64Array {
+  const f = x[TI.YEAR_FRACTION]!;
+  for (let k = 0; k < TAX_IN; k++) FULL_YEAR[k] = k < TAX_IN_DOLLAR_SLOTS ? x[k]! / f : x[k]!;
+  return FULL_YEAR;
+}
+
+/** A full year's result as that of the part year of `x`: every dollar slot × its fraction; the two rates and the bracket's index stay. */
+function scaleToPeriod(r: Float64Array, x: Float64Array): void {
+  const f = x[TI.YEAR_FRACTION]!;
+  for (let k = 0; k < TO.RESERVED0; k++) {
+    if (k !== TO.BRACKET_RATE && k !== TO.BRACKET_INDEX && k !== TO.LTCG_NEXT_RATE) r[k] = r[k]! * f;
+  }
 }
 
 /**
@@ -39,28 +62,31 @@ function bracketTax(t: Float64Array, o: number, z: number): number {
 export function federalTaxInto(t: Float64Array, o: number, x: Float64Array, r: Float64Array): void {
   const f0 = x[TI.YEAR_FRACTION]!;
   const f = f0 > 0 && f0 < 1 ? f0 : 1;
+  // The year's full-year dollars. In a full year they are the inputs themselves (x / 1 is x), so
+  // only a part year divides here and multiplies at the end.
+  const d = f === 1 ? x : fullYearInput(x);
 
-  const wages = x[TI.WAGES]! / f;
-  const pension = x[TI.PENSION]! / f;
-  const interest = x[TI.INTEREST]! / f;
-  const taxExemptInterest = x[TI.TAX_EXEMPT_INTEREST]! / f;
-  const ordDiv = x[TI.ORD_DIV]! / f;
-  const qualDiv = x[TI.QUAL_DIV]! / f;
-  const stGain = x[TI.ST_GAIN]! / f;
-  const ltGain = x[TI.LT_GAIN]! / f;
-  const lossCarryIn = x[TI.LOSS_CARRY_IN]! / f;
-  const tradDist = x[TI.TRAD_DIST]! / f;
-  const rothConv = x[TI.ROTH_CONV]! / f;
-  const rothTaxable = x[TI.ROTH_TAXABLE]! / f;
-  const hsaTaxable = x[TI.HSA_TAXABLE]! / f;
-  const ssGross = x[TI.SS_GROSS]! / f;
-  const rental = x[TI.RENTAL]! / f;
-  const otherOrd = x[TI.OTHER_ORD]! / f;
-  const niiOther = x[TI.NII_OTHER]! / f;
-  const adjustments = x[TI.ADJUSTMENTS]! / f;
-  const pen10Base = x[TI.PEN10_BASE]! / f;
-  const pen20Base = x[TI.PEN20_BASE]! / f;
-  const nAged = x[TI.N_AGED]!;
+  const wages = d[TI.WAGES]!;
+  const pension = d[TI.PENSION]!;
+  const interest = d[TI.INTEREST]!;
+  const taxExemptInterest = d[TI.TAX_EXEMPT_INTEREST]!;
+  const ordDiv = d[TI.ORD_DIV]!;
+  const qualDiv = d[TI.QUAL_DIV]!;
+  const stGain = d[TI.ST_GAIN]!;
+  const ltGain = d[TI.LT_GAIN]!;
+  const lossCarryIn = d[TI.LOSS_CARRY_IN]!;
+  const tradDist = d[TI.TRAD_DIST]!;
+  const rothConv = d[TI.ROTH_CONV]!;
+  const rothTaxable = d[TI.ROTH_TAXABLE]!;
+  const hsaTaxable = d[TI.HSA_TAXABLE]!;
+  const ssGross = d[TI.SS_GROSS]!;
+  const rental = d[TI.RENTAL]!;
+  const otherOrd = d[TI.OTHER_ORD]!;
+  const niiOther = d[TI.NII_OTHER]!;
+  const adjustments = d[TI.ADJUSTMENTS]!;
+  const pen10Base = d[TI.PEN10_BASE]!;
+  const pen20Base = d[TI.PEN20_BASE]!;
+  const nAged = d[TI.N_AGED]!;
 
   // Step 1, Schedule D (lines 7, 14 to 16, 21): one long-term carryover, the loss limit against ordinary income.
   const netLT = ltGain - lossCarryIn;
@@ -128,8 +154,8 @@ export function federalTaxInto(t: Float64Array, o: number, x: Float64Array, r: F
   const total = incomeTax + niit + pen10 + pen20;
 
   // Step 10, marginal and headroom outputs.
-  let bracketIndex = 6;
-  while (bracketIndex > 0 && t[o + TR.THR0 + bracketIndex]! > ordTaxable) bracketIndex--;
+  let bracketIndex = 0;
+  while (bracketIndex < 6 && t[o + TR.THR0 + bracketIndex + 1]! <= ordTaxable) bracketIndex++;
   const bracketRate = unusedDeduction > 0 ? 0 : t[o + TR.RATE0 + bracketIndex]!;
   const roomInBracket = t[o + TR.THR0 + bracketIndex + 1]! - ordTaxable;
   const roomInLtcg0 = Math.max(0, ltcg0 - taxableIncome);
@@ -137,36 +163,39 @@ export function federalTaxInto(t: Float64Array, o: number, x: Float64Array, r: F
   const magiIrmaa = agi + taxExemptInterest;
   const magiAca = magiIrmaa + (ssGross - taxableSs);
 
-  r[TO.TOTAL] = total * f;
-  r[TO.INCOME_TAX] = incomeTax * f;
-  r[TO.ORD_TAX] = ordTax * f;
-  r[TO.CG_TAX] = cgTax * f;
-  r[TO.NIIT] = niit * f;
-  r[TO.PEN10] = pen10 * f;
-  r[TO.PEN20] = pen20 * f;
-  r[TO.AGI] = agi * f;
-  r[TO.TAXABLE_INCOME] = taxableIncome * f;
-  r[TO.ORD_TAXABLE] = ordTaxable * f;
-  r[TO.TAXABLE_SS] = taxableSs * f;
-  r[TO.PROVISIONAL] = provisional * f;
-  r[TO.STD_DEDUCTION] = stdDeduction * f;
-  r[TO.SENIOR_DEDUCTION] = seniorDeduction * f;
-  r[TO.PREF_AT_0] = prefAt0 * f;
-  r[TO.PREF_AT_15] = prefAt15 * f;
-  r[TO.PREF_AT_20] = prefAt20 * f;
-  r[TO.NII] = nii * f;
-  r[TO.LOSS_CARRY_OUT] = lossCarryOut * f;
-  r[TO.LOSS_USED] = lossUsed * f;
+  r[TO.TOTAL] = total;
+  r[TO.INCOME_TAX] = incomeTax;
+  r[TO.ORD_TAX] = ordTax;
+  r[TO.CG_TAX] = cgTax;
+  r[TO.NIIT] = niit;
+  r[TO.PEN10] = pen10;
+  r[TO.PEN20] = pen20;
+  r[TO.AGI] = agi;
+  r[TO.TAXABLE_INCOME] = taxableIncome;
+  r[TO.ORD_TAXABLE] = ordTaxable;
+  r[TO.TAXABLE_SS] = taxableSs;
+  r[TO.PROVISIONAL] = provisional;
+  r[TO.STD_DEDUCTION] = stdDeduction;
+  r[TO.SENIOR_DEDUCTION] = seniorDeduction;
+  r[TO.PREF_AT_0] = prefAt0;
+  r[TO.PREF_AT_15] = prefAt15;
+  r[TO.PREF_AT_20] = prefAt20;
+  r[TO.NII] = nii;
+  r[TO.LOSS_CARRY_OUT] = lossCarryOut;
+  r[TO.LOSS_USED] = lossUsed;
   r[TO.BRACKET_RATE] = bracketRate;
   r[TO.BRACKET_INDEX] = bracketIndex;
-  r[TO.ROOM_IN_BRACKET] = roomInBracket * f;
-  r[TO.ROOM_IN_LTCG0] = roomInLtcg0 * f;
-  r[TO.MAGI_IRMAA] = magiIrmaa * f;
-  r[TO.MAGI_ACA] = magiAca * f;
-  r[TO.PREF_INCOME] = prefIncome * f;
+  r[TO.ROOM_IN_BRACKET] = roomInBracket;
+  r[TO.ROOM_IN_LTCG0] = roomInLtcg0;
+  r[TO.MAGI_IRMAA] = magiIrmaa;
+  r[TO.MAGI_ACA] = magiAca;
+  r[TO.PREF_INCOME] = prefIncome;
   r[TO.LTCG_NEXT_RATE] = ltcgNextRate;
-  r[TO.UNUSED_DEDUCTION] = unusedDeduction * f;
-  for (let k = TO.RESERVED0; k < TAX_OUT; k++) r[k] = 0;
+  r[TO.UNUSED_DEDUCTION] = unusedDeduction;
+  r[TO.RESERVED0] = 0;
+  r[TO.RESERVED0 + 1] = 0;
+  r[TO.RESERVED0 + 2] = 0;
+  if (f !== 1) scaleToPeriod(r, x);
 }
 
 /**

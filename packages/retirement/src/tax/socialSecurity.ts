@@ -27,9 +27,12 @@ import type { SimInput, SocialSecurityParts, SocialSecurityPreviewRequest, Socia
 import { monthIndex } from "../clock.js";
 import { EngineInputError } from "../errors.js";
 import { centsToDollars, dollarsToCents, ratioToBp } from "../units.js";
-import { PR, SO, SO_REC, SS, SS_REC } from "./layout.js";
+import { PR as PR_, SO as SO_, SO_REC as SO_REC_, SS as SS_, SS_REC as SS_REC_ } from "./layout.js";
 import { birthMonthIndex } from "./penalties.js";
 import { loadTaxData, type TaxData, type VerificationStatus } from "./taxData.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const PR = PR_, SO = SO_, SO_REC = SO_REC_, SS = SS_, SS_REC = SS_REC_;
 
 // ---------------------------------------------------------------------------------------------
 // Full retirement ages
@@ -843,6 +846,9 @@ function accumulate(tb: Float64Array, st: Float64Array, i: number, from: number,
     const fraIndex = tb[o + SP.FRA_INDEX]!;
     const sixty = tb[o + SP.BIRTH]! + tb[RU.SURVIVOR_EARLIEST]!;
     const claimJ = tb[PERSON0 + (1 - i) * rec + SP.CLAIM_INDEX]!;
+    // Before the claim, and until the year after the other's death, nothing is in pay: every part
+    // below would be 0 (a benefit on the other's record needs the claim or that death).
+    if (to <= claim && Math.floor((to - 1) / 12) <= deaths[1 - i]!) return;
     uniform = !(claim > from && claim < to) && !(fraIndex > from && fraIndex < to) && !(sixty > from && sixty < to) && !(claimJ > from && claimJ < to);
   }
   const evaluations = uniform ? 1 : to - from;

@@ -60,8 +60,11 @@
  */
 
 import { doubleFields } from "../doubleFields.js";
-import { TREATMENT } from "../prepare.js";
-import { ORDER, type OrderIndex } from "../strategies/prepare.js";
+import { TREATMENT as TREATMENT_ } from "../prepare.js";
+import { ORDER as ORDER_, type OrderIndex } from "../strategies/prepare.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const TREATMENT = TREATMENT_, ORDER = ORDER_;
 
 /** Tier indices, in the order of the table above (index = tier number − 1). */
 export const TIER = {

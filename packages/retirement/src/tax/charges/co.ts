@@ -12,11 +12,15 @@
  * TABOR: no refund and no rate cut but the one the run states.
  */
 
-import { TI, TO } from "../layout.js";
+import { TI as TI_, TO as TO_ } from "../layout.js";
 import { TaxDataError } from "../taxData.js";
 import { type ChargeData, entryForYear } from "./chargeData.js";
 import type { ChargeLaw } from "./compile.js";
-import { CH, CI, CPP, CT_REC, LP, NO_BRACKET, STATE_BRACKETS, STATE_REC } from "./layout.js";
+import { CH as CH_, CI as CI_, CPP as CPP_, CT_REC as CT_REC_, LP as LP_, NO_BRACKET as NO_BRACKET_, STATE_BRACKETS as STATE_BRACKETS_, STATE_REC as STATE_REC_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const TI = TI_, TO = TO_, CH = CH_, CI = CI_, CPP = CPP_, CT_REC = CT_REC_, LP = LP_, NO_BRACKET = NO_BRACKET_,
+  STATE_BRACKETS = STATE_BRACKETS_, STATE_REC = STATE_REC_;
 
 /** `STATE_REC` lower bounds and rates per plan year. */
 export interface StateSchedules {

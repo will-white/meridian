@@ -9,7 +9,10 @@
  * conversions never enter a penalty base (§3.7.2); the caller passes only withdrawals.
  */
 
-import { HW } from "./layout.js";
+import { HW as HW_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const HW = HW_;
 
 /** 59½ in months: the 10% additional tax applies to the part of a period before this age (§3.7.1). */
 export const MONTHS_59_HALF = 714;

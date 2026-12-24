@@ -34,8 +34,11 @@
  * double crosses a call (engine-and-returns §4.3).
  */
 
-import { CASH_TOL } from "../constants.js";
+import { CASH_TOL as CASH_TOL_ } from "../constants.js";
 import { type NumberKey, doubleFields } from "../doubleFields.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CASH_TOL = CASH_TOL_;
 
 /** Trials of `solve` before it halves the bracket: with the hook's two calls, the 12 that a year without a jump needed at most. */
 const FALSE_POSITION_TRIALS = 10;

@@ -43,15 +43,19 @@
  * crosses a call.
  */
 
-import { assessYear, prepareAssessYear } from "./assess.js";
-import { CASH_TOL } from "./constants.js";
-import { CONVERSION_RULE } from "./conversionRule.js";
-import { TREATMENT } from "./prepare.js";
+import { assessRecord, prepareAssessYear } from "./assess.js";
+import { CASH_TOL as CASH_TOL_ } from "./constants.js";
+import { CONVERSION_RULE as CONVERSION_RULE_ } from "./conversionRule.js";
+import { TREATMENT as TREATMENT_ } from "./prepare.js";
 import type { PathState } from "./state.js";
-import { CLIFF_NONE, CT, chargeOffset } from "./tax/charges/index.js";
-import { RB_REC, TO, TR, WN, taxOffset } from "./tax/layout.js";
+import { CLIFF_NONE as CLIFF_NONE_, CT as CT_, chargeOffset } from "./tax/charges/index.js";
+import { RB_REC as RB_REC_, TO as TO_, TR as TR_, WN as WN_, taxOffset } from "./tax/layout.js";
 import { addRothConversionFrom } from "./tax/rothBasis.js";
 import { noteWarning } from "./tax/warnings.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CASH_TOL = CASH_TOL_, CONVERSION_RULE = CONVERSION_RULE_, TREATMENT = TREATMENT_, CLIFF_NONE = CLIFF_NONE_,
+  CT = CT_, RB_REC = RB_REC_, TO = TO_, TR = TR_, WN = WN_;
 
 const PRE_TAX = TREATMENT.pre_tax;
 const ROTH = TREATMENT.roth;
@@ -111,20 +115,21 @@ export function yearAvailable(ps: PathState, t: number): void {
   const treatment = run.treatment;
   const owner = ps.owner;
   const available = ps.available;
+  // The person's Roth balance in, what leaves free of tax and penalty out, in the same slot.
+  const rothFree = ps.rothFree;
+  for (let i = 0; i < run.personCount; i++) rothFree[i] = 0;
   let availableTotal = 0;
   for (let a = 0; a < A; a++) {
+    const tr = treatment[a]!;
     const left = ps.value[a]! - ps.rmd[a]! - ps.convOut[a]!;
     available[a] = left > 0 ? left : 0;
     availableTotal += available[a]!;
-    if (treatment[a] === PRE_TAX) ps.preTaxShare[a] = ps.preTaxShareTable[(owner[a]! * run.years + t) * 2 + run.employerPlan[a]!]!;
+    if (tr === ROTH) rothFree[owner[a]!] = rothFree[owner[a]!]! + available[a]!;
+    if (tr === PRE_TAX) ps.preTaxShare[a] = ps.preTaxShareTable[(owner[a]! * run.years + t) * 2 + run.employerPlan[a]!]!;
   }
   ps.availableTotal = availableTotal;
   for (let i = 0; i < run.personCount; i++) {
-    let roth = 0;
-    for (let a = 0; a < A; a++) if (treatment[a] === ROTH && owner[a] === i) roth += available[a]!;
-    // The person's Roth balance in, what leaves free of tax and penalty out, in the same slot.
-    ps.rothFree[i] = roth;
-    ps.tax.rothFreeAmount(ps.roth, i * RB_REC, ps.rothFree, ps.early, i, ps.year, ps.rothFree);
+    ps.tax.rothFreeAmount(ps.roth, i * RB_REC, rothFree, ps.early, i, ps.year, rothFree);
   }
 }
 
@@ -174,7 +179,7 @@ function pass(ps: PathState, t: number): void {
   for (let a = 0; a < run.accountCount; a++) w[a] = 0;
   ps.calls = 0;
   ps.hooks.planWithdrawals(ps.view, ps.decision, ps.assess, w);
-  assessYear(ps, w, ps.record);
+  assessRecord(ps, w);
 }
 
 /** `pass`, then `target(c)`; past a ceiling when the conversion brought a penalty or a short year. */

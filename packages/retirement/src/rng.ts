@@ -37,7 +37,6 @@ export type Purpose = (typeof PURPOSE)[keyof typeof PURPOSE];
 /** The generator key: the seed's low and high 32-bit words. */
 export type RngKey = readonly [number, number];
 
-const ROTATIONS = [13, 15, 26, 6, 17, 29, 16, 24] as const;
 const SKEIN_PARITY = 0x1bd11bda;
 const TWO_POW_26 = 67108864;
 /** 2^−52, an exact power of two. */
@@ -59,18 +58,58 @@ export function threefry2x32(k0: number, k1: number, c0: number, c1: number, out
   const ks2 = SKEIN_PARITY ^ ks0 ^ ks1;
   let x0 = (c0 + ks0) | 0;
   let x1 = (c1 + ks1) | 0;
-  for (let r = 0; r < 20; r++) {
-    x0 = (x0 + x1) | 0;
-    x1 = rotl32(x1, ROTATIONS[r & 7]!);
-    x1 ^= x0;
-    if ((r & 3) === 3) {
-      // Key injection s = 1 … 5 after rounds 4, 8, 12, 16 and 20.
-      const s = (r + 1) >> 2;
-      const m = s % 3;
-      x0 = (x0 + (m === 0 ? ks0 : m === 1 ? ks1 : ks2)) | 0;
-      x1 = (x1 + (m === 0 ? ks1 : m === 1 ? ks2 : ks0) + s) | 0;
-    }
-  }
+  // The 20 rounds written out (every draw of a run passes here): the rotations 13, 15, 26, 6 and
+  // 17, 29, 16, 24 in turn, and after every fourth round the key injection s = 1 … 5.
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 13) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 15) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 26) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 6) ^ x0;
+  x0 = (x0 + ks1) | 0;
+  x1 = (x1 + ks2 + 1) | 0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 17) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 29) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 16) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 24) ^ x0;
+  x0 = (x0 + ks2) | 0;
+  x1 = (x1 + ks0 + 2) | 0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 13) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 15) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 26) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 6) ^ x0;
+  x0 = (x0 + ks0) | 0;
+  x1 = (x1 + ks1 + 3) | 0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 17) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 29) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 16) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 24) ^ x0;
+  x0 = (x0 + ks1) | 0;
+  x1 = (x1 + ks2 + 4) | 0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 13) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 15) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 26) ^ x0;
+  x0 = (x0 + x1) | 0;
+  x1 = rotl32(x1, 6) ^ x0;
+  x0 = (x0 + ks2) | 0;
+  x1 = (x1 + ks0 + 5) | 0;
   out[0] = x0 >>> 0;
   out[1] = x1 >>> 0;
 }
@@ -162,11 +201,9 @@ const F = [
   7.86869131145613259100e-4, 1.84631831751005468180e-5, 1.42151175831644588870e-7, 2.04426310338993978564e-15,
 ] as const;
 
-/** A degree-7 polynomial by Horner from the highest coefficient: v = c[7]; v = v·r + c[i] for i = 6 … 0. */
+/** A degree-7 polynomial by Horner from the highest coefficient: v = c[7]; v = v·r + c[i] for i = 6 … 0, written out. */
 function poly7(c: readonly number[], r: number): number {
-  let v = c[7]!;
-  for (let i = 6; i >= 0; i--) v = v * r + c[i]!;
-  return v;
+  return ((((((c[7]! * r + c[6]!) * r + c[5]!) * r + c[4]!) * r + c[3]!) * r + c[2]!) * r + c[1]!) * r + c[0]!;
 }
 
 /**

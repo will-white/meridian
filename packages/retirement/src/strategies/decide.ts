@@ -21,9 +21,12 @@
 import { floorCeilingCore } from "./floorCeiling.js";
 import { guardrailsCore } from "./guardrails.js";
 import { createPlannedYear, plannedYearOf } from "./planned.js";
-import { STRATEGY } from "./prepare.js";
+import { STRATEGY as STRATEGY_ } from "./prepare.js";
 import type { SpendDecision, SpendingView } from "./types.js";
 import { fixedPercentageGross, vpwGross } from "./vpw.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const STRATEGY = STRATEGY_;
 
 const PY = createPlannedYear();
 

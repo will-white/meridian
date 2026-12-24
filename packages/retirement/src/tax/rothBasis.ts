@@ -19,7 +19,10 @@
  * tests.
  */
 
-import { RB, RW } from "./layout.js";
+import { RB as RB_, RW as RW_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const RB = RB_, RW = RW_;
 
 /** Years after `FIRST_YEAR` from which earnings can be qualified (the five-taxable-year period). */
 const FIVE_YEARS = 5;

@@ -29,10 +29,14 @@
 import type { Longevity, MortalityTableId } from "@meridian/shared";
 import { detPow } from "./detmath.js";
 import { EngineInputError } from "./errors.js";
-import { LIFE_2010CM_LX, LIFE_SSA_FEMALE_QX, LIFE_SSA_MALE_QX } from "./generated/data.js";
-import { MAX_PLAN_YEARS, firstYearFraction } from "./models/market.js";
-import { PURPOSE, type RngKey, uniformAt } from "./rng.js";
+import { LIFE_2010CM_LX as LIFE_2010CM_LX_, LIFE_SSA_FEMALE_QX as LIFE_SSA_FEMALE_QX_, LIFE_SSA_MALE_QX as LIFE_SSA_MALE_QX_ } from "./generated/data.js";
+import { MAX_PLAN_YEARS as MAX_PLAN_YEARS_, firstYearFraction } from "./models/market.js";
+import { PURPOSE as PURPOSE_, type RngKey, uniformAt } from "./rng.js";
 import type { EngineWarning } from "./warning.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const LIFE_2010CM_LX = LIFE_2010CM_LX_, LIFE_SSA_FEMALE_QX = LIFE_SSA_FEMALE_QX_,
+  LIFE_SSA_MALE_QX = LIFE_SSA_MALE_QX_, MAX_PLAN_YEARS = MAX_PLAN_YEARS_, PURPOSE = PURPOSE_;
 
 /** The engine's mortality multiplier: an internal constant (C28), not an input. */
 export const Q_SCALE = 1;

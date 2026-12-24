@@ -175,6 +175,8 @@ export interface ContributionTables {
   /** `salaryShare` and `inflationShare` of plan year `preStart.t` for its months before `spending.startMonth` (`count × personCount` and `count`). */
   readonly preSalaryShare: Float64Array;
   readonly preInflationShare: Float64Array;
+  /** Per plan year: 1 when an entry has a share of it, for whoever is alive; 0 when the year has no contributions on any path. */
+  readonly anyInYear: Uint8Array;
 }
 
 /** Scheduled Roth conversions by person and plan year (C39). */
@@ -394,7 +396,11 @@ export function compileContributions(
     if (!anySalary) throw new EngineInputError("contribution_invalid", `the contribution to ${e.accountId} scales with ${e.scaleWith}'s salary, and there is none`);
   });
 
-  return { count: C, years: Y, personCount: P, account, owner, kind, limit, employee0, employer0, byInflation, salaryShare, inflationShare, preSalaryShare, preInflationShare };
+  const anyInYear = new Uint8Array(Y);
+  for (let k = 0; k < salaryShare.length; k++) if (salaryShare[k] !== 0) anyInYear[k % Y] = 1;
+  for (let k = 0; k < inflationShare.length; k++) if (inflationShare[k] !== 0) anyInYear[k % Y] = 1;
+
+  return { count: C, years: Y, personCount: P, anyInYear, account, owner, kind, limit, employee0, employer0, byInflation, salaryShare, inflationShare, preSalaryShare, preInflationShare };
 }
 
 /**

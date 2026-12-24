@@ -90,15 +90,19 @@
  * crosses a call.
  */
 
-import { CASH_TOL } from "../constants.js";
+import { CASH_TOL as CASH_TOL_ } from "../constants.js";
 import { doubleFields } from "../doubleFields.js";
-import { type AssessFn, type Assessment, type EngineHooks, ASSESS_MAX_CALLS, createAssessment } from "../hooks.js";
+import { type AssessFn, type Assessment, type EngineHooks, ASSESS_MAX_CALLS as ASSESS_MAX_CALLS_, createAssessment } from "../hooks.js";
 import { decideSpending } from "../strategies/decide.js";
 import type { SpendDecision } from "../strategies/types.js";
-import { CH } from "../tax/charges/index.js";
-import { TO } from "../tax/layout.js";
-import { SOLVE_DOUBLES, type SolveState, solve } from "./solve.js";
-import { TIER, type TierView, type WithdrawalTiers, buildTiers, createWithdrawalTiers, fillTiers, fillsBracket } from "./tiers.js";
+import { CH as CH_ } from "../tax/charges/index.js";
+import { TO as TO_ } from "../tax/layout.js";
+import { SOLVE_DOUBLES as SOLVE_DOUBLES_, type SolveState, solve } from "./solve.js";
+import { TIER as TIER_, type TierView, type WithdrawalTiers, buildTiers, createWithdrawalTiers, fillTiers, fillsBracket } from "./tiers.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CASH_TOL = CASH_TOL_, ASSESS_MAX_CALLS = ASSESS_MAX_CALLS_, CH = CH_, TO = TO_, SOLVE_DOUBLES = SOLVE_DOUBLES_,
+  TIER = TIER_;
 
 /** What `planWithdrawalsWith` reads of the loop's `YearView`: the tiers' fields and the year's RMDs (a structural subset). */
 export interface WithdrawalView extends TierView {

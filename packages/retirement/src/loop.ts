@@ -33,25 +33,34 @@
  * records every year.
  */
 
-import { CASH_TOL } from "./constants.js";
+import { CASH_TOL as CASH_TOL_ } from "./constants.js";
 import { periodMonths, periodStart } from "./clock.js";
 import { EngineInvariantError } from "./errors.js";
-import { CONTRIB, INCOME, IY, IY_REC, LIMIT, contributionsPreStartInto, contributionsYearInto, conversionsYearInto, incomePreStartInto, incomeYearInto } from "./flows.js";
-import { BILLS, BONDS, STOCKS } from "./models/index.js";
-import { type PreparedRun, TREATMENT } from "./prepare.js";
-import { CONVERSION_RULE } from "./conversionRule.js";
+import { CONTRIB as CONTRIB_, INCOME as INCOME_, IY as IY_, IY_REC as IY_REC_, LIMIT as LIMIT_, contributionsPreStartInto, contributionsYearInto, conversionsYearInto, incomePreStartInto, incomeYearInto } from "./flows.js";
+import { BILLS as BILLS_, BONDS as BONDS_, STOCKS as STOCKS_ } from "./models/index.js";
+import { type PreparedRun, TREATMENT as TREATMENT_ } from "./prepare.js";
+import { CONVERSION_RULE as CONVERSION_RULE_ } from "./conversionRule.js";
 import { fillConversions, handOutConversion, yearAvailable } from "./conversions.js";
-import { CARRY, PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessYear, prepareAssessYear } from "./assess.js";
-import { CM_REC, chargeYearInto } from "./chargeYear.js";
-import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
+import { CARRY as CARRY_, PP as PP_, PP_COLUMNS as PP_COLUMNS_, PP_HOUSEHOLD as PP_HOUSEHOLD_, PP_REC as PP_REC_, assessRecord, prepareAssessYear } from "./assess.js";
+import { CM_REC as CM_REC_, chargeYearInto } from "./chargeYear.js";
+import { PATH_FLAG as PATH_FLAG_, PATH_SCALAR as PATH_SCALAR_, type PathState } from "./state.js";
 import { fillNeedsFor, settleSpendingFor } from "./strategies/index.js";
-import { CH, CH_REC, CI, CI_REC, chargeOffset } from "./tax/charges/index.js";
-import { hsaMonthsBefore65 } from "./tax/contributionLimits.js";
-import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TR, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
+import { CH as CH_, CH_REC as CH_REC_, CI as CI_, CI_REC as CI_REC_, chargeOffset } from "./tax/charges/index.js";
+import { FIRST_CATCH_UP_AGE as FIRST_CATCH_UP_AGE_, hsaMonthsBefore65 } from "./tax/contributionLimits.js";
+import { CL as CL_, PT as PT_, PT_REC as PT_REC_, RB_REC as RB_REC_, RW as RW_, SO as SO_, SO_REC as SO_REC_, TAX_IN as TAX_IN_, TAX_OUT as TAX_OUT_, TI as TI_, TO as TO_, TR as TR_, TY as TY_, TY_REC as TY_REC_, WN as WN_, progOffset, taxOffset } from "./tax/layout.js";
 import { addRothContributionFrom, addRothConversionFrom, mergeRothAtDeath, rothRollYear } from "./tax/rothBasis.js";
 import { resetSsState } from "./tax/socialSecurity.js";
 import { noteWarning, resetPathWarnings } from "./tax/warnings.js";
-import { depositAtWeightsFrom, planTradesFrom } from "./trades.js";
+import { depositAtWeightsFrom, planTradesFrom, rebalanceSheltered } from "./trades.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CASH_TOL = CASH_TOL_, CONTRIB = CONTRIB_, INCOME = INCOME_, IY = IY_, IY_REC = IY_REC_, LIMIT = LIMIT_,
+  BILLS = BILLS_, BONDS = BONDS_, STOCKS = STOCKS_, TREATMENT = TREATMENT_, CONVERSION_RULE = CONVERSION_RULE_,
+  CARRY = CARRY_, PP = PP_, PP_COLUMNS = PP_COLUMNS_, PP_HOUSEHOLD = PP_HOUSEHOLD_, PP_REC = PP_REC_,
+  CM_REC = CM_REC_, PATH_FLAG = PATH_FLAG_, PATH_SCALAR = PATH_SCALAR_, CH = CH_, CH_REC = CH_REC_, CI = CI_,
+  CI_REC = CI_REC_, FIRST_CATCH_UP_AGE = FIRST_CATCH_UP_AGE_, CL = CL_, PT = PT_, PT_REC = PT_REC_, RB_REC = RB_REC_,
+  RW = RW_, SO = SO_, SO_REC = SO_REC_, TAX_IN = TAX_IN_, TAX_OUT = TAX_OUT_, TI = TI_, TO = TO_, TR = TR_, TY = TY_,
+  TY_REC = TY_REC_, WN = WN_;
 
 const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
@@ -259,13 +268,15 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   let endIdx = 0;
   for (let i = 0; i < P; i++) if (ps.deathIdx[i]! > endIdx) endIdx = ps.deathIdx[i]!;
   ps.endIdx = endIdx;
+  // Both spouses are alive, and file jointly (beginYear), up to the year of the first death.
+  const jointYears = P === 2 ? Math.min(ps.deathIdx[0]!, ps.deathIdx[1]!) + 1 : 0;
   ps.deathYear[0] = run.startYear + ps.deathIdx[0]!;
   ps.deathYear[1] = P === 2 ? run.startYear + ps.deathIdx[1]! : Number.POSITIVE_INFINITY;
 
   const cpi = ps.cpi;
   cpi.fill(Number.NaN);
   cpi[0] = 1;
-  tax.fillPathTables(run.law, market.inflationFull, run.fillOptions, ps.taxTable, ps.progTable);
+  tax.fillPathTables(run.law, market.inflationFull, run.fillOptions, ps.taxTable, ps.progTable, jointYears);
   tax.fillChargeTables(run.charges.law, market.priceFactor, ps.progTable, ps.chargeTable);
   // Whole-array copies of states made once per thread (state.ts): this runs once per path, mostly
   // unoptimized, where every double moved one at a time is boxed.
@@ -338,7 +349,7 @@ function runYear(ps: PathState, t: number, detail: PathDetail | null): void {
   fillConversions(ps, t);
   yearWithdrawals(ps, t);
   noteConversion(ps, t);
-  applyTrades(ps, t);
+  applyTrades(ps, t, detail !== null);
   applyTaxState(ps);
   saveSurplus(ps, t);
   if (detail !== null) recordFlows(ps, detail, t);
@@ -395,11 +406,8 @@ function beginYear(ps: PathState, t: number): void {
     ps.deposit[a] = 0;
     ps.convOut[a] = 0;
     ps.convIn[a] = 0;
-    ps.gain[a] = 0;
-    ps.preTaxShare[a] = 0;
     ps.w[a] = 0;
   }
-  ps.yields.fill(0);
   ps.portfolio = portfolio;
   ps.stockShare = portfolio > 0 ? stockWeighted / portfolio : 0;
 }
@@ -425,9 +433,18 @@ function yearIncome(ps: PathState, t: number): void {
 /** Step 2: contributions, capped (C26); payroll tax on gross wages (C27). */
 function yearContributions(ps: PathState, t: number): void {
   const run = ps.run;
-  contributionsYearInto(run.contributions, run.incomes, t, ps.cpi, ps.alive, ps.employee, ps.employer);
   const po = progOffset(t);
-  capContributions(ps, po);
+  if (run.contributions.anyInYear[t] === 1) {
+    contributionsYearInto(run.contributions, run.incomes, t, ps.cpi, ps.alive, ps.employee, ps.employer);
+    capContributions(ps, po);
+  } else {
+    // Nothing to work out or to cap: the deposits are 0 from beginYear, and no scale is read for an amount of 0.
+    ps.preTaxDeferral[0] = 0;
+    ps.preTaxDeferral[1] = 0;
+    ps.employeeTotal = 0;
+    ps.employerTotal = 0;
+    ps.contributionExcess = 0;
+  }
   const payroll = ps.payroll;
   if (run.includePayrollTax) ps.tax.employeePayrollTaxInto(ps.progTable, po, ps.grossWages, 0, ps.status, ps.periodMonths, payroll);
   else for (let k = 0; k < PT_REC; k++) payroll[k] = 0;
@@ -628,6 +645,8 @@ function forcedFlows(ps: PathState, t: number): void {
     rmdTotal += rmd[a]!;
   }
   ps.rmdTotal = rmdTotal;
+  ps.convTotal = 0;
+  if (!ps.converts) return;
   conversionsYearInto(run.conversions, t, ps.cpi, ps.conv);
   let convTotal = 0;
   const convTake = ps.convTake;
@@ -658,8 +677,8 @@ function forcedFlows(ps: PathState, t: number): void {
     ps.fill.c = rule.annual * ps.cpi[t]!;
     handOutConversion(ps, t);
   }
-  // Each person's conversion enters the Roth record every year (0 adds nothing and starts no
-  // clock): called every year the function is compiled with the loop, called only in the years of
+  // Each person's conversion enters the Roth record every year of a plan that converts (0 adds
+  // nothing and starts no clock): called every year the function is compiled with the loop, called only in the years of
   // a conversion it would run unoptimized (boxing its doubles) for most of a run.
   for (let i = 0; i < P; i++) addRothConversionFrom(ps.roth, i * RB_REC, convTake, i, ps.year);
 }
@@ -690,9 +709,8 @@ function yearWithdrawals(ps: PathState, t: number): void {
     withdrawn += taken;
   }
   ps.withdrawn = withdrawn;
-  const record = ps.record;
-  assessYear(ps, w, record);
-  const net = record.net;
+  assessRecord(ps, w);
+  const net = ps.record.net;
   const left = ps.availableTotal - withdrawn;
   // Comparisons are made before the choices that use them, and the year's flags are set without a
   // branch: an operation first reached in a year the warm-up never saw (a first shortfall, a first
@@ -741,6 +759,7 @@ function yearWithdrawals(ps: PathState, t: number): void {
  * otherwise run code the warm-up never saw.
  */
 function noteConversion(ps: PathState, t: number): void {
+  if (!ps.converts) return;
   const run = ps.run;
   let liquidLeft = 0;
   let preTax = 0;
@@ -761,7 +780,7 @@ function noteConversion(ps: PathState, t: number): void {
 }
 
 /** Step 6: the trades (flow and rebalance in one list) and the record call's yields added to basis. */
-function applyTrades(ps: PathState, t: number): void {
+function applyTrades(ps: PathState, t: number, recorded: boolean): void {
   const run = ps.run;
   const A = run.accountCount;
   const bal = ps.bal;
@@ -771,9 +790,15 @@ function applyTrades(ps: PathState, t: number): void {
   for (let a = 0; a < A; a++) {
     flows[a] = ps.w[a]! + ps.rmd[a]! + ps.convOut[a]! - ps.deposit[a]! - ps.convIn[a]!;
     const taxable = run.treatment[a] === TAXABLE;
+    if (!taxable && !recorded) {
+      rebalanceSheltered(bal, a * 3, run.weights, (t * A + a) * 3, flows, a);
+      continue;
+    }
     planTradesFrom(bal, basis, a * 3, run.weights, (t * A + a) * 3, flows, a, run.tradeMode, taxable, true, trade);
-    ps.sold[a] = trade.sell[0]! + trade.sell[1]! + trade.sell[2]!;
-    ps.bought[a] = trade.buy[0]! + trade.buy[1]! + trade.buy[2]!;
+    if (recorded) {
+      ps.sold[a] = trade.sell[0]! + trade.sell[1]! + trade.sell[2]!;
+      ps.bought[a] = trade.buy[0]! + trade.buy[1]! + trade.buy[2]!;
+    }
     if (taxable) {
       const yo = a * TY_REC;
       basis[a * 3 + STOCKS] = basis[a * 3 + STOCKS]! + ps.yields[yo + TY.STOCK_BASIS_ADD]!;
@@ -818,10 +843,7 @@ function saveSurplus(ps: PathState, t: number): void {
     depositAtWeightsFrom(bal, ps.basis, sa * 3, run.weights, (t * A + sa) * 3, ps.surplusDeposit, 0, run.treatment[sa] === TAXABLE);
   }
   let afterTotal = 0;
-  for (let k = 0; k < A * 3; k++) {
-    ps.afterTrades[k] = bal[k]!;
-    afterTotal += bal[k]!;
-  }
+  for (let k = 0; k < A * 3; k++) afterTotal += bal[k]!;
   ps.afterTotal = afterTotal;
 }
 
@@ -982,7 +1004,6 @@ function capContributions(ps: PathState, po: number): void {
     gR[o * GROUPS + g] = gR[o * GROUPS + g]! + employer[c]!;
   }
   const lim = ps.limits;
-  const base = ps.limitsBase;
   const hsaLimit = ps.hsaLimit;
   const hsaCatchUp = ps.hsaCatchUp;
   const hsaFamily = ps.hsaFamily;
@@ -1001,7 +1022,8 @@ function capContributions(ps: PathState, po: number): void {
     const months = hsaMonthsBefore65(run.birthIndex[i]!, ps.periodStart, ps.periodMonths);
     tax.contributionLimitsInto(ps.progTable, po, ps.age[i]!, ps.periodMonths, true, months, lim);
     // The deferral limit without catch-up: the same limits at an age that has none.
-    tax.contributionLimitsInto(ps.progTable, po, 0, ps.periodMonths, true, months, base);
+    const base = ps.age[i]! < FIRST_CATCH_UP_AGE ? lim : ps.limitsBase;
+    if (base !== lim) tax.contributionLimitsInto(ps.progTable, po, 0, ps.periodMonths, true, months, base);
     // Employer plan.
     // Every limit is read, and every comparison made, before a value-dependent choice, so that the
     // choices hold only values already computed: an operation first reached in a choice the warm-up
@@ -1220,7 +1242,8 @@ function recordFlows(ps: PathState, detail: PathDetail, t: number): void {
     ac[ao + AC.SOLD] = ps.sold[a]!;
     ac[ao + AC.BOUGHT] = ps.bought[a]!;
   }
-  detail.afterTrades.set(ps.afterTrades, t * A * 3);
+  // The balances after the year's trades and the surplus deposit, before returns.
+  detail.afterTrades.set(ps.bal, t * A * 3);
 }
 
 function recordEnd(ps: PathState, detail: PathDetail, t: number): void {
@@ -1232,9 +1255,7 @@ function recordEnd(ps: PathState, detail: PathDetail, t: number): void {
   detail.year[yo + YR.CPI_END] = ps.cpi[t + 1]!;
   detail.year[yo + YR.INTEREST_CARRIED_IN] = interestIn;
   detail.year[yo + YR.INTEREST_CARRIED_OUT] = interestOut;
-  let after = 0;
-  for (let k = 0; k < A * 3; k++) after += ps.afterTrades[k]!;
-  detail.year[yo + YR.AFTER_TRADES_TOTAL] = after;
+  detail.year[yo + YR.AFTER_TRADES_TOTAL] = ps.afterTotal;
   detail.year[yo + YR.END_TOTAL] = endTotal;
   detail.year[yo + YR.END_TOTAL_REAL] = ps.totalReal[t]!;
   detail.end.set(ps.bal, t * A * 3);

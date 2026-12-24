@@ -26,7 +26,7 @@ import { type Assessment, type AssessFn, type EngineHooks, type TaxFunctions, ty
 import { CL_REC, HW, HW_REC, PROG_REC, PT_REC, RB_REC, RW_REC, SO_REC, SS_REC, TAX_IN, TAX_OUT, TAX_REC, TYI_REC, TY_REC, WN_REC } from "./tax/layout.js";
 import { IY_REC } from "./flows.js";
 import { CH_REC, CI_REC, CT_REC } from "./tax/charges/index.js";
-import { type FillState, createFillState } from "./conversionRule.js";
+import { CONVERSION_RULE, type FillState, createFillState } from "./conversionRule.js";
 import { CARRY, CARRY_REC, PP_COLUMNS, PP_REC, createAssessFn } from "./assess.js";
 
 export { CARRY, CARRY_REC } from "./assess.js";
@@ -146,6 +146,8 @@ export interface PathState {
   readonly conv: Float64Array;
   /** The conversion each person makes this year (after the death skip and the cap), the Roth record's input. */
   readonly convTake: Float64Array;
+  /** Whether the plan converts at all (a schedule with entries, or a rule): without it `convTake`, `convOut`, `convIn` and `convTotal` stay 0. */
+  readonly converts: boolean;
   /** The scalars of the year's conversion by a rule, and the Roth records before it (conversions.ts). */
   readonly fill: FillState;
   readonly rothBefore: Float64Array;
@@ -163,14 +165,12 @@ export interface PathState {
   readonly available: Float64Array;
   readonly w: Float64Array;
   readonly preTaxShare: Float64Array;
-  /** The record call's realized gain and taxable yields (`TY`) per account. */
+  /** The record call's realized gain and taxable yields (`TY`) per account: always 0 for an account that is not taxable. */
   readonly gain: Float64Array;
   readonly yields: Float64Array;
-  /** Balances after the year's trades and the surplus deposit, before returns. */
-  readonly afterTrades: Float64Array;
   /** Each account's flow of the trade being planned (`netOut`, read by `planTradesFrom`). */
   readonly netOut: Float64Array;
-  /** Dollars the year's trades sold and bought per account (before the surplus deposit). */
+  /** Dollars the year's trades sold and bought per account (before the surplus deposit); written for a recorded path only. */
   readonly sold: Float64Array;
   readonly bought: Float64Array;
 
@@ -219,15 +219,11 @@ export interface PathState {
 
   // Per year, the tax input assembly (assess.ts).
   /** Per-person scratch (seams F1): `PP_REC` slots for person 0, person 1 and the household, summed into the `TI` slots. */
-  readonly ppFixed: Float64Array;
   readonly pp: Float64Array;
   readonly taxIn: Float64Array;
   /** Roth withdrawal split of each person in the last evaluation (`RW`), the HSA split (`HW`) and a scratch Roth record. */
-  readonly rw: Float64Array;
-  readonly hw: Float64Array;
   readonly rothScratch: Float64Array;
   /** One-record outputs of `taxableYieldsInto`, `rothWithdraw` and `hsaWithdraw`, copied per account or person. */
-  readonly tyScratch: Float64Array;
   readonly rwScratch: Float64Array;
   readonly hwScratch: Float64Array;
   readonly rothW: Float64Array;
@@ -307,7 +303,8 @@ export interface PathState {
   readonly outcome: SpendingOutcome;
   /** The inputs of the year's need and settlement (`fillNeedsFor`, `settleSpendingFor`). */
   readonly settle: SettleInput;
-  readonly record: Assessment;
+  /** The year's settled assessment: read within its year only (assess.ts `assessRecord`). */
+  record: Assessment;
   readonly baseline: Assessment;
   /** What a repeat of the last evaluation is answered from (assess.ts `assessYear`): its result, its withdrawals, and whether there is one. */
   lastEval: Assessment;
@@ -407,6 +404,7 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.ssRate = new Float64Array(P);
   this.conv = person();
   this.convTake = person();
+  this.converts = run.conversions.count > 0 || run.conversionRule.kind !== CONVERSION_RULE.schedule;
   this.fill = createFillState();
   this.rothBefore = new Float64Array(2 * RB_REC);
   this.grossWages = person();
@@ -421,7 +419,6 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.preTaxShare = perAccount();
   this.gain = perAccount();
   this.yields = new Float64Array(A * TY_REC);
-  this.afterTrades = new Float64Array(A * 3);
   this.netOut = perAccount();
   this.sold = perAccount();
   this.bought = perAccount();
@@ -454,13 +451,9 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.preChargeIn = new Float64Array(CI_REC);
   this.prePp = new Float64Array(PP_COLUMNS * PP_REC);
   this.preCharges = new Float64Array(CH_REC);
-  this.ppFixed = new Float64Array(PP_COLUMNS * PP_REC);
   this.pp = new Float64Array(PP_COLUMNS * PP_REC);
   this.taxIn = new Float64Array(TAX_IN);
-  this.rw = new Float64Array(2 * RW_REC);
-  this.hw = new Float64Array(2 * HW_REC);
   this.rothScratch = new Float64Array(RB_REC);
-  this.tyScratch = new Float64Array(TY_REC);
   this.rwScratch = new Float64Array(RW_REC);
   this.hwScratch = new Float64Array(HW_REC);
   this.rothW = person();

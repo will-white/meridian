@@ -583,4 +583,24 @@ describe("K7 determinism of the path tables (L5)", () => {
     expect(bytes(pr)).toEqual(bytes(aloneProg));
     expect(aloneTax.some((v) => Number.isNaN(v))).toBe(false);
   });
+
+  it("K7 a path that says how long it files jointly gets the same record for the status of every year", () => {
+    const years = 40;
+    const law = compileTaxLaw(data, { startYear: 2026, years, ruleSetId: "rates_plus_2pts_2031" });
+    const opts = { chainedCpiWedge: 0.001, realWageGrowth: 0.005 };
+    const inflation = Float64Array.from({ length: years }, (_, i) => 0.01 + 0.002 * (i % 17));
+    const full = new Float64Array(years * 2 * TAX_REC);
+    const fullProg = new Float64Array(years * PROG_REC);
+    fillPathTables(law, inflation, opts, full, fullProg);
+    for (const joint of [0, 1, 13, years]) {
+      const tax = new Float64Array(years * 2 * TAX_REC).fill(7);
+      const prog = new Float64Array(years * PROG_REC);
+      fillPathTables(law, inflation, opts, tax, prog, joint);
+      expect(prog).toEqual(fullProg);
+      for (let i = 0; i < years; i++) {
+        const o = taxOffset(i, i < joint ? 1 : 0);
+        expect(tax.slice(o, o + TAX_REC)).toEqual(full.slice(o, o + TAX_REC));
+      }
+    }
+  });
 });

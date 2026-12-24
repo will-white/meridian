@@ -58,14 +58,19 @@
  */
 
 import { EngineInvariantError } from "./errors.js";
-import { INCOME, IY } from "./flows.js";
-import { ASSESS_MAX_CALLS, type AssessFn, type Assessment } from "./hooks.js";
-import { BONDS, STOCKS } from "./models/index.js";
-import { TREATMENT } from "./prepare.js";
+import { INCOME as INCOME_, IY as IY_ } from "./flows.js";
+import { ASSESS_MAX_CALLS as ASSESS_MAX_CALLS_, type AssessFn, type Assessment } from "./hooks.js";
+import { BONDS as BONDS_, STOCKS as STOCKS_ } from "./models/index.js";
+import { TREATMENT as TREATMENT_ } from "./prepare.js";
 import type { PathState } from "./state.js";
-import { CH, CH_REC, chargeOffset } from "./tax/charges/index.js";
-import { HW, HW_REC, RB_REC, RW, RW_REC, SO, TAX_IN, TAX_OUT, TI, TO, TY, TYI, TY_REC, accountDragOffset, taxOffset } from "./tax/layout.js";
+import { CH as CH_, CH_REC as CH_REC_, chargeOffset } from "./tax/charges/index.js";
+import { HW as HW_, RB_REC as RB_REC_, RW as RW_, SO as SO_, TAX_OUT as TAX_OUT_, TI as TI_, TO as TO_, TY as TY_, TYI as TYI_, TY_REC as TY_REC_, accountDragOffset, taxOffset } from "./tax/layout.js";
 import { planTradesFrom } from "./trades.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const INCOME = INCOME_, IY = IY_, ASSESS_MAX_CALLS = ASSESS_MAX_CALLS_, BONDS = BONDS_, STOCKS = STOCKS_,
+  TREATMENT = TREATMENT_, CH = CH_, CH_REC = CH_REC_, HW = HW_, RB_REC = RB_REC_, RW = RW_, SO = SO_,
+  TAX_OUT = TAX_OUT_, TI = TI_, TO = TO_, TY = TY_, TYI = TYI_, TY_REC = TY_REC_;
 
 /** Slots of `PathState.carry`: tax state carried from one plan year to the next (engine-and-returns §3.9). */
 export const CARRY = {
@@ -106,19 +111,6 @@ export const PP_REC = 10;
 export const PP_COLUMNS = 3;
 export const PP_HOUSEHOLD = 2;
 
-/** The `PP` slots summed into `TI` slots, in pairs. */
-const PP_TO_TI: readonly number[] = [
-  PP.WAGES, TI.WAGES,
-  PP.PENSION, TI.PENSION,
-  PP.TRAD_DIST, TI.TRAD_DIST,
-  PP.SS_GROSS, TI.SS_GROSS,
-  PP.ROTH_CONV, TI.ROTH_CONV,
-  PP.ROTH_TAXABLE, TI.ROTH_TAXABLE,
-  PP.HSA_TAXABLE, TI.HSA_TAXABLE,
-  PP.PEN10_BASE, TI.PEN10_BASE,
-  PP.PEN20_BASE, TI.PEN20_BASE,
-];
-
 const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
 const ROTH = TREATMENT.roth;
@@ -132,7 +124,7 @@ const HSA = TREATMENT.hsa;
 export function prepareAssessYear(ps: PathState): void {
   const run = ps.run;
   ps.hasLastEval = 0;
-  const fixed = ps.ppFixed;
+  const fixed = ps.pp;
   for (let k = 0; k < PP_COLUMNS * PP_REC; k++) fixed[k] = 0;
   const P = run.personCount;
   for (let i = 0; i < P; i++) {
@@ -187,9 +179,17 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
   const treatment = run.treatment;
   const owner = ps.owner;
   const rmd = ps.rmd;
+  // The slots a candidate adds to; the others are the year's (prepareAssessYear), the household
+  // column holds pensions alone, and an account that is withdrawn from has an owner.
   const pp = ps.pp;
-  const fixed = ps.ppFixed;
-  for (let k = 0; k < PP_COLUMNS * PP_REC; k++) pp[k] = fixed[k]!;
+  for (let o = 0; o <= PP_REC; o += PP_REC) {
+    pp[o + PP.TRAD_DIST] = 0;
+    pp[o + PP.ROTH_TAXABLE] = 0;
+    pp[o + PP.HSA_TAXABLE] = 0;
+    pp[o + PP.PEN10_BASE] = 0;
+    pp[o + PP.PEN20_BASE] = 0;
+    pp[o + PP.TRAD_PENALTY] = 0;
+  }
   const rothW = ps.rothW;
   const hsaW = ps.hsaW;
   rothW[0] = 0;
@@ -235,53 +235,49 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
   }
 
   // Roth: the ordering on a scratch copy of the person's record (the real record changes only when the year is applied).
-  const rw = ps.rw;
   const scratch = ps.rothScratch;
   for (let i = 0; i < 2; i++) {
-    const ro = i * RW_REC;
     const amount = i < P ? rothW[i]! : 0;
-    if (!(amount > 0)) {
-      for (let k = 0; k < RW_REC; k++) rw[ro + k] = 0;
-      continue;
-    }
+    if (!(amount > 0)) continue;
     const so = i * RB_REC;
     for (let k = 0; k < RB_REC; k++) scratch[k] = ps.roth[so + k]!;
     tax.rothWithdraw(scratch, 0, rothW, ps.early, i, year, ps.rwScratch);
-    for (let k = 0; k < RW_REC; k++) rw[ro + k] = ps.rwScratch[k]!;
     pp[i * PP_REC + PP.ROTH_TAXABLE] = pp[i * PP_REC + PP.ROTH_TAXABLE]! + ps.rwScratch[RW.TAXABLE]!;
     pp[i * PP_REC + PP.PEN10_BASE] = pp[i * PP_REC + PP.PEN10_BASE]! + ps.rwScratch[RW.PENALTY_BASE]!;
   }
 
   // HSA: the year's qualified medical spending, shared in proportion to each person's withdrawal.
-  const hw = ps.hw;
   const older = ps.medicareOwner;
   const olderW = older === 0 ? hsaW[0]! : older === 1 ? hsaW[1]! : 0;
   const medicare = ps.medicareMedical < olderW ? ps.medicareMedical : olderW;
   const hsaLeft = hsaW[0]! + hsaW[1]! - medicare;
   for (let i = 0; i < 2; i++) {
-    const ho = i * HW_REC;
     const amount = hsaW[i]!;
-    if (!(amount > 0)) {
-      hw[ho + HW.TAXABLE] = 0;
-      hw[ho + HW.PENALTY_BASE] = 0;
-      continue;
-    }
+    if (!(amount > 0)) continue;
     const first = i === older ? medicare : 0;
     ps.hsaQualified[i] = hsaLeft > 0 ? first + (ps.qualifiedMedical * (amount - first)) / hsaLeft : first;
     tax.hsaWithdraw(hsaW, ps.hsaQualified, ps.early65, i, ps.hwScratch);
-    hw[ho + HW.TAXABLE] = ps.hwScratch[HW.TAXABLE]!;
-    hw[ho + HW.PENALTY_BASE] = ps.hwScratch[HW.PENALTY_BASE]!;
     pp[i * PP_REC + PP.HSA_TAXABLE] = pp[i * PP_REC + PP.HSA_TAXABLE]! + ps.hwScratch[HW.TAXABLE]!;
     pp[i * PP_REC + PP.PEN20_BASE] = pp[i * PP_REC + PP.PEN20_BASE]! + ps.hwScratch[HW.PENALTY_BASE]!;
   }
 
   // The tax input (seams §2.6): every slot written, the per-person columns summed.
+  // Written out: the record is filled twice a path-year.
   const ti = ps.taxIn;
-  for (let k = 0; k < TAX_IN; k++) ti[k] = 0;
-  for (let p = 0; p < PP_TO_TI.length; p += 2) {
-    const slot = PP_TO_TI[p]!;
-    ti[PP_TO_TI[p + 1]!] = pp[slot]! + pp[PP_REC + slot]! + pp[2 * PP_REC + slot]!;
-  }
+  ti[TI.WAGES] = pp[PP.WAGES]! + pp[PP_REC + PP.WAGES]! + pp[2 * PP_REC + PP.WAGES]!;
+  ti[TI.PENSION] = pp[PP.PENSION]! + pp[PP_REC + PP.PENSION]! + pp[2 * PP_REC + PP.PENSION]!;
+  ti[TI.TRAD_DIST] = pp[PP.TRAD_DIST]! + pp[PP_REC + PP.TRAD_DIST]! + pp[2 * PP_REC + PP.TRAD_DIST]!;
+  ti[TI.SS_GROSS] = pp[PP.SS_GROSS]! + pp[PP_REC + PP.SS_GROSS]! + pp[2 * PP_REC + PP.SS_GROSS]!;
+  ti[TI.ROTH_CONV] = pp[PP.ROTH_CONV]! + pp[PP_REC + PP.ROTH_CONV]! + pp[2 * PP_REC + PP.ROTH_CONV]!;
+  ti[TI.ROTH_TAXABLE] = pp[PP.ROTH_TAXABLE]! + pp[PP_REC + PP.ROTH_TAXABLE]! + pp[2 * PP_REC + PP.ROTH_TAXABLE]!;
+  ti[TI.HSA_TAXABLE] = pp[PP.HSA_TAXABLE]! + pp[PP_REC + PP.HSA_TAXABLE]! + pp[2 * PP_REC + PP.HSA_TAXABLE]!;
+  ti[TI.PEN10_BASE] = pp[PP.PEN10_BASE]! + pp[PP_REC + PP.PEN10_BASE]! + pp[2 * PP_REC + PP.PEN10_BASE]!;
+  ti[TI.PEN20_BASE] = pp[PP.PEN20_BASE]! + pp[PP_REC + PP.PEN20_BASE]! + pp[2 * PP_REC + PP.PEN20_BASE]!;
+  ti[TI.ST_GAIN] = 0;
+  ti[TI.NII_OTHER] = 0;
+  ti[TI.ADJUSTMENTS] = 0;
+  ti[TI.RESERVED0] = 0;
+  ti[TI.RESERVED0 + 1] = 0;
   const iy = ps.iy;
   ti[TI.INTEREST] = ps.carry[CARRY.BILL_INTEREST]! + interest;
   ti[TI.TAX_EXEMPT_INTEREST] = exempt;
@@ -321,6 +317,29 @@ function rememberEval(ps: PathState, w: Float64Array, out: Assessment): void {
   for (let a = 0; a < last.length; a++) last[a] = w[a]!;
   ps.lastEval = out;
   ps.hasLastEval = 1;
+}
+
+/**
+ * The year's record call: `assessYear` into `ps.record`. When it repeats the last evaluation, that
+ * result itself becomes the record (`ps.record` then names the hook's probe or the baseline, which
+ * nothing writes before the next year's first evaluation), so it is not copied.
+ */
+export function assessRecord(ps: PathState, w: Float64Array): void {
+  const lastW = ps.lastEvalW;
+  let same = ps.hasLastEval === 1;
+  let withdrawn = 0;
+  for (let a = 0; a < lastW.length; a++) {
+    const x = w[a]!;
+    withdrawn += x;
+    if (x !== lastW[a]!) same = false;
+  }
+  if (!same) {
+    assessInto(ps, w, true, ps.record);
+    rememberEval(ps, w, ps.record);
+    return;
+  }
+  ps.record = ps.lastEval;
+  netInto(ps, withdrawn, ps.record);
 }
 
 /** `assessInto(ps, w, true, out)`, answered from the last evaluation when that was of the same `w` (module comment). */
@@ -379,7 +398,7 @@ function previewTaxable(ps: PathState, a: number): void {
   let bondBasis = basis[off + BONDS]!;
   if (bB > 0 && sB > 0) bondBasis = sB >= bB ? 0 : bondBasis - (sB * bondBasis) / bB;
   bondBasis += trade.buy[BONDS]!;
-  // taxableYieldsInto reads its inputs from the TYI record and writes TY slots from index 0; copied to the account's record.
+  // taxableYieldsInto reads its inputs from the TYI record and writes the account's TY record.
   const x = ps.tyIn;
   x[TYI.BILL_REF] = ps.billRef;
   x[TYI.YEAR_FRACTION] = ps.f;
@@ -387,10 +406,7 @@ function previewTaxable(ps: PathState, a: number): void {
   x[TYI.BOND] = trade.post[BONDS]!;
   x[TYI.STOCK_BASIS] = stockBasis;
   x[TYI.BOND_BASIS] = bondBasis;
-  const ty = ps.tyScratch;
-  ps.tax.taxableYieldsInto(run.accountDrag, accountDragOffset(t, a, A), x, 0, ty);
-  const yo = a * TY_REC;
-  for (let k = 0; k < TY_REC; k++) ps.yields[yo + k] = ty[k]!;
+  ps.tax.taxableYieldsInto(run.accountDrag, accountDragOffset(t, a, A), x, 0, ps.yields, a * TY_REC);
   ps.gain[a] = trade.realizedGain;
 }
 

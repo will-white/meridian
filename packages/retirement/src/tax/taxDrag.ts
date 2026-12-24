@@ -34,8 +34,13 @@
  */
 
 import { AssetClass, DEFAULT_ASSET_CLASS_MAP, type AssetClassMap, type TaxDragOverride } from "@meridian/shared";
-import { AD, AD_REC, INTEREST_BILL_RETURN, INTEREST_NONE, INTEREST_PRIOR_BILL_PLUS_SPREAD, TD, TD_REC, TY, TYI, TYI_REC } from "./layout.js";
+import { AD as AD_, AD_REC as AD_REC_, INTEREST_BILL_RETURN as INTEREST_BILL_RETURN_, INTEREST_NONE as INTEREST_NONE_, INTEREST_PRIOR_BILL_PLUS_SPREAD as INTEREST_PRIOR_BILL_PLUS_SPREAD_, TD as TD_, TD_REC as TD_REC_, TY as TY_, TYI as TYI_, TYI_REC as TYI_REC_ } from "./layout.js";
 import { loadTaxData, type TaxData, type TaxDragClass } from "./taxData.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const AD = AD_, AD_REC = AD_REC_, INTEREST_BILL_RETURN = INTEREST_BILL_RETURN_, INTEREST_NONE = INTEREST_NONE_,
+  INTEREST_PRIOR_BILL_PLUS_SPREAD = INTEREST_PRIOR_BILL_PLUS_SPREAD_, TD = TD_, TD_REC = TD_REC_, TY = TY_,
+  TYI = TYI_, TYI_REC = TYI_REC_;
 
 /** The six classes in the order of every per-class array (`AssetClass` options, the frozen input's order). */
 export const TAX_DRAG_CLASSES: readonly AssetClass[] = AssetClass.options;
@@ -235,9 +240,9 @@ const INPUT = new Float64Array(TYI_REC);
 /**
  * `taxableYieldsInto` with its inputs read from the record `input` at `inOff` (`TYI`): the form
  * the year loop calls through `TAX_FUNCTIONS.taxableYieldsInto`, because V8 boxes a double passed
- * to a call it does not inline. The same operations on the same values.
+ * to a call it does not inline. The same operations on the same values, written at `outOff`.
  */
-export function taxableYieldsFrom(drag: Float64Array, off: number, input: Float64Array, inOff: number, out: Float64Array): void {
+export function taxableYieldsFrom(drag: Float64Array, off: number, input: Float64Array, inOff: number, out: Float64Array, outOff: number = 0): void {
   const billRef = input[inOff + TYI.BILL_REF]!;
   const f = input[inOff + TYI.YEAR_FRACTION]!;
   const stock = input[inOff + TYI.STOCK]!;
@@ -253,12 +258,12 @@ export function taxableYieldsFrom(drag: Float64Array, off: number, input: Float6
   const bondGain = bond - bondBasis;
   const distStock = stockGain > 0 ? drag[off + AD.STOCK_GAIN_DISTRIBUTION]! * stockGain * g : 0;
   const distBond = bondGain > 0 ? drag[off + AD.BOND_GAIN_DISTRIBUTION]! * bondGain * g : 0;
-  out[TY.DIVIDENDS] = dividends;
-  out[TY.QUALIFIED_DIVIDENDS] = dividends * drag[off + AD.STOCK_QUALIFIED_SHARE]!;
-  out[TY.INTEREST] = interest - exempt;
-  out[TY.TAX_EXEMPT_INTEREST] = exempt;
-  out[TY.GAIN_DISTRIBUTIONS] = distStock + distBond;
-  out[TY.STOCK_BASIS_ADD] = dividends + distStock;
-  out[TY.BOND_BASIS_ADD] = interest + distBond;
-  out[TY.RESERVED0] = 0;
+  out[outOff + TY.DIVIDENDS] = dividends;
+  out[outOff + TY.QUALIFIED_DIVIDENDS] = dividends * drag[off + AD.STOCK_QUALIFIED_SHARE]!;
+  out[outOff + TY.INTEREST] = interest - exempt;
+  out[outOff + TY.TAX_EXEMPT_INTEREST] = exempt;
+  out[outOff + TY.GAIN_DISTRIBUTIONS] = distStock + distBond;
+  out[outOff + TY.STOCK_BASIS_ADD] = dividends + distStock;
+  out[outOff + TY.BOND_BASIS_ADD] = interest + distBond;
+  out[outOff + TY.RESERVED0] = 0;
 }

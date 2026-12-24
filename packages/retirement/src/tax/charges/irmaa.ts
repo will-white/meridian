@@ -7,7 +7,10 @@
  * modelled.
  */
 
-import { CARRY_MAGI_2, CARRY_STATUS_2, CI, CT, IRMAA_TIERS } from "./layout.js";
+import { CARRY_MAGI_2 as CARRY_MAGI_2_, CARRY_STATUS_2 as CARRY_STATUS_2_, CI as CI_, CT as CT_, IRMAA_TIERS as IRMAA_TIERS_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CARRY_MAGI_2 = CARRY_MAGI_2_, CARRY_STATUS_2 = CARRY_STATUS_2_, CI = CI_, CT = CT_, IRMAA_TIERS = IRMAA_TIERS_;
 
 /**
  * The year's tier (`CI.IRMAA_TIER`) and surcharges (`CI.IRMAA_B_*`, `CI.IRMAA_D_*`) from

@@ -25,9 +25,12 @@
 
 import { dollarsToCentsBigInt } from "../units.js";
 import { compileTaxLaw, fillYearAtFactors } from "./compile.js";
-import { CL, CL_REC, PR, PROG_REC, TAX_REC } from "./layout.js";
-import { MONTHS_65 } from "./penalties.js";
+import { CL as CL_, CL_REC as CL_REC_, PR as PR_, PROG_REC as PROG_REC_, TAX_REC as TAX_REC_ } from "./layout.js";
+import { MONTHS_65 as MONTHS_65_ } from "./penalties.js";
 import { loadTaxData, type TaxData } from "./taxData.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CL = CL_, CL_REC = CL_REC_, PR = PR_, PROG_REC = PROG_REC_, TAX_REC = TAX_REC_, MONTHS_65 = MONTHS_65_;
 
 /**
  * One owner's limits for the period into `out` (`CL`):
@@ -65,13 +68,16 @@ export function contributionLimitsFrom(p: Float64Array, o: number, age: number, 
 /** Scratch: the year fraction `g` of the call in progress. */
 const FRACTION = new Float64Array(1);
 
+/** The first age with any catch-up contribution: below it the limits are those without one. */
+export const FIRST_CATCH_UP_AGE = 50;
+
 /** The computation of both forms, with the year fraction in `fraction[0]` (in (0, 1], already normalized). */
 function limitsInto(p: Float64Array, o: number, age: number, fraction: Float64Array, family: boolean, hsaMonths: number, out: Float64Array): void {
   const g = fraction[0]!;
-  const catchUp = age >= 60 && age <= 63 ? p[o + PR.CATCHUP6063]! : age >= 50 ? p[o + PR.CATCHUP50]! : 0;
+  const catchUp = age >= 60 && age <= 63 ? p[o + PR.CATCHUP6063]! : age >= FIRST_CATCH_UP_AGE ? p[o + PR.CATCHUP50]! : 0;
   out[CL.EMPLOYEE_DEFERRAL] = (p[o + PR.DEFERRAL]! + catchUp) * g;
   out[CL.ANNUAL_ADDITIONS] = p[o + PR.ANNUAL_ADD]! * g;
-  out[CL.IRA] = (p[o + PR.IRA]! + (age >= 50 ? p[o + PR.IRA_CATCHUP]! : 0)) * g;
+  out[CL.IRA] = (p[o + PR.IRA]! + (age >= FIRST_CATCH_UP_AGE ? p[o + PR.IRA_CATCHUP]! : 0)) * g;
   const hsaBase = family ? p[o + PR.HSA_FAMILY]! : p[o + PR.HSA_SELF]!;
   out[CL.HSA] = ((hsaBase + (age >= 55 ? p[o + PR.HSA_CATCHUP]! : 0)) * hsaMonths) / 12;
 }

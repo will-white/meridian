@@ -32,10 +32,13 @@
  */
 
 import type { TaxableRebalance } from "@meridian/shared";
-import { CASH_TOL } from "./constants.js";
+import { CASH_TOL as CASH_TOL_ } from "./constants.js";
 import { doubleFields } from "./doubleFields.js";
 import { EngineInvariantError } from "./errors.js";
-import { SIM_ASSET_COUNT } from "./models/market.js";
+import { SIM_ASSET_COUNT as SIM_ASSET_COUNT_ } from "./models/market.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CASH_TOL = CASH_TOL_, SIM_ASSET_COUNT = SIM_ASSET_COUNT_;
 
 /** Rebalance to target with the flow in one trade list (plan decision 8's default). */
 export const TRADE_FULL = 0;
@@ -123,8 +126,7 @@ export function planTradesFrom(
   const sell = out.sell;
   const buy = out.buy;
   const post = out.post;
-  let value = 0;
-  for (let j = 0; j < SIM_ASSET_COUNT; j++) value += bal[off + j]!;
+  const value = 0 + bal[off]! + bal[off + 1]! + bal[off + 2]!;
   let valueAfter = value - netOut;
   let flow = netOut;
   if (valueAfter < 0) {
@@ -221,6 +223,30 @@ export function planTradesFrom(
   if (!apply) return;
   applyBasis(bal, basis, off, sell, buy);
   for (let j = 0; j < SIM_ASSET_COUNT; j++) bal[off + j] = post[j]!;
+}
+
+/**
+ * `planTradesFrom` of an account that is not taxable, applied: the same balances, bit for bit,
+ * without the lists of sales and purchases, which nobody reads for such an account on a path that
+ * is not recorded. Most trades of a run are these.
+ */
+export function rebalanceSheltered(bal: Float64Array, off: number, target: Float64Array, targetOff: number, flows: Float64Array, k: number): void {
+  const netOut = flows[k]!;
+  if (!Number.isFinite(netOut)) throw new EngineInvariantError("trade_invalid", `a trade needs a finite flow, got ${netOut}`);
+  const b0 = bal[off]!;
+  const b1 = bal[off + 1]!;
+  const b2 = bal[off + 2]!;
+  const value = 0 + b0 + b1 + b2;
+  const after = value - netOut;
+  if (after < -CASH_TOL) throw new EngineInvariantError("trade_overdraw", `a flow of ${netOut} dollars overdraws an account holding ${value}`);
+  const valueAfter = after < 0 ? 0 : after;
+  const d0 = b0 - target[targetOff]! * valueAfter;
+  const d1 = b1 - target[targetOff + 1]! * valueAfter;
+  const d2 = b2 - target[targetOff + 2]! * valueAfter;
+  // b − sale + purchase, one of the two being 0.
+  bal[off] = b0 - (d0 > 0 ? d0 : 0) + (d0 < 0 ? -d0 : 0);
+  bal[off + 1] = b1 - (d1 > 0 ? d1 : 0) + (d1 < 0 ? -d1 : 0);
+  bal[off + 2] = b2 - (d2 > 0 ? d2 : 0) + (d2 < 0 ? -d2 : 0);
 }
 
 /** A taxable account's basis after its trade, from the balances before it: a sale takes its share, a purchase adds its cost. */

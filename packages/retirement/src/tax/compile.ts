@@ -23,9 +23,12 @@
  */
 
 import { FederalYearRecord } from "@meridian/shared";
-import { N_BRACKETS, PR, PROG_REC, TAX_REC, TR, progOffset, taxOffset } from "./layout.js";
+import { N_BRACKETS as N_BRACKETS_, PR as PR_, PROG_REC as PROG_REC_, TAX_REC as TAX_REC_, TR as TR_, progOffset, taxOffset } from "./layout.js";
 import { roundCola } from "./socialSecurity.js";
 import { TaxDataError, yearValueAt, type IndexingRule, type LawChangeOp, type TaxData } from "./taxData.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const N_BRACKETS = N_BRACKETS_, PR = PR_, PROG_REC = PROG_REC_, TAX_REC = TAX_REC_, TR = TR_;
 
 export { progOffset, taxOffset } from "./layout.js";
 
@@ -299,7 +302,7 @@ export interface CompiledTaxLaw {
   readonly progBase: Float64Array;
   readonly progStep: Float64Array;
   readonly progMode: Uint8Array;
-  /** The slots with a mode other than `MODE_FIXED`: year i's are `[at[i], at[i + 1])`. A path copies the base and indexes only these. */
+  /** The slots with a mode other than `MODE_FIXED`: program year i's are `[at[i], at[i + 1])`, tax record k's (`2 × i + status`) `[at[k], at[k + 1])`. A path copies the base and indexes only these. */
   readonly taxIndexed: Int32Array;
   readonly taxIndexedAt: Int32Array;
   readonly progIndexed: Int32Array;
@@ -414,7 +417,7 @@ export function compileTaxLaw(data: TaxData, o: CompileTaxLawOptions): CompiledT
     progBase[po + PR.SS_SCALE] = law.ssScale * (adj !== undefined && year >= adj.fromYear ? adj.factor : 1);
   }
 
-  const taxSlots = indexedSlots(taxMode, years);
+  const taxSlots = indexedSlots(taxMode, years * 2);
   const progSlots = indexedSlots(progMode, years);
   return Object.freeze({
     startYear,
@@ -473,26 +476,27 @@ export function fillYearAtFactors(law: CompiledTaxLaw, i: number, F: number, W: 
   outProg[po + PR.CPI_FACTOR] = F;
   outProg[po + PR.WAGE_FACTOR] = W;
   outProg[po + PR.COLA] = cola;
-  fillYearAtProgFactors(law, i, outTax, outProg);
+  fillYearAtProgFactors(law, i, 0, 2, outTax, outProg);
 }
 
 /**
- * The indexed slots of a year whose records hold the base values already, and the bracket sums. Its
+ * The indexed slots of a year whose records hold the base values already, and the bracket sums, for
+ * the filing statuses `from` to `to − 1`. Its
  * factors are read from the year's own program record, where they end up:
  * `F` at `PR.CPI_FACTOR`, `W` at `PR.WAGE_FACTOR` and the COLA at `PR.COLA`. `fillPathTables`
  * calls this form: the function is too large for V8 to inline, and a double passed to a call it
  * does not inline is boxed (three heap numbers a plan year, about 2.8 KB a path, measured).
  */
-function fillYearAtProgFactors(law: CompiledTaxLaw, i: number, outTax: Float64Array, outProg: Float64Array): void {
+function fillYearAtProgFactors(law: CompiledTaxLaw, i: number, from: number, to: number, outTax: Float64Array, outProg: Float64Array): void {
   const po = i * PROG_REC;
   const F = outProg[po + PR.CPI_FACTOR]!;
   const W = outProg[po + PR.WAGE_FACTOR]!;
   const { taxBase, taxStep, taxMode, progBase, progStep, progMode, taxIndexed, taxIndexedAt, progIndexed, progIndexedAt } = law;
-  for (let n = taxIndexedAt[i]!; n < taxIndexedAt[i + 1]!; n++) {
+  for (let n = taxIndexedAt[i * 2 + from]!; n < taxIndexedAt[i * 2 + to]!; n++) {
     const k = taxIndexed[n]!;
     outTax[k] = indexedValue(taxBase[k]!, taxMode[k]!, taxStep[k]!, F, W);
   }
-  for (let s = 0; s < 2; s++) {
+  for (let s = from; s < to; s++) {
     const off = (i * 2 + s) * TAX_REC;
     // Tax at each lower bound: BASE_0 = 0, BASE_b = BASE_{b−1} + (THR_b − THR_{b−1}) × RATE_{b−1}.
     let base = 0;
@@ -515,12 +519,23 @@ function fillYearAtProgFactors(law: CompiledTaxLaw, i: number, outTax: Float64Ar
  * (for year 0 the full-year rate, never the part-year factor; seams C22). Every slot is written, so
  * buffers can be reused across paths. Allocates nothing.
  *
+ * `jointYears` ≥ 0 says that the path files jointly in its first `jointYears` years and singly after
+ * them (the loop knows the path's deaths before it fills the tables): only the record of the status
+ * filed is indexed, the year's other one keeps its base values.
+ *
  * The COLA of a year `Y` after the last published year `L` (§3.9.6): with `P_L = 1`, `H = 1` and
  * `P_Y = P_{Y−1} × (1 + π(Y − 1))`, `cola_Y = roundCola(P_Y / H − 1, colaStep)` (to the nearest
  * 0.1%, a half step up, never negative; socialSecurity.ts), and `H = P_Y` when `cola_Y > 0`, so a
  * year after a deflation is measured from the last level that produced an adjustment.
  */
-export function fillPathTables(law: CompiledTaxLaw, indexInflation: Float64Array, o: FillOptions, outTax: Float64Array, outProg: Float64Array): void {
+export function fillPathTables(
+  law: CompiledTaxLaw,
+  indexInflation: Float64Array,
+  o: FillOptions,
+  outTax: Float64Array,
+  outProg: Float64Array,
+  jointYears: number = -1,
+): void {
   const S = law.startYear;
   const L = law.lastPublishedYear;
   const years = law.years;
@@ -561,6 +576,9 @@ export function fillPathTables(law: CompiledTaxLaw, indexInflation: Float64Array
     outProg[po + PR.CPI_FACTOR] = F;
     outProg[po + PR.WAGE_FACTOR] = W;
     outProg[po + PR.COLA] = cola;
-    fillYearAtProgFactors(law, i, outTax, outProg);
+    // The year's one status when the caller knows it, else both.
+    const from = i < jointYears ? 1 : 0;
+    const to = jointYears >= 0 && from === 0 ? 1 : 2;
+    fillYearAtProgFactors(law, i, from, to, outTax, outProg);
   }
 }

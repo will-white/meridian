@@ -7,9 +7,13 @@
  * no repayment cap after 2025, so settling the credit on the year's actual income is exact.
  */
 
-import { TO } from "../layout.js";
+import { TO as TO_ } from "../layout.js";
 import type { ChargeLaw } from "./compile.js";
-import { ACA_BANDS, BAND, BAND_REC, CH, CI, CT, CT_REC, LP } from "./layout.js";
+import { ACA_BANDS as ACA_BANDS_, BAND as BAND_, BAND_REC as BAND_REC_, CH as CH_, CI as CI_, CT as CT_, CT_REC as CT_REC_, LP as LP_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const TO = TO_, ACA_BANDS = ACA_BANDS_, BAND = BAND_, BAND_REC = BAND_REC_, CH = CH_, CI = CI_, CT = CT_,
+  CT_REC = CT_REC_, LP = LP_;
 
 /**
  * Both people's benchmark and enrolled premiums a month at the year's prices into `CI.BENCH_*` and

@@ -7,6 +7,8 @@ import {
   createTradeResult,
   depositAtWeights,
   planTrades,
+  planTradesFrom,
+  rebalanceSheltered,
   tradeModeOf,
 } from "./trades.js";
 
@@ -217,5 +219,32 @@ describe("T23 trades, realized gains and the guards", () => {
   it("the trade mode follows RunSettings.portfolio.taxableRebalance", () => {
     expect(tradeModeOf("full")).toBe(TRADE_FULL);
     expect(tradeModeOf("flows_only")).toBe(TRADE_FLOWS_ONLY);
+  });
+
+  it("rebalanceSheltered leaves the balances planTradesFrom leaves, bit for bit, and refuses the same flows", () => {
+    let seed = 7;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const out = createTradeResult();
+    for (let k = 0; k < 2000; k++) {
+      const bal = Float64Array.from([rand(), rand(), rand()], (x) => (x < 0.2 ? 0 : x * 1e6));
+      const s = rand();
+      const b = (1 - s) * rand();
+      const target = Float64Array.of(s, b, 1 - s - b);
+      const value = bal[0]! + bal[1]! + bal[2]!;
+      // Deposits, no flow, withdrawals, everything, and a hair more than everything.
+      const flow = Float64Array.of([-rand() * 1e5, 0, value * rand(), value, value + 0.001][k % 5]!);
+      const same = bal.slice();
+      planTradesFrom(bal, new Float64Array(3), 0, target, 0, flow, 0, TRADE_FULL, false, true, out);
+      rebalanceSheltered(same, 0, target, 0, flow, 0);
+      expect(same).toEqual(bal);
+    }
+    const bal = Float64Array.of(100, 0, 0);
+    const target = Float64Array.of(1, 0, 0);
+    expect(() => rebalanceSheltered(bal, 0, target, 0, Float64Array.of(200), 0)).toThrow(EngineInvariantError);
+    expect(() => rebalanceSheltered(bal, 0, target, 0, Float64Array.of(Number.NaN), 0)).toThrow(EngineInvariantError);
+    expect(bal).toEqual(Float64Array.of(100, 0, 0));
   });
 });

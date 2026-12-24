@@ -3,6 +3,7 @@ import { compileTaxLaw } from "./compile.js";
 import {
   annualAdditionsLimit,
   contributionLimit,
+  FIRST_CATCH_UP_AGE,
   contributionLimitsInto,
   employeeDeferralLimit,
   hsaLimit,
@@ -99,6 +100,18 @@ describe("contributionLimitsInto (the loop's form, through TAX_FUNCTIONS)", () =
     expect([out[CL.EMPLOYEE_DEFERRAL], out[CL.ANNUAL_ADDITIONS], out[CL.IRA]]).toEqual([6125, 18000, 1875]);
     // 8,750 × 3/12 = 2,187.50 (no catch-up at 45).
     near(out[CL.HSA]!, 2187.5);
+  });
+});
+
+describe("FIRST_CATCH_UP_AGE", () => {
+  it("is the first age whose limits differ from those of an age without a catch-up", () => {
+    const at = (age: number) => {
+      const out = new Float64Array(CL_REC);
+      contributionLimitsInto(t.prog, P26, age, 1, true, 12, out);
+      return out;
+    };
+    for (let age = 1; age < FIRST_CATCH_UP_AGE; age++) expect(at(age)).toEqual(at(0));
+    expect(at(FIRST_CATCH_UP_AGE)).not.toEqual(at(0));
   });
 });
 

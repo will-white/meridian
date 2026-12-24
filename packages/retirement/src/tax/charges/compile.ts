@@ -13,11 +13,16 @@
  * - poverty guidelines: nearest(base, F, 10).
  */
 
-import { PR, PROG_REC } from "../layout.js";
+import { PR as PR_, PROG_REC as PROG_REC_ } from "../layout.js";
 import { TaxDataError } from "../taxData.js";
-import { type AcaRuleSetId, type ChargeData, CURVE_FIRST_AGE, CURVE_LAST_AGE, type Guideline, entryForYear } from "./chargeData.js";
-import { ACA_BANDS, BAND, BAND_REC, CLIFF_NONE, CT, CT_REC, IRMAA_TIERS, LP, LP_REC, STATE_REC } from "./layout.js";
-import { STATE_NONE, stateModule } from "./state.js";
+import { type AcaRuleSetId, type ChargeData, CURVE_FIRST_AGE as CURVE_FIRST_AGE_, CURVE_LAST_AGE as CURVE_LAST_AGE_, type Guideline, entryForYear } from "./chargeData.js";
+import { ACA_BANDS as ACA_BANDS_, BAND as BAND_, BAND_REC as BAND_REC_, CLIFF_NONE as CLIFF_NONE_, CT as CT_, CT_REC as CT_REC_, IRMAA_TIERS as IRMAA_TIERS_, LP as LP_, LP_REC as LP_REC_, STATE_REC as STATE_REC_ } from "./layout.js";
+import { STATE_NONE as STATE_NONE_, stateModule } from "./state.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const PR = PR_, PROG_REC = PROG_REC_, CURVE_FIRST_AGE = CURVE_FIRST_AGE_, CURVE_LAST_AGE = CURVE_LAST_AGE_,
+  ACA_BANDS = ACA_BANDS_, BAND = BAND_, BAND_REC = BAND_REC_, CLIFF_NONE = CLIFF_NONE_, CT = CT_, CT_REC = CT_REC_,
+  IRMAA_TIERS = IRMAA_TIERS_, LP = LP_, LP_REC = LP_REC_, STATE_REC = STATE_REC_, STATE_NONE = STATE_NONE_;
 
 /** The run settings' `charges` block (charges.md §9.2). */
 export interface ChargeSettings {

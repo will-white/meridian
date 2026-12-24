@@ -7,7 +7,10 @@
 import { marketplaceInto } from "./aca.js";
 import { coloradoInto } from "./co.js";
 import type { ChargeLaw } from "./compile.js";
-import { CH, CI } from "./layout.js";
+import { CH as CH_, CI as CI_ } from "./layout.js";
+
+// This module's own constants: V8 folds them into compiled code, which it does not do with an imported binding.
+const CH = CH_, CI = CI_;
 
 /**
  * Credit, state tax and total into a `CH` record. `table` is the path's charge table, `off`
