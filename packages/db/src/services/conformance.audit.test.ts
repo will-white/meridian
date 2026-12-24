@@ -6,7 +6,7 @@ import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { INV_SEED_NOW, INV_SEED_TODAY, seedInvestmentFixture, seedInvestmentLots, type InvestmentSeed } from "../test/investmentSeed.js";
 import { loadCashFlowInput, projectForHousehold } from "./cashflow.js";
 import { getDashboard } from "./dashboard.js";
-import { getAllocation, getHoldings, getPortfolio } from "./investmentViews.js";
+import { getAccountChanges, getAllocation, getHoldings, getPortfolio } from "./investmentViews.js";
 import { listLots, rebuildLotsForAccounts } from "./lots.js";
 import { getPerformance, loadFlowRows } from "./performance.js";
 import { pricesStatus } from "./prices.js";
@@ -323,5 +323,18 @@ describe.skipIf(!TEST_DATABASE_URL)("audit b9, second round: a full-history acco
     expect(drawer.lots.map((l) => [l.valueCents, l.unrealizedCents])).toEqual([[620_000n, 20_000n]]);
     // 10 × 155.00 leave.
     expect((await loadFlowRows(db, [B], "2026-10-01", "2026-10-15")).map((f) => f.amountCents)).toEqual([-155_000n]);
+  });
+
+  it("\"why did it change\" over the split: the price effect is the market's move on the shares held, not the halving of the price", async () => {
+    const { db, B, V } = await seed("310");
+    await db.insert(price).values({ securityId: V, date: "2026-10-13", close: "152", source: "implied" });
+    const changes = (from: IsoDate, to: IsoDate) => getAccountChanges(db, B, { from, to, today, now });
+    // 20 old shares at 310.00 = 6,200.00 are 40 new ones; at 152.00 they are 6,080.00: price −120.00, quantity 0.
+    // It was 20 × 152.00 − 6,200.00 = −3,160.00 of price and +3,040.00 of quantity.
+    expect((await changes("2026-10-09", "2026-10-13")).holdings[0]).toMatchObject({ deltaCents: -12_000n, priceEffectCents: -12_000n, quantityEffectCents: 0n });
+    // Through 10-15, 10 new shares left too: 30 × 152.00 = 4,560.00, so −120.00 of price and −1,520.00 of quantity.
+    expect((await changes("2026-10-09", "2026-10-15")).holdings[0]).toMatchObject({ deltaCents: -164_000n, priceEffectCents: -12_000n, quantityEffectCents: -152_000n });
+    // From the split's own day the 40 shares are the new ones already: 40 × (152 − 155) = −120.00.
+    expect((await changes("2026-10-12", "2026-10-13")).holdings[0]).toMatchObject({ priceEffectCents: -12_000n, quantityEffectCents: 0n });
   });
 });

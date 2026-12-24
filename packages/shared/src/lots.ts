@@ -778,14 +778,25 @@ export interface SplitRatio {
  * before the day's trades (`txnRank`), so a price of the split's own day is already the new share's.
  */
 export function priceAcrossSplits(price: Fixed8, priceDate: IsoDate, date: IsoDate, splits: readonly SplitRatio[]): Fixed8 {
+  const { num, den } = splitRatio(priceDate, date, splits);
+  return num === den ? price : roundDivHalfAway(price * den, num);
+}
+
+/** The shares held on `from` as the shares they are on `to`: multiplied by the ratio of every split dated after `from` through `to`, rounded once. */
+export function quantityAcrossSplits(quantity: Fixed8, from: IsoDate, to: IsoDate, splits: readonly SplitRatio[]): Fixed8 {
+  const { num, den } = splitRatio(from, to, splits);
+  return num === den ? quantity : roundDivHalfAway(quantity * num, den);
+}
+
+function splitRatio(after: IsoDate, through: IsoDate, splits: readonly SplitRatio[]): { num: bigint; den: bigint } {
   let num = 1n;
   let den = 1n;
   for (const s of splits) {
-    if (s.date <= priceDate || s.date > date) continue;
+    if (s.date <= after || s.date > through) continue;
     num *= BigInt(s.num);
     den *= BigInt(s.den);
   }
-  return num === den ? price : roundDivHalfAway(price * den, num);
+  return { num, den };
 }
 
 /** The latest price on or before the valuation date, or null when the security has none. */

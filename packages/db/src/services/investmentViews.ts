@@ -8,6 +8,7 @@ import {
   formatFixed8,
   MAX_SERIES_DAYS,
   mulToCents,
+  quantityAcrossSplits,
   periodChange,
   POSITION_TOLERANCE,
   quantityForCents,
@@ -1589,7 +1590,8 @@ export const MAX_CHANGES_MONTHS = 60;
 
 /**
  * Attribute an account's change between two dates: per security `priceEffect =
- * mulToCents(qFrom, pTo) − vFrom` and `quantityEffect` = the rest, the synthetic cash lines'
+ * mulToCents(qFrom, pTo) − vFrom` (`qFrom` as the shares a split between the dates made of them)
+ * and `quantityEffect` = the rest, the synthetic cash lines'
  * change as the residual effect, the period change's net flows and growth, income and
  * uncategorized rows. `from < to ≤ today`, at most five years (400 `validation`).
  */
@@ -1637,6 +1639,7 @@ export async function getAccountChanges(db: DbOrTx, accountId: string, q: { from
   for (const l of before.lines) if (l.securityId !== null) byKey.set(l.securityId, { ...(byKey.get(l.securityId) ?? {}), from: l });
   for (const l of after.lines) if (l.securityId !== null) byKey.set(l.securityId, { ...(byKey.get(l.securityId) ?? {}), to: l });
   const holdings: HoldingChangeRecord[] = [];
+  const splits = (input.splits ?? []).filter((s) => s.accountId === accountId);
   for (const [securityId, pair] of byKey) {
     const f = pair.from;
     const t = pair.to;
@@ -1645,7 +1648,7 @@ export async function getAccountChanges(db: DbOrTx, accountId: string, q: { from
     const qFrom = f?.quantity ?? null;
     const pTo = t?.price ?? null;
     const dollarOnly = (f !== undefined && f.kind === "position" && f.quantity === null) || (t !== undefined && t.kind === "position" && t.quantity === null);
-    const priceEffect = !dollarOnly && pTo !== null && qFrom !== null ? mulToCents(qFrom, pTo) - vFrom : 0n;
+    const priceEffect = !dollarOnly && pTo !== null && qFrom !== null ? mulToCents(quantityAcrossSplits(qFrom, q.from, q.to, splits.filter((s) => s.securityId === securityId)), pTo) - vFrom : 0n;
     holdings.push({
       securityId,
       ticker: t?.ticker ?? f?.ticker ?? null,
