@@ -19,6 +19,8 @@ import { prepare, validateInput } from "../prepare.js";
 import { type PathState, createPathState } from "../state.js";
 import { decideSpending } from "../strategies/decide.js";
 import { account, buildSimInput, cashAccount, incomeStream } from "../testing/simInput.js";
+import { CLIFF_NONE, CT, chargeOffset } from "../tax/charges/index.js";
+import { TO, TR, WN, taxOffset } from "../tax/layout.js";
 import { fixedSocialSecurity } from "../testing/stubs.js";
 import { createPlanWithdrawals } from "./plan.js";
 import { buildTiers, createWithdrawalTiers, fill } from "./tiers.js";
@@ -361,6 +363,131 @@ function theChargedSweep(): Sweep {
   return sweptCharged;
 }
 
+/**
+ * Household `h` of the charged sweep with a conversion rule that fills to random ceilings, in years
+ * its people may be past their first RMD; everyone with a pre-tax account gets a Roth account.
+ */
+function convertingHousehold(h: number): Household {
+  const { input, ss } = chargedHousehold(h);
+  const rnd = generator(0x5a550000 + h);
+  const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+  const tierAlone = rnd() < 0.15;
+  const roths = input.household.people
+    .filter((p) => input.accounts.some((a) => a.bucket === "pre_tax" && a.owner === p.id) && !input.accounts.some((a) => a.bucket === "roth" && a.owner === p.id))
+    .map((p) => account(`new-roth-${p.id}`, "roth", "0", { owner: p.id, type: "roth", synthetic: true }));
+  const converting = {
+    ...input,
+    accounts: [...input.accounts, ...roths],
+    rothConversions: [],
+    settings: {
+      ...input.settings,
+      conversions: {
+        kind: "fill",
+        ...(tierAlone ? {} : { bracket: int(0, 5) }),
+        ...(tierAlone || rnd() < 0.4 ? { irmaaTier: int(0, 3) } : {}),
+        underAcaLimit: rnd() < 0.4,
+        shareBp: rnd() < 0.6 ? 10000 : int(1000, 10000),
+        window: { fromYear: input.plan.startYear, lastAge: rnd() < 0.5 ? 90 : 74 },
+      },
+    },
+  };
+  return { input: SimInput.parse(converting), ss };
+}
+
+interface FillSweep {
+  years: number;
+  /** Years in which the rule looked for an amount, converted one, and stopped its search early. */
+  tried: number;
+  converted: number;
+  stopped: number;
+  /** Years with a conversion whose end lies above a ceiling, brings a penalty, or is short. */
+  failures: string[];
+  /** Calls of the withdrawal hook in the years the rule tried: one more than its passes. */
+  passes: number[];
+  identityFailures: string[];
+}
+
+/** The room left under the household's ceilings by the record `out`, as the test reads the rule (null: none applies). */
+function roomsOf(ps: PathState, rule: Extract<SimInput["settings"]["conversions"], { kind: "fill" }>, out: ReturnType<typeof createAssessment>): number | null {
+  const { t, f, status, year } = ps;
+  const rooms: number[] = [];
+  const r = out.taxResult;
+  if (rule.bracket !== undefined) rooms.push(ps.taxTable[taxOffset(t, status) + TR.THR0 + rule.bracket + 1]! * f - (r[TO.ORD_TAXABLE]! - r[TO.UNUSED_DEDUCTION]!));
+  const due = ps.run.input.household.people.some((p, i) => ps.alive[i] === 1 && Number(ps.run.input.spending.healthcare.find((e) => e.personId === p.id)!.medicareFrom.slice(0, 4)) <= year + 2);
+  if (rule.irmaaTier !== undefined && due) rooms.push(ps.chargeTable[chargeOffset(t) + (status === 1 ? CT.THR_JOINT : CT.THR_SINGLE) + rule.irmaaTier]! * f - r[TO.MAGI_IRMAA]!);
+  if (rule.underAcaLimit && out.cliffRoom < CLIFF_NONE) rooms.push(out.cliffRoom * f);
+  return rooms.length === 0 ? null : Math.min(...rooms);
+}
+
+function runConverting(h: number, sweep: FillSweep): void {
+  const { input, ss } = convertingHousehold(h);
+  expect(validateInput(input), `household ${h}`).toEqual([]);
+  const run = prepare(input);
+  const rule = input.settings.conversions;
+  if (rule.kind !== "fill") throw new Error("not a fill");
+  const planner = createPlanWithdrawals();
+  const out = createAssessment();
+  const ofYear: Array<{ t: number; calls: number; room0: number | null; penalty0: number; short0: boolean; room: number | null; penalty: number; short: boolean }> = [];
+  let ps: PathState | null = null;
+  const hooks: EngineHooks = {
+    decideSpending,
+    planWithdrawals(view, decision, assess, w) {
+      const converged = planner(view, decision, assess, w);
+      assessInto(ps!, w, true, out);
+      const room = roomsOf(ps!, rule, out);
+      const penalty = out.taxResult[TO.PEN10]! + out.taxResult[TO.PEN20]!;
+      const short = out.net < -CASH_TOL;
+      // The first call of a year is the one without a conversion, the last the year's own.
+      if (ofYear[ofYear.length - 1]?.t !== view.t) ofYear.push({ t: view.t, calls: 0, room0: room, penalty0: penalty, short0: short, room, penalty, short });
+      const y = ofYear[ofYear.length - 1]!;
+      y.calls++;
+      y.room = room;
+      y.penalty = penalty;
+      y.short = short;
+      return converged;
+    },
+  };
+  ps = createPathState(run, hooks, { ...TAX_FUNCTIONS, socialSecurityYear: fixedSocialSecurity(ss) });
+  const detail = createPathDetail(run);
+  simulatePath(ps, 0, detail);
+  if (ps.wn[WN.CONVERSION_FILL_SHORT]! > 0) sweep.stopped++;
+  for (const y of ofYear) {
+    const v = (slot: number) => detail.year[y.t * YR_REC + slot]!;
+    const s = (slot: number) => detail.spending[y.t * SP_REC + slot]!;
+    const where = `household ${h}, plan year ${y.t}`;
+    sweep.years++;
+    if (y.calls > 2) {
+      sweep.tried++;
+      sweep.passes.push(y.calls - 1);
+    }
+    for (let a = 0; a < run.accountCount; a++) {
+      if (!(detail.account[(y.t * run.accountCount + a) * AC_REC + AC.AVAILABLE]! >= 0)) sweep.failures.push(`${where}: account ${a} below 0`);
+    }
+    if (v(YR.CONVERSIONS) > 0) {
+      sweep.converted++;
+      if (y.room0 === null || y.room0 < 0 || y.room === null || y.room < -1e-6) sweep.failures.push(`${where}: room ${y.room0} without, ${y.room} with ${v(YR.CONVERSIONS)}`);
+      if (y.penalty > y.penalty0 + CASH_TOL) sweep.failures.push(`${where}: penalties ${y.penalty0}, then ${y.penalty}`);
+      if (y.short || y.short0) sweep.failures.push(`${where}: short with ${v(YR.CONVERSIONS)} converted`);
+    }
+    if (v(YR.PHASE) === 1 && (v(YR.FLAGS) & YEAR_FLAG.UNPAID_TAX) === 0) {
+      const sources = v(YR.CASH_INCOME) + v(YR.RMD_TOTAL) + v(YR.WITHDRAWAL_TOTAL);
+      const uses = v(YR.TAX) - v(YR.TAX_BASELINE) + v(YR.OTHER_CHARGES) - v(YR.CHARGES_BASELINE) + v(YR.EMPLOYEE) + v(YR.PAYROLL) + s(SP.FUNDED) + s(SP.SURPLUS) + v(YR.PRE_START_CASH);
+      if (!(Math.abs(sources - uses) <= CASH_TOL)) sweep.identityFailures.push(`${where}: sources ${sources} against uses ${uses}`);
+    }
+  }
+}
+
+let sweptFills: FillSweep | null = null;
+/** 2,000 household-years with every charge on and a fill. */
+function theFillSweep(): FillSweep {
+  if (sweptFills === null) {
+    const sweep: FillSweep = { years: 0, tried: 0, converted: 0, stopped: 0, failures: [], passes: [], identityFailures: [] };
+    for (let h = 0; sweep.years < 2000; h++) runConverting(h, sweep);
+    sweptFills = sweep;
+  }
+  return sweptFills;
+}
+
 let swept: Sweep | null = null;
 /** The sweep, run once for the suite: households until 5,000 household-years, the first 1,000 years with something to take probed for WD-20. */
 function theSweep(): Sweep {
@@ -433,5 +560,15 @@ describe("WD-19 to WD-21 on seeded random household-years (real tax function)", 
     expect(sweep.charged).toBeGreaterThan(1000);
     expect(sweep.identityRows).toBeGreaterThanOrEqual(1000);
     expect(sweep.identityFailures).toEqual([]);
+  });
+
+  it("a fill never ends above a ceiling that the year without a conversion kept, adds no penalty, converts nothing in a short year and leaves no account below 0: 2,000 household-years, every charge on", () => {
+    const sweep = theFillSweep();
+    expect(sweep.years).toBeGreaterThanOrEqual(2000);
+    expect(sweep.converted).toBeGreaterThan(500);
+    expect(sweep.failures).toEqual([]);
+    expect(sweep.identityFailures).toEqual([]);
+    // At most: the year without, six amounts, and the best of them again.
+    expect(Math.max(...sweep.passes)).toBeLessThanOrEqual(8);
   });
 });
