@@ -301,11 +301,6 @@ export function holdingLineLabel(a: Pick<HoldingAccountView, "kind" | "inferred"
   }
 }
 
-/** The "Securities" figure: `holdingsCents` holds the reported cash too, which the "Cash" figure beside it shows. */
-export function securitiesStatCents(holdingsCents: string, cashCents: string): string {
-  return (BigInt(holdingsCents) - BigInt(cashCents)).toString();
-}
-
 /**
  * The Holdings Cash stat: the cash row's whole value (reported plus inferred), and beside it what
  * is reported and what is inferred ("$270.00 reported · + $1,432.00 inferred (not in the positions
