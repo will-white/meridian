@@ -8,6 +8,8 @@ Phase 3 (investments) is built: securities and daily prices behind a provider in
 
 Phase 2 (spending plan) is built: category groups, a virtualized multi-month plan grid with rollovers and plan-from-average, savings goals, recurring detection with suggestions and alerts, a subscriptions page, a cash-flow projection with what-ifs, and a dashboard. See `docs/phase-2-plan.md` for the binding decisions and `docs/design/phase-2/` for the area designs.
 
+Phase 4 (retirement planner v1) is built: a plan prefilled from your accounts, holdings and spending, scenarios, Monte Carlo and historical runs with federal tax, Social Security and required withdrawals, a year-by-year table for any percentile, and a dashboard card. See [Retirement planner](#retirement-planner) below, `docs/phase-4-gate.md` for how it was checked and which figures you should confirm, and `docs/phase-4-plan.md` for the decisions. State tax, Medicare surcharges, ACA subsidies and the optimizers are Phase 5.
+
 ## Quick start (development)
 
 ```bash
@@ -89,6 +91,29 @@ The worker syncs each SimpleFIN connection every 6 hours (`SYNC_INTERVAL_HOURS`)
 - **Account types, manual accounts and payees.** The feed has no account type, so the app guesses one from the account's name ("Joint Checking" is a checking account); correct it on the Accounts page, along with the Budget box. Houses, vehicles and loans you add by hand start off budget, so they stay out of the cash-flow projection; a card or a loan takes the amount owed, and **update balance** records a new value on any date. The cash flow starts a manual account from that balance plus the rows imported after its date, and says how old each starting balance is. Changing a hand-entered account between a card or loan and any other type keeps the amount you typed (a car loan added as Checking with 15,000 owes 15,000 as a Loan); a change that would leave a loan above zero is not made, and the page says what to record first. On the Payees page, merge the names one merchant appears under and rename a payee: the old names stay aliases, so the next import and the rules written on them still find it. A rule that marks rows as **not a transfer** keeps them out of the automatic pairing, and running it undoes a pair it rules out; deleting the rule or switching it off lets those rows pair again. No rule changes what you decided by hand about a transfer: a pair you made, a row you marked as a transfer or as not one. The Rules page edits every condition and action and keeps a history that can be reverted, a deleted rule included; a rule saved before a check existed that cannot run as written (a pattern with look-ahead, which this app's pattern engine does not run) is marked **needs an edit** with the reason; **History** on the Plan page does the same for planned amounts, categories, goals, recurring items and settings (Undo puts a fill-right or an edit back).
 - **Which servers.** The worker only calls the SimpleFIN Bridge's hosts (`SIMPLEFIN_ALLOWED_HOSTS`, default `bridge.simplefin.org` and `beta-bridge.simplefin.org`); a setup token for any other host is refused before any request. If you run your own SimpleFIN server, list its host there. Responses larger than `SIMPLEFIN_MAX_RESPONSE_MB` (50) are not read.
 
+## Retirement planner
+
+Results are estimates, not advice. Several Social Security rules could not be checked against SSA's own pages; `docs/phase-4-gate.md` lists them.
+
+1. **Profile** (Retirement > Profile). Six steps: People, Accounts, Income, Social Security, Spending, Savings. Account balances, allocations, twelve months of spending and your contributions are filled in from the ledger; you type birth months and years, retirement ages, pensions and the monthly benefits on your Social Security statements. When balances have moved, the page offers to refresh them and shows what changes first.
+2. **Scenarios**. Each scenario is the profile with changes ("retire at 62"), plus its own run settings: the return model (resampled history, a random market, or every historical start year), the number of paths, the spending rule, the withdrawal order, the tax rules and the seed. One scenario is the default.
+3. **Run**. The worker simulates; the page shows progress and can cancel. Asking for a run with nothing changed returns the finished one.
+4. **Results**. The success rate, the range of outcomes by year, and a table of every year at a percentile you choose. Open a year for its income, tax and withdrawals, or download the table as CSV. Amounts are in today's dollars or in the dollars of each year.
+5. **History** lists past runs. Pin the ones to keep and add a note.
+6. **Rules** shows the tax tables, limits and Social Security rules used, how well each is confirmed, and what is not modelled.
+
+The dashboard card shows the default scenario's newest finished run, and says when the plan or a balance has changed since. Viewers can read every page and change nothing.
+
+Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up -d`):
+
+| Setting | Default | What |
+| --- | --- | --- |
+| `RETIREMENT_THREADS` | `auto` | Threads for one run. `auto` is one less than the processors, at most 8. A number from 1 to 64 is used as given; `inline` uses the job's own thread. Results do not depend on it. |
+| `RETIREMENT_RUN_MAX_MS` | `900000` | A run is stopped after this many milliseconds (15 minutes); at most 1800000. |
+| `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
+
+Other jobs, such as a bank sync, wait while a run goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB.
+
 ## Commands
 
 | Command | What |
@@ -159,9 +184,10 @@ The base images are exact releases, `postgres:16.15-alpine` and `node:22.23.4-al
 | --- | --- |
 | `apps/web` | React + Vite UI (PWA) |
 | `apps/api` | Fastify API; serves the built UI in production |
-| `apps/worker` | SimpleFIN sync, job runner, scheduler, recurring detection, nightly month close, price fetch and valuation jobs; later simulations |
+| `apps/worker` | SimpleFIN sync, job runner, scheduler, recurring detection, nightly month close, price fetch and valuation jobs, retirement simulations |
 | `packages/db` | Drizzle schema, migrations, data services |
 | `packages/shared` | Zod contracts and the pure engines (payee normalization, rules, transfers, CSV, schedules, plan math, recurring detection, cash flow, lots and cost basis, valuation, performance) |
+| `packages/retirement` | The retirement engine: simulation, federal tax, required withdrawals, Social Security, its data files and reference cases |
 | `deploy/` | Compose, Caddy, backup and restore scripts |
 
 Design spec and build phases: see `CLAUDE.md`.

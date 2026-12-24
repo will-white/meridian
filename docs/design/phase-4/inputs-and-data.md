@@ -222,6 +222,8 @@ drizzle-orm 0.38 has no built-in `bytea`; `schema/retirement.ts` declares `custo
 
 With 20 kept runs that is about 6 MB per scenario. The implementer measures the fixture run once (`pg_column_size`) and records the real figure here; nothing depends on the estimate.
 
+**Measured 2026-12-24** (step 31; Postgres 16.16, the fixture household, 10,000 bootstrap paths, engine 1.0.1, `pg_column_size` of the columns, so after compression): `input` 4,940 bytes, `summary` 1,441, `fan` 4,685 (the whole `sim_run` row 11,616); `sim_run_series` 106,069 (260,000 raw, four series); `sim_run_path` 141,158 for the seven tables (747,776 as text). **258,843 bytes per run, about 0.26 MB**; 20 kept runs about 5 MB per scenario before indexes and page overhead. At 100,000 paths a run is 1,210,563 bytes. The measured run had no failed path; failures add at most 20,000 bytes of depletion years.
+
 ### 2.8 Data files
 
 This area ships none. It records the data manifest version on every run (`input.data.version`, `sim_run.data_version`) and consumes three functions the tax area builds from its data files (section 9).

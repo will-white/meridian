@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 // HC-D1 (the inputs design's cases 7 and 11, the resolver of build step 23) runs here from shared's
 // `resolve.test.ts`, with case 6 (the contribution aggregation the fixture's baseline rests on); the
 // resolver against this engine is `plannerEnv.test.ts`. The rest of the gate is not in this package:
-// `apps/api/src/retirementGate.test.ts` (step 31, after Stage B).
+// `apps/api/src/retirementGate.test.ts` (step 31). docs/phase-4-gate.md tells how it was met.
 
 // Part A: tax, RMD, Social Security, limits, payroll, yields (tax-rmd-ss §7; HC-T, HC-R, HC-S).
 import "./tax/compile.test.js";
@@ -106,31 +106,51 @@ function importedSuites(): URL[] {
   });
 }
 
-/** The first argument of every `describe`, `it` and `test` call (`.each`, `.skip`, `.todo` … included), as text. */
-function caseNames(source: string, fileName: string): string[] {
+interface Case {
+  readonly name: string;
+  /** Every number the test's body holds, as a value: `15340.0`, `709600n` and `"4000000"` alike. */
+  readonly numbers: ReadonlySet<number>;
+}
+
+/**
+ * Every `it` and `test` call that runs unconditionally (`.each` included; `.skip`, `.skipIf`, `.runIf` and `.todo`, on
+ * the test or on a `describe` around it, are left out), with its name as text and the numbers in its body.
+ */
+function runningCases(source: string, fileName: string): Case[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const names: string[] = [];
-  const isRunner = (e: ts.Expression): boolean => {
-    if (ts.isIdentifier(e)) return e.text === "it" || e.text === "describe" || e.text === "test";
-    if (ts.isPropertyAccessExpression(e)) return isRunner(e.expression);
-    if (ts.isCallExpression(e)) return isRunner(e.expression); // describe.each([...])("name", …)
-    return false;
+  const cases: Case[] = [];
+  /** `it.each([...])` → { root: "it", mods: ["each"] }; undefined for any other callee. */
+  const runnerOf = (e: ts.Expression): { root: string; mods: string[] } | undefined => {
+    if (ts.isIdentifier(e)) return ["it", "test", "describe"].includes(e.text) ? { root: e.text, mods: [] } : undefined;
+    if (ts.isCallExpression(e)) return runnerOf(e.expression);
+    if (!ts.isPropertyAccessExpression(e)) return undefined;
+    const inner = runnerOf(e.expression);
+    return inner && { root: inner.root, mods: [...inner.mods, e.name.text] };
   };
   const textOf = (e: ts.Expression): string | undefined => {
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
     if (ts.isTemplateExpression(e)) return [e.head.text, ...e.templateSpans.map((s) => s.literal.text)].join(" ");
     return undefined;
   };
+  const numbersIn = (node: ts.Node, out: Set<number>): Set<number> => {
+    if (ts.isNumericLiteral(node)) out.add(Number(node.text));
+    else if (ts.isBigIntLiteral(node)) out.add(Number(node.text.replace(/n$/, "")));
+    else if (ts.isStringLiteral(node) && /^\d+(\.\d+)?$/.test(node.text)) out.add(Number(node.text));
+    ts.forEachChild(node, (child) => void numbersIn(child, out));
+    return out;
+  };
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && isRunner(node.expression)) {
-      const first = node.arguments[0];
+    const runner = ts.isCallExpression(node) ? runnerOf(node.expression) : undefined;
+    if (runner?.mods.some((m) => ["skip", "skipIf", "runIf", "todo"].includes(m))) return;
+    if (runner && runner.root !== "describe" && ts.isCallExpression(node)) {
+      const [first, ...rest] = node.arguments;
       const name = first === undefined ? undefined : textOf(first);
-      if (name !== undefined) names.push(name);
+      if (name !== undefined) cases.push({ name, numbers: rest.reduce((set, arg) => numbersIn(arg, set), new Set<number>()) });
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return names;
+  return cases;
 }
 
 const range = (prefix: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${from + i}`);
@@ -155,21 +175,90 @@ const REQUIRED = [
   "HC-D1",
 ];
 
+/**
+ * §7.5's "Expected" column: the figures that a running test named for the case must assert. HC-T15 and HC-S3
+ * hold the values re-derived in `reference/sheets/hand-cases.md` (plan decision 10); HC-S2's 1,500 and
+ * the claim factors are whole dollars as SSA pays them. HC-E1 is T19's ending wealth and the 1966
+ * path's first year and shortfall in cents; HC-E3's results are compared, not stated, so only its
+ * success count is here (the thread counts have their own check below).
+ */
+const FIGURES: Record<string, readonly number[]> = {
+  "HC-T1": [117800, 15340],
+  "HC-T2": [43900, 5020],
+  "HC-T3": [47800, 5240, 51100, 8900, 1335, 6575],
+  "HC-T4": [26340, 15000, 1900, 43240],
+  "HC-T5": [11100, 3500, 25500],
+  "HC-T6": [18150, 4500, 77350, 11729],
+  "HC-T7": [7200, 147300, 21830],
+  "HC-T8": [36600, 12000, 43400, 4696],
+  "HC-T9": [20400, 75400, 5976, 51274, 36274, 4104.88, 13176, 1824, 273.6, 4378.48],
+  "HC-T10": [266800, 216800, 36779, 7500, 1900, 46179],
+  "HC-T11": [566800, 133893, 66800, 133200, 36660, 7600, 178153],
+  "HC-T12": [33200, 40600, 4600, 460],
+  "HC-T13": [63400, 7096],
+  "HC-T14": [211400, 35932, 768700, 206583.5, 640600, 192979.25, 104050, 11974, 793650, 213290.5, 661375, 199237.75],
+  "HC-T15": [37400],
+  "HC-T16": [1673.75, 2000, 3752, 5000, 8752],
+  "HC-R1": [4065.04],
+  "HC-R2": [18867.92, 12376.24, 15625, 25000],
+  "HC-R3": [2024, 2031, 2032, 2035, 2036],
+  "HC-S1": [2100, 2400, 2600, 3000, 3720],
+  "HC-S2": [1500, 650],
+  "HC-S3": [36540, 37812],
+  T19: [58561359],
+  "HC-E1": [1468668, 92609712],
+  T34: [29267.56, 7527.72, 1019977.21],
+  T41: [1848],
+  "HC-D1": [4000000, 2400000],
+};
+
+const named = (id: string) => {
+  const word = new RegExp(`(^|[^A-Za-z0-9-])${id.replace(/-/g, "\\-")}(?![0-9])`);
+  return (c: Case) => word.test(c.name);
+};
+
 describe("the gate covers strategies-outputs-web §7.5", () => {
-  it("every required case id names a test in a suite this file runs", () => {
-    const names = importedSuites().flatMap((url) => caseNames(readFileSync(url, "utf8"), url.pathname));
-    const missing = REQUIRED.filter((id) => {
-      const word = new RegExp(`(^|[^A-Za-z0-9-])${id.replace(/-/g, "\\-")}(?![0-9])`);
-      return !names.some((n) => word.test(n));
+  const cases = importedSuites().flatMap((url) => runningCases(readFileSync(url, "utf8"), url.pathname));
+
+  it("every required case id names a test this file runs (a skipped test does not count)", () => {
+    expect(REQUIRED.filter((id) => !cases.some(named(id)))).toEqual([]);
+  });
+
+  it("the tests of each hand case hold every figure of §7.5's expected column", () => {
+    const missing = Object.entries(FIGURES).flatMap(([id, figures]) => {
+      const own = cases.filter(named(id));
+      return figures.filter((f) => !own.some((c) => c.numbers.has(f))).map((f) => `${id}: ${f}`);
     });
     expect(missing).toEqual([]);
+    // Every tax, RMD and Social Security case has its figures listed.
+    expect(REQUIRED.filter((id) => id.startsWith("HC-") && FIGURES[id] === undefined)).toEqual([]);
+  });
+
+  it("the reader leaves out tests that do not run and keeps the numbers of those that do", () => {
+    const source = [
+      'it("A1 runs", () => { near(x, 15340.0); expect(y).toBe(709600n); expect(z).toBe("4000000"); });',
+      'it.each([[1]])("A2 %s", () => {});',
+      'it.skip("A3", () => {});',
+      'it.todo("A4");',
+      'it.skipIf(cond)("A5", () => {});',
+      'describe.skip("group", () => { it("A6", () => {}); });',
+    ].join("\n");
+    const read = runningCases(source, "sample.ts");
+    expect(read.map((c) => c.name)).toEqual(["A1 runs", "A2 %s"]);
+    expect([...read[0]!.numbers]).toEqual([15340, 709600, 4000000]);
+  });
+
+  it("HC-E3: the golden run is compared on pools of 1 and 4 threads (T41 (d))", () => {
+    const golden = readFileSync(new URL("./node/golden.test.ts", SELF), "utf8");
+    const counts = /for \(const threads of \[([\d, ]+)\]\) \{\n\s+it\(`T41 \(d\)/.exec(golden)?.[1]?.split(",").map(Number);
+    expect(counts).toEqual(expect.arrayContaining([1, 4]));
   });
 
   it("HC-D1 is the resolver's cases 7 (spending resolution) and 11 (full resolution of the fixture), both run here", () => {
     const names = importedSuites()
       .filter((url) => url.pathname.endsWith("/retirement/resolve.test.ts"))
-      .flatMap((url) => caseNames(readFileSync(url, "utf8"), url.pathname));
-    for (const n of [7, 11]) expect(names.some((name) => name.startsWith(`${n} HC-D1 `)), `case ${n}`).toBe(true);
+      .flatMap((url) => runningCases(readFileSync(url, "utf8"), url.pathname));
+    for (const n of [7, 11]) expect(names.some((c) => c.name.startsWith(`${n} HC-D1 `)), `case ${n}`).toBe(true);
   });
 
   it("every imported suite exists, and both halves of R1 to R4's three-way agreement are imported", () => {
