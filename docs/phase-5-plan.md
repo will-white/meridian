@@ -79,6 +79,12 @@ Owns `packages/shared/**`, `packages/db/**`, `apps/api/**`, `apps/worker/**`, `p
 
 Between B1 and A3 the settings can name charges the engine does not compute. That is truthful in the results (`charges` is absent, which means not modelled), and no form offers the new settings before lane C's C4.
 
+**B2, the resolver (2026-12-24).** `resolvePlan` raises the warnings of `charges.md` §9.4 and `conversions_both`, the error `state_rule_set_unknown`, starts Medicare at retirement for `at_retirement`, and adds a Roth account of 0 for each person with a pre-tax account and none of their own when the settings convert by a rule.
+
+- *Narrower than the table of §9.4.* The marketplace warnings look only at people with months between retirement and Medicare, and only while `charges.aca` is not `off`: with it off no premium is charged, so nothing is missing or counted twice, and `healthcare_zero` is raised in spite of a quote. `prior_magi_missing` comes once per missing return.
+- *A rule replaces the profile's list unread*: an error in the list (a conversion in the past, two in one year) does not block a plan that does not use it.
+- *Every Colorado plan* on the default rule set now carries `state_schedule_disputed`. The fixture plans of `shared` and `db` have three more warnings; no other expected value changed.
+
 ### Lane C: independent calculator, then web
 
 Owns `packages/retirement/reference/**`, `src/reference.test.ts`, `src/referenceKit.ts`, `src/testing/referenceScenarios.ts` (after B1), and `apps/web/**`.
