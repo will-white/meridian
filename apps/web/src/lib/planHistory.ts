@@ -93,6 +93,7 @@ const FIELD_LABELS: Record<string, string> = {
   rolloverFromMonth: "rollover from",
   groupId: "group",
   categoryId: "category",
+  payeeDefaultCategoryId: "payee's default category",
   accountId: "account",
   transferAccountId: "transfer account",
   monthlyContributionCents: "monthly contribution",

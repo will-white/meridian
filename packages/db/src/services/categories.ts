@@ -307,7 +307,9 @@ export async function patchCategory(tx: DbOrTx, id: string, patch: RestoreCatego
   } else if (rolloverFromMonth === null && !opts.exact) {
     rolloverFromMonth = monthKey(ctx.today);
   }
-  if (rolloverFromMonth !== null) {
+  // Only a start month being chosen is checked: one from before the plan's start moved later stands (the
+  // engine clamps it), and refuses neither another edit of the category nor an undo.
+  if (rolloverFromMonth !== null && rolloverFromMonth !== existing.rolloverFromMonth && !opts.exact) {
     const setting = await getHouseholdSetting(tx, ctx.today);
     if (rolloverFromMonth < setting.planStartMonth) throw new PlanError(400, "before_plan_start", `rolloverFromMonth is before the plan start month ${setting.planStartMonth}`);
   }

@@ -224,6 +224,93 @@ describe.skipIf(!TEST_DATABASE_URL)("undoing a change from the plan's history (b
     expect(await undo(randomUUID())).toMatchObject({ status: 404, code: "not_found" });
   });
 
+  // ---- Final check of the audit (docs/audit/phases-1-3/b9-…, "Final check") ----
+
+  it("undoing one value of a cell leaves its other values as they are now", async () => {
+    const cell = { month: "2026-11", categoryId: C.fuel };
+    const row = async () => (await t.db.db.select().from(monthPlan).where(and(eq(monthPlan.categoryId, C.fuel), eq(monthPlan.month, "2026-11"))))[0];
+    const put = (edit: Json) => send("PUT", "/plan/cells", { edits: [{ ...cell, ...edit }], today: TODAY });
+    await put({ plannedCents: "10000" });
+    await put({ note: "road trip" });
+    const note = await latest();
+    await put({ plannedCents: "20000" });
+    // The note goes; the 200.00 planned after it stays, and nothing about the note changed since, so nothing is asked.
+    expect(await undo(note)).toMatchObject({ status: 200, undone: 1 });
+    expect(await row()).toMatchObject({ plannedCents: 20000n, plannedSource: "manual", note: null });
+    // The amount and where it came from are one value: 200.00 typed over by an average of 300.00 is a change since.
+    await put({ plannedCents: "20000", source: "average" });
+    const source = await latest();
+    await put({ plannedCents: "30000", source: "average" });
+    expect(await undo(source)).toMatchObject({ status: 409, code: "changed_since" });
+    // A cell that was emptied and filled again since: the emptying is not "already undone".
+    await put({ plannedCents: null });
+    const emptied = await latest();
+    await put({ plannedCents: "5000" });
+    expect(await undo(emptied)).toMatchObject({ status: 409, code: "changed_since" });
+    expect(await undo(emptied, { force: true })).toMatchObject({ status: 200 });
+    expect(await row()).toMatchObject({ plannedCents: 30000n, plannedSource: "average" });
+  });
+
+  it("a frozen value comes back with the charges its freeze counted, so a late one is still added", async () => {
+    // Netflix, September: frozen at 15.49 with its one charge counted.
+    const [charge] = await t.db.db.select({ id: transaction.id }).from(transaction).where(eq(transaction.recurringId, S.recurring.netflix)).limit(1);
+    await t.db.db.insert(monthPlan).values({ categoryId: C.netflix, month: "2026-09", plannedCents: 1549n, plannedSource: "recurring", frozenChargeIds: [charge!.id] });
+    const before = await planState();
+    await send("PUT", "/plan/cells", { edits: [{ month: "2026-09", categoryId: C.netflix, plannedCents: "1700" }], today: TODAY });
+    expect(await undo(await latest())).toMatchObject({ status: 200, undone: 1 });
+    expect(await planState()).toEqual(before);
+  });
+
+  it("undoing the undo of a deleted group asks nothing: its categories are part of the same change", async () => {
+    await send("DELETE", `/category-groups/${S.groups.everyday}`);
+    const after = await planState();
+    const first = await undo(await latest());
+    expect(first).toMatchObject({ status: 200, undone: 5 });
+    expect(await undo(first.batchId!)).toMatchObject({ status: 200, undone: 5 });
+    expect(await planState()).toEqual(after);
+    // A category put into a created group later is a reason to ask.
+    const group = await send("POST", "/category-groups", { name: "Fun", bucket: "spending" });
+    const created = await latest();
+    await send("PATCH", `/categories/${C.fuel}`, { groupId: group["id"] });
+    expect(await undo(created)).toMatchObject({ status: 409, code: "changed_since" });
+  });
+
+  it("the default category a confirm gave the payee goes with the undo, unless someone set another since", async () => {
+    await send("PATCH", `/recurring/${S.recurring.spotify}`, { categoryId: C.music });
+    const [item] = await t.db.db.select().from(recurring).where(eq(recurring.id, S.recurring.spotify));
+    const mine = async () => (await planState()).payees.find((p) => p.id === item!.payeeId)!.category;
+    await t.db.db.update(payee).set({ defaultCategoryId: null }).where(eq(payee.id, item!.payeeId));
+    await send("PATCH", `/recurring/${S.recurring.spotify}`, { status: "active" });
+    expect(await mine()).toBe(C.music);
+    const first = await undo(await latest());
+    expect([first.status, await mine()]).toEqual([200, null]);
+    const again = await undo(first.batchId!);
+    expect([again.status, await mine()]).toEqual([200, C.music]);
+    await t.db.db.update(payee).set({ defaultCategoryId: C.shopping }).where(eq(payee.id, item!.payeeId));
+    expect(await undo(again.batchId!)).toMatchObject({ status: 200 });
+    expect(await mine()).toBe(C.shopping);
+  });
+
+  it("a plan start moved later stands in the way of neither a rename nor an undo", async () => {
+    // Dining carries its surplus from 2026-09, and has a value typed there. The plan now starts in October.
+    await send("PATCH", `/categories/${C.dining}`, { rolloverMode: "none" });
+    const off = await latest();
+    const id = await newCategory("Brief");
+    await send("PUT", "/plan/cells", { edits: [{ month: "2026-09", categoryId: id, plannedCents: "700" }], today: TODAY });
+    const whole = await planState();
+    await send("PATCH", "/settings", { planStartMonth: "2026-10" });
+    await send("DELETE", `/categories/${id}`);
+    expect(await undo(await latest())).toMatchObject({ status: 200, undone: 2 });
+    expect((await planState()).cells).toEqual(whole.cells);
+    expect(await undo(off)).toMatchObject({ status: 200 });
+    expect((await planState()).categories.find((c) => c["id"] === C.dining)).toMatchObject({ rolloverMode: "surplus", rolloverFromMonth: "2026-09" });
+    // An ordinary edit that leaves the rollover alone is not refused either.
+    await send("PATCH", `/categories/${C.dining}`, { name: "Eating out" });
+    await send("PATCH", `/categories/${C.dining}`, { groupId: null });
+    const refused = await t.call({ method: "PATCH", url: `/api/categories/${C.dining}`, payload: { rolloverFromMonth: "2026-08" } });
+    expect([refused.statusCode, (refused.json() as Json)["code"]]).toEqual([400, "before_plan_start"]);
+  });
+
   it("a page of the history never ends inside a change", async () => {
     await send("PUT", "/plan/cells", { edits: ["2026-11", "2026-12", "2027-01", "2027-02"].map((month) => ({ month, categoryId: C.fuel, plannedCents: "1000" })), today: TODAY });
     const fill = await latest();

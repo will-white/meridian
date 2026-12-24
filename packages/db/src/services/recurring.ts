@@ -861,22 +861,25 @@ export interface StatusOptions {
  * missed clock at the last charge, resolves the new_recurring alert and fills the payee's
  * default category; suggested → dismissed keeps the links so the series stays dismissed;
  * paused/cancelled/dismissed → active start the missed clock today; cancel clears
- * next_due_date. Same status is a no-op; anything else is 400 `invalid_transition`.
+ * next_due_date. Same status is a no-op; anything else is 400 `invalid_transition`. Returns the
+ * category the payee got as its default, or null when it kept what it had.
  */
-export async function setRecurringStatus(tx: DbOrTx, id: string, status: RecurringStatus, opts: StatusOptions): Promise<void> {
+export async function setRecurringStatus(tx: DbOrTx, id: string, status: RecurringStatus, opts: StatusOptions): Promise<string | null> {
   const row = await loadRow(tx, id);
-  if (row.status === status) return;
+  if (row.status === status) return null;
   if (!TRANSITIONS[row.status].includes(status)) {
     throw new RecurringError(400, "invalid_transition", `A ${row.status} item cannot become ${status}`);
   }
   const { today, now } = opts;
   const set: RecurringPatch = { status, statusReason: null, statusChangedAt: now, updatedAt: now };
+  let payeeDefault: string | null = null;
   if (status === "active") {
     if (!row.categoryId) throw new RecurringError(400, "category_required", "Pick a category before activating");
     if (!row.accountId) throw new RecurringError(400, "account_required", "Pick the account it is charged to before activating");
     set.consecutiveMissed = 0;
     set.missedFromDate = row.status === "suggested" ? (row.lastChargeDate ?? today) : today;
-    await tx.update(payee).set({ defaultCategoryId: row.categoryId }).where(and(eq(payee.id, row.payeeId), isNull(payee.defaultCategoryId)));
+    const filled = await tx.update(payee).set({ defaultCategoryId: row.categoryId }).where(and(eq(payee.id, row.payeeId), isNull(payee.defaultCategoryId))).returning({ id: payee.id });
+    if (filled.length > 0) payeeDefault = row.categoryId;
   }
   if (row.status === "suggested" || (status === "active" && row.status === "dismissed")) await resolveAlerts(tx, id, "new_recurring", now);
   if (status === "cancelled") {
@@ -887,8 +890,14 @@ export async function setRecurringStatus(tx: DbOrTx, id: string, status: Recurri
   await refreshRecurringItem(tx, id, today, now);
   if (opts.audit) {
     const after = await loadRow(tx, id);
-    await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: recurringAuditJson(after) });
+    await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: withPayeeDefault(recurringAuditJson(after), payeeDefault) });
   }
+  return payeeDefault;
+}
+
+/** An audit state of a recurring item with the default category its payee has through it, so an undo takes that along. */
+function withPayeeDefault<T extends object>(state: T, categoryId: string | null): T & { payeeDefaultCategoryId?: string } {
+  return categoryId === null ? state : { ...state, payeeDefaultCategoryId: categoryId };
 }
 
 // ---- Manual items and edits ----
@@ -1108,11 +1117,12 @@ export async function updateRecurring(tx: DbOrTx, id: string, patch: UpdateRecur
     set.updatedAt = now;
     await tx.update(recurring).set(set).where(eq(recurring.id, id));
   }
-  if (patch.status !== undefined && patch.status !== row.status) await setRecurringStatus(tx, id, patch.status, { today, now });
+  let payeeDefault: string | null = null;
+  if (patch.status !== undefined && patch.status !== row.status) payeeDefault = await setRecurringStatus(tx, id, patch.status, { today, now });
   else await refreshRecurringItem(tx, id, today, now);
   if (opts.audit) {
     const after = await loadRow(tx, id);
-    await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: recurringAuditJson(after) });
+    await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: withPayeeDefault(recurringAuditJson(after), payeeDefault) });
   }
 }
 
@@ -1145,8 +1155,18 @@ async function assertRestorable(tx: DbOrTx, row: Pick<StoredRecurring, "status" 
  * Put columns of an item back as an audit entry recorded them (an undo): the locks, the status and
  * its reason included, whatever the transition. An item that is active again starts its missed clock
  * today, as a resume does. What the locks leave to the charges is then derived from them again.
+ * `payeeDefault` is the default category the change gave the item's payee (`from`, taken away
+ * while the payee still has it) or an undo took from it (`to`, given back while it has none).
  */
-export async function restoreRecurringFields(tx: DbOrTx, id: string, fields: Partial<RecurringSnapshot>, today: IsoDate, now: Date, audit: AuditContext): Promise<void> {
+export async function restoreRecurringFields(
+  tx: DbOrTx,
+  id: string,
+  fields: Partial<RecurringSnapshot>,
+  payeeDefault: { from: string | null; to: string | null },
+  today: IsoDate,
+  now: Date,
+  audit: AuditContext,
+): Promise<void> {
   const row = await loadRow(tx, id);
   await assertRestorable(tx, { ...row, ...fields });
   const set: RecurringPatch = { ...fields, updatedAt: now };
@@ -1156,8 +1176,25 @@ export async function restoreRecurringFields(tx: DbOrTx, id: string, fields: Par
     if (fields.status === "active") set.missedFromDate = today;
   }
   await tx.update(recurring).set(set).where(eq(recurring.id, id));
+  const { from, to } = payeeDefault;
+  if (to !== null) await assertCategory(tx, to);
+  const moved =
+    from === to
+      ? []
+      : await tx
+          .update(payee)
+          .set({ defaultCategoryId: to })
+          .where(and(eq(payee.id, row.payeeId), from === null ? isNull(payee.defaultCategoryId) : eq(payee.defaultCategoryId, from)))
+          .returning({ id: payee.id });
   await refreshRecurringItem(tx, id, today, now);
-  await writeAudit(tx, { ...audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: recurringAuditJson(await loadRow(tx, id)) });
+  await writeAudit(tx, {
+    ...audit,
+    entity: "recurring",
+    entityId: id,
+    action: "update",
+    before: withPayeeDefault(recurringAuditJson(row), moved.length > 0 ? from : null),
+    after: withPayeeDefault(recurringAuditJson(await loadRow(tx, id)), moved.length > 0 ? to : null),
+  });
 }
 
 /**

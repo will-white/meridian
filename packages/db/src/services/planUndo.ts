@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { changeStanding, netChanges, parseCellEntityId, PLAN_HISTORY_ENTITIES, type AuditEntity, type AuditState, type IsoDate, type NetChange } from "@meridian/shared";
+import { changedFields, changeStanding, netChanges, parseCellEntityId, PLAN_HISTORY_ENTITIES, type AuditEntity, type AuditState, type IsoDate, type NetChange } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
 import { account, auditLog, category, categoryGroup, householdSetting, monthPlan, recurring, savingsGoal } from "../schema/index.js";
 import { PlanError, type AuditContext } from "./audit.js";
@@ -94,19 +94,32 @@ const nameOf = (c: NetChange): string => {
   return typeof name === "string" ? `"${name}"` : "This item";
 };
 
-/** The edit that puts a plan cell back whole: every column of its `before`, or none when the batch created it. */
+type CellAudit = ReturnType<typeof planCellAuditJson>;
+const EMPTY_CELL: CellAudit = planCellAuditJson({ plannedCents: null, plannedSource: null, rolloverMode: null, carriedInOverrideCents: null, note: null });
+/** A planned value, where it came from and the charges it counts are one value: they are compared and put back together. */
+const PLANNED_FIELDS = ["plannedCents", "source", "frozenChargeIds"];
+
+/** A cell without a row is an empty cell, so what a batch did to one is always a change of some of its values. */
+function cellChange(c: NetChange): NetChange {
+  const before = { ...EMPTY_CELL, ...c.before };
+  const after = { ...EMPTY_CELL, ...c.after };
+  const fields = changedFields(before, after);
+  return { ...c, before, after, fields: fields.some((f) => PLANNED_FIELDS.includes(f)) ? [...new Set([...PLANNED_FIELDS, ...fields])] : fields };
+}
+
+/** The edit that puts back the values of a plan cell its batch changed; the others stay as they are now. */
 function cellEdit(c: NetChange): PlanCellEditInput {
   const cell = parseCellEntityId(c.entityId);
   if (!cell) throw new PlanError(409, "not_undoable", "That entry does not name a plan cell");
-  const b = (c.before ?? {}) as Partial<ReturnType<typeof planCellAuditJson>>;
-  const cents = (v: string | null | undefined) => (v === null || v === undefined ? null : BigInt(v));
+  const b = c.before as CellAudit;
+  const cents = (v: string | null) => (v === null ? null : BigInt(v));
+  const has = (field: string) => c.fields.includes(field);
   return {
     ...cell,
-    plannedCents: cents(b.plannedCents),
-    source: b.source ?? "manual",
-    rolloverMode: b.rolloverMode ?? null,
-    carriedInOverrideCents: cents(b.carriedInOverrideCents),
-    note: b.note ?? null,
+    ...(has("plannedCents") ? { plannedCents: cents(b.plannedCents), source: b.source ?? "manual", frozenChargeIds: b.frozenChargeIds ?? null } : {}),
+    ...(has("rolloverMode") ? { rolloverMode: b.rolloverMode } : {}),
+    ...(has("carriedInOverrideCents") ? { carriedInOverrideCents: cents(b.carriedInOverrideCents) } : {}),
+    ...(has("note") ? { note: b.note } : {}),
   };
 }
 
@@ -138,13 +151,17 @@ async function undoGoal(tx: DbOrTx, c: NetChange, audit: AuditContext): Promise<
   await patchGoal(tx, c.entityId, stored<UpdateGoalInput>(c.before, c.fields), audit);
 }
 
+/** Beside a recurring item's columns: the default category a confirm gave its payee. Its own later change is no reason to ask. */
+const PAYEE_DEFAULT = "payeeDefaultCategoryId";
+
 async function undoRecurring(tx: DbOrTx, c: NetChange, ctx: UndoBatchContext, audit: AuditContext): Promise<void> {
   if (c.before === null) {
     await deleteRecurring(tx, c.entityId, { audit });
     return;
   }
   if (c.after === null) return restoreRecurring(tx, stored<RecurringSnapshot>(c.before, RECURRING_KEYS), idList(c.before, "linkedTransactionIds"), ctx.today, ctx.now, audit);
-  await restoreRecurringFields(tx, c.entityId, stored<Partial<RecurringSnapshot>>(c.before, c.fields), ctx.today, ctx.now, audit);
+  const payeeDefault = (state: AuditState) => (typeof state[PAYEE_DEFAULT] === "string" ? state[PAYEE_DEFAULT] : null);
+  await restoreRecurringFields(tx, c.entityId, stored<Partial<RecurringSnapshot>>(c.before, c.fields), { from: payeeDefault(c.after), to: payeeDefault(c.before) }, ctx.today, ctx.now, audit);
 }
 
 async function undoSetting(tx: DbOrTx, c: NetChange, ctx: UndoBatchContext, audit: AuditContext): Promise<void> {
@@ -173,21 +190,23 @@ export async function undoBatch(db: Db, input: UndoBatchInput, ctx: UndoBatchCon
       .orderBy(asc(auditLog.at), asc(auditLog.id));
     if (rows.length === 0) throw new PlanError(404, "not_found", "That change is not in the plan's history");
     // The query's order, to the microsecond, stands in for a JavaScript date's milliseconds.
-    const net = netChanges(rows.map((r, i) => ({ ...r, at: String(i).padStart(12, "0") })));
+    const net = netChanges(rows.map((r, i) => ({ ...r, at: String(i).padStart(12, "0") }))).map((c) => (c.entity === "month_plan" ? cellChange(c) : { ...c, fields: c.fields.filter((f) => f !== PAYEE_DEFAULT) }));
+    // The categories this batch moved itself: being in a group it created is no change since.
+    const own = new Set(net.filter((c) => c.entity === "category").map((c) => c.entityId));
 
     const todo: NetChange[] = [];
     let changed = 0;
     for (const c of net) {
-      const current = await currentState(tx, c.entity, c.entityId);
+      const current = (await currentState(tx, c.entity, c.entityId)) ?? (c.entity === "month_plan" ? { ...EMPTY_CELL } : null);
       const standing = changeStanding(c, current);
       if (standing === "undone") continue;
-      if (standing === "changed" && c.before !== null && c.after !== null && current === null && c.entity !== "month_plan") {
+      if (standing === "changed" && c.before !== null && c.after !== null && current === null) {
         throw new PlanError(409, "gone", `${nameOf(c)} no longer exists; undo its deletion first`);
       }
       let since = standing === "changed";
       if (c.entity === "category_group" && c.before === null) {
-        const [member] = await tx.select({ id: category.id }).from(category).where(eq(category.groupId, c.entityId)).limit(1);
-        since ||= member !== undefined;
+        const members = await tx.select({ id: category.id }).from(category).where(eq(category.groupId, c.entityId));
+        since ||= members.some((m) => !own.has(m.id));
       }
       if (since) changed++;
       todo.push(c);
@@ -201,7 +220,7 @@ export async function undoBatch(db: Db, input: UndoBatchInput, ctx: UndoBatchCon
     const removed = new Set(todo.filter((c) => c.entity === "category" && c.before === null).map((c) => c.entityId));
     const cells = todo.filter((c) => c.entity === "month_plan").reverse();
     const early = cells.filter((c) => removed.has(parseCellEntityId(c.entityId)?.categoryId ?? ""));
-    await applyPlanCellEdits(tx, early.map(cellEdit), { ...audit, today: ctx.today });
+    await applyPlanCellEdits(tx, early.map(cellEdit), { ...audit, today: ctx.today }, { exact: true });
     for (const c of todo) {
       if (c.entity === "category") await undoCategory(tx, c, ctx, audit);
       else if (c.entity === "category_group") await undoGroup(tx, c, audit);
@@ -209,7 +228,7 @@ export async function undoBatch(db: Db, input: UndoBatchInput, ctx: UndoBatchCon
       else if (c.entity === "recurring") await undoRecurring(tx, c, ctx, audit);
       else if (c.entity === "household_setting") await undoSetting(tx, c, ctx, audit);
     }
-    await applyPlanCellEdits(tx, cells.filter((c) => !early.includes(c)).map(cellEdit), { ...audit, today: ctx.today });
+    await applyPlanCellEdits(tx, cells.filter((c) => !early.includes(c)).map(cellEdit), { ...audit, today: ctx.today }, { exact: true });
     return { undone: todo.length };
   });
 }

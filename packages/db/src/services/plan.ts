@@ -376,6 +376,8 @@ export interface PlanCellEditInput {
   /** Pins this month's carried-in; null clears it. */
   carriedInOverrideCents?: bigint | null;
   note?: string | null;
+  /** With a `recurring` value an undo puts back: the charges its freeze counted, so close_month goes on where it was. */
+  frozenChargeIds?: string[] | null;
 }
 
 type MonthPlanRow = typeof monthPlan.$inferSelect;
@@ -386,9 +388,10 @@ interface CellState {
   rolloverMode: RolloverMode | null;
   carriedInOverrideCents: bigint | null;
   note: string | null;
+  frozenChargeIds?: string[] | null;
 }
 
-/** Audit shape of a plan cell: the stored columns, cents as strings. */
+/** Audit shape of a plan cell: the stored columns, cents as strings; the charges a frozen value counts only when it has them. */
 export function planCellAuditJson(row: CellState) {
   return {
     plannedCents: row.plannedCents === null ? null : row.plannedCents.toString(),
@@ -396,6 +399,7 @@ export function planCellAuditJson(row: CellState) {
     rolloverMode: row.rolloverMode,
     carriedInOverrideCents: row.carriedInOverrideCents === null ? null : row.carriedInOverrideCents.toString(),
     note: row.note,
+    ...(row.frozenChargeIds ? { frozenChargeIds: row.frozenChargeIds } : {}),
   };
 }
 
@@ -405,9 +409,11 @@ const cellKey = (month: MonthKey, categoryId: string): string => `${month}:${cat
  * Apply plan cell edits inside the caller's transaction, in the caller's audit batch. Per
  * edit: the row is upserted with the patched columns, deleted when every nullable column
  * ends up null, and audited (create/update/delete) only when something changed.
- * Errors: 404 unknown category, 400 `before_plan_start`, 400 `income_no_rollover`.
+ * Errors: 404 unknown category, 400 `before_plan_start`, 400 `income_no_rollover`; the last two
+ * not with `exact` (an undo), which puts back what was stored: the plan's start may have moved
+ * later, or the category to income, over cells it already had.
  */
-export async function applyPlanCellEdits(tx: DbOrTx, edits: readonly PlanCellEditInput[], ctx: AuditContext & { today?: IsoDate }): Promise<{ changed: number }> {
+export async function applyPlanCellEdits(tx: DbOrTx, edits: readonly PlanCellEditInput[], ctx: AuditContext & { today?: IsoDate }, opts: { exact?: boolean } = {}): Promise<{ changed: number }> {
   if (edits.length === 0) return { changed: 0 };
   const setting = await getHouseholdSetting(tx, ctx.today);
   const ids = [...new Set(edits.map((e) => e.categoryId))];
@@ -419,10 +425,10 @@ export async function applyPlanCellEdits(tx: DbOrTx, edits: readonly PlanCellEdi
   for (const edit of edits) {
     const bucket = bucketOf.get(edit.categoryId);
     if (!bucket) throw new PlanError(404, "not_found", "Category not found");
-    if (edit.month < setting.planStartMonth) throw new PlanError(400, "before_plan_start", `Month ${edit.month} is before the plan start month ${setting.planStartMonth}`);
+    if (!opts.exact && edit.month < setting.planStartMonth) throw new PlanError(400, "before_plan_start", `Month ${edit.month} is before the plan start month ${setting.planStartMonth}`);
     const setsRollover = edit.rolloverMode !== undefined && edit.rolloverMode !== null;
     const setsOverride = edit.carriedInOverrideCents !== undefined && edit.carriedInOverrideCents !== null;
-    if (bucket === "income" && (setsRollover || setsOverride)) throw new PlanError(400, "income_no_rollover", "Income categories cannot roll over");
+    if (!opts.exact && bucket === "income" && (setsRollover || setsOverride)) throw new PlanError(400, "income_no_rollover", "Income categories cannot roll over");
 
     const [existing] = await tx
       .select()
@@ -435,6 +441,8 @@ export async function applyPlanCellEdits(tx: DbOrTx, edits: readonly PlanCellEdi
       rolloverMode: edit.rolloverMode === undefined ? (existing?.rolloverMode ?? null) : edit.rolloverMode,
       carriedInOverrideCents: edit.carriedInOverrideCents === undefined ? (existing?.carriedInOverrideCents ?? null) : edit.carriedInOverrideCents,
       note: edit.note === undefined ? (existing?.note ?? null) : edit.note === null ? null : edit.note.trim() || null,
+      // A value written by hand is not close_month's any more: the charges its freeze counted go with it.
+      frozenChargeIds: edit.plannedCents === undefined ? (existing?.frozenChargeIds ?? null) : (edit.frozenChargeIds ?? null),
     };
     const empty = next.plannedCents === null && next.rolloverMode === null && next.carriedInOverrideCents === null && next.note === null;
     const entityId = cellKey(edit.month, edit.categoryId);
@@ -455,10 +463,9 @@ export async function applyPlanCellEdits(tx: DbOrTx, edits: readonly PlanCellEdi
     const before = planCellAuditJson(existing);
     const after = planCellAuditJson(next);
     if (JSON.stringify(before) === JSON.stringify(after)) continue;
-    // A value written by hand is not close_month's any more: the charges its freeze counted go with it.
     await tx
       .update(monthPlan)
-      .set({ ...next, ...(edit.plannedCents !== undefined ? { frozenChargeIds: null } : {}), updatedAt: new Date() })
+      .set({ ...next, updatedAt: new Date() })
       .where(eq(monthPlan.id, existing.id));
     await writeAudit(tx, { ...audit, entity: "month_plan", entityId, action: "update", before, after });
     changed++;
