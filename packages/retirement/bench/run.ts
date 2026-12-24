@@ -34,6 +34,7 @@ import { fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/reti
 import { withEngineData } from "../src/testing/engineData.js";
 import type { ReturnModelConfigInput, SimInput } from "@meridian/shared";
 import { build } from "esbuild";
+import { topLevelConst } from "../../../scripts/topLevelConst.mjs";
 import {
   type AssessFn,
   type EngineHooks,
@@ -184,6 +185,8 @@ async function bundledThreadEntry(outDir: string): Promise<URL> {
     target: "node22",
     format: "esm",
     logLevel: "warning",
+    // As scripts/bundle.mjs does for the shipped thread entry.
+    plugins: [topLevelConst()],
     banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
   });
   return pathToFileURL(outfile);

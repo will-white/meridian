@@ -34,6 +34,7 @@
 import { type MortalityTableId, NEVER_DEPLETED, type SimSummary, rankPaths } from "@meridian/shared";
 import { EngineInputError } from "./errors.js";
 import type { PreparedRun } from "./prepare.js";
+import { createRankScratch, selectRanks } from "./orderStatistics.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
 import { WN_REC } from "./tax/layout.js";
 import { type WarningTotals, addPathWarnings, createWarningTotals, mergeWarningTotals, warningMessages } from "./tax/warnings.js";
@@ -127,7 +128,7 @@ export function fanYearsShown(aliveCount: ArrayLike<number>, paths: number): num
  * the conversions skipped after a death. Per path and
  * plan year (`i × Y + t`): the end-of-year portfolio in today's dollars and nominal, and funded
  * spending in today's dollars (NaN after the path's last year, and for spending in accumulation
- * years). Typed arrays only, so a worker can transfer the buffers.
+ * years). Typed arrays only, so a thread's message copies them as blocks of memory.
  */
 export interface ChunkSummary {
   readonly pathStart: number;
@@ -368,28 +369,55 @@ function sortPrefix(values: Float64Array, n: number): Float64Array {
   return view;
 }
 
+/** Plan years `fanBands` reads in one pass over the paths: a cache line of the matrix. */
+const FAN_COLUMNS = 8;
+
+/**
+ * The non-NaN values of the plan years `[from, to)` of the paths with `endIdx ≥ t`: year t's in path
+ * order at `columns[(t − from) × paths …]`, their number in `counts[t − from]`.
+ */
+function readColumns(matrix: Float64Array, endIdx: Int16Array, years: number, from: number, to: number, columns: Float64Array, counts: Int32Array): void {
+  const n = endIdx.length;
+  counts.fill(0);
+  for (let i = 0; i < n; i++) {
+    const last = endIdx[i]! < to - 1 ? endIdx[i]! : to - 1;
+    for (let t = from; t <= last; t++) {
+      const v = matrix[i * years + t]!;
+      const c = t - from;
+      const m = counts[c]!;
+      // A NaN is written too, and overwritten by the next value.
+      columns[c * n + m] = v;
+      counts[c] = v === v ? m + 1 : m;
+    }
+  }
+}
+
 /**
  * The fan's bands `[percentile][t]` of a per-path, per-year matrix (`i × years + t`, dollars): for
  * each plan year the nearest-rank percentiles (`FAN_PERCENTILES_BP`) of the non-NaN values of the
  * paths with `endIdx ≥ t`, in cents; null where there is none.
  */
-export function fanBands(matrix: Float64Array, endIdx: Int16Array, years: number, scratch: Float64Array = new Float64Array(endIdx.length)): Array<Array<Cents | null>> {
+export function fanBands(matrix: Float64Array, endIdx: Int16Array, years: number): Array<Array<Cents | null>> {
   const n = endIdx.length;
   const Y = years;
-  if (matrix.length !== n * Y || scratch.length < n) throw new RangeError(`fanBands: a matrix of ${matrix.length} values for ${n} paths of ${Y} years`);
+  if (matrix.length !== n * Y) throw new RangeError(`fanBands: a matrix of ${matrix.length} values for ${n} paths of ${Y} years`);
   const out: Array<Array<Cents | null>> = FAN_PERCENTILES_BP.map(() => new Array<Cents | null>(Y).fill(null));
-  for (let t = 0; t < Y; t++) {
-    let m = 0;
-    for (let i = 0; i < n; i++) {
-      if (endIdx[i]! < t) continue;
-      const v = matrix[i * Y + t]!;
-      if (!Number.isNaN(v)) scratch[m++] = v;
+  // The matrix is stored by path: some plan years are read at once, so a path's row is fetched from memory once for all of them.
+  const columns = new Float64Array(n * FAN_COLUMNS);
+  const counts = new Int32Array(FAN_COLUMNS);
+  const picked = new Float64Array(FAN_PERCENTILES_BP.length);
+  const ranked = createRankScratch(n);
+  for (let from = 0; from < Y; from += FAN_COLUMNS) {
+    const to = from + FAN_COLUMNS < Y ? from + FAN_COLUMNS : Y;
+    readColumns(matrix, endIdx, Y, from, to, columns, counts);
+    for (let t = from; t < to; t++) {
+      const m = counts[t - from]!;
+      if (m === 0) continue;
+      const o = (t - from) * n;
+      const column = columns.subarray(o, o + m);
+      selectRanks(column, 0, m, FAN_PERCENTILES_BP.map((pBp) => percentileIndex(pBp, m)), picked, ranked);
+      for (let j = 0; j < picked.length; j++) out[j]![t] = dollarsToCentsBigInt(picked[j]!);
     }
-    if (m === 0) continue;
-    const sorted = sortPrefix(scratch, m);
-    FAN_PERCENTILES_BP.forEach((pBp, j) => {
-      out[j]![t] = dollarsToCentsBigInt(sortedPercentile(sorted, m, pBp));
-    });
   }
   return out;
 }
@@ -545,9 +573,9 @@ export function aggregate(run: PreparedRun, summary: RunSummary): EngineResult {
   // The fan and the survival curve.
   const aliveCount = aliveCounts(summary.endIdx, Y);
   const fanYears = fanYearsShown(aliveCount, N);
-  const fanReal = fanBands(summary.totalReal, summary.endIdx, Y, scratch);
-  const fanNominal = fanBands(summary.totalNominal, summary.endIdx, Y, scratch);
-  const fanSpendingReal = fanBands(summary.spendingReal, summary.endIdx, Y, scratch);
+  const fanReal = fanBands(summary.totalReal, summary.endIdx, Y);
+  const fanNominal = fanBands(summary.totalNominal, summary.endIdx, Y);
+  const fanSpendingReal = fanBands(summary.spendingReal, summary.endIdx, Y);
 
   const kind = run.model.kind;
   const successCi95 = kind === "historical" || kind === "fixed" ? null : wilson95(successCount, N);

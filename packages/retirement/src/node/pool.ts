@@ -10,8 +10,8 @@
  *
  * A run: `prepare(input)` on the calling thread (an `EngineInputError` stops here, before any
  * thread starts); chunks of `CHUNK_PATHS` paths; with `threads = 0` the chunks run inline on the
- * calling thread, yielding to the event loop between chunks; otherwise each thread prepares the
- * same run and asks for its next chunk when it reports one done, and the main thread copies every
+ * calling thread, yielding to the event loop between chunks; otherwise each thread gets that run's
+ * tables and asks for its next chunk when it reports one done, and the main thread copies every
  * chunk into the run summary at its `pathStart` offset. When all are in: `aggregate`, then the
  * stored summary and fan. No year table is produced here (C8): the job re-simulates its stored
  * percentiles with `simulatePath`.
@@ -33,7 +33,7 @@ import { Worker } from "node:worker_threads";
 import type { SimInput } from "@meridian/shared";
 import { type ChunkSummary, addChunk, aggregate, createRunSummary } from "../aggregate.js";
 import { type SimOutput, ensureSelfTest, toSimOutput } from "../facade.js";
-import { type PreparedRun, prepare } from "../prepare.js";
+import { type PreparedRun, prepare, preparedTables } from "../prepare.js";
 import { type PathScores, addScores, checkScoreRange, createPathScores, scoreChunk } from "../score.js";
 import { createProductionState, simulateChunk } from "../simulate.js";
 import type { PathState } from "../state.js";
@@ -247,7 +247,7 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
     await Promise.all(all.map((s) => (s.exited ? Promise.resolve() : s.worker.terminate().then(() => undefined))));
   };
 
-  const runThreaded = <C, R>(work: Work<C, R>, input: SimInput, opts: RunOptions, maxRunMs: number, chunkPaths: number, t0: number, used: number) =>
+  const runThreaded = <C, R>(work: Work<C, R>, run: PreparedRun, opts: RunOptions, maxRunMs: number, chunkPaths: number, t0: number, used: number) =>
     new Promise<R>((resolve, reject) => {
       const runId = ++runCounter;
       const chunks = chunkRanges(work.to, chunkPaths, work.from);
@@ -335,7 +335,7 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
           },
         };
       }
-      const init: InitMessage = { type: "init", mode: work.mode, runId, input, engineVersion: ENGINE_VERSION, dataVersion: DATA_VERSION };
+      const init: InitMessage = { type: "init", mode: work.mode, runId, tables: preparedTables(run), engineVersion: ENGINE_VERSION, dataVersion: DATA_VERSION };
       for (const slot of active) slot.worker.postMessage(init);
       if (cancelled(opts.signal)) onAbort();
     });
@@ -354,7 +354,7 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
       const chunkCount = Math.ceil((work.to - work.from) / chunkPaths);
       const used = threads < chunkCount ? threads : chunkCount;
       if (used === 0) return await runInline(run, work, opts, maxRunMs, chunkPaths, t0, () => closed);
-      return await runThreaded(work, input, opts, maxRunMs, chunkPaths, t0, used);
+      return await runThreaded(work, run, opts, maxRunMs, chunkPaths, t0, used);
     } finally {
       running = false;
     }

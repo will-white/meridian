@@ -1,18 +1,22 @@
 /**
  * The messages between the pool and a simulation thread (engine-and-returns §3.13 item 5).
  *
- * Main → thread: `init` (the frozen input by structured clone, and whether its paths are run or only
- * scored; the thread runs the self-test once, prepares the run and allocates one path state) and `chunk` (a range of paths). Thread → main:
- * `ready`, `chunkDone` (the chunk's summary or scores, every typed array's buffer in the transfer list, so the
- * arrays move instead of being copied) and `error`. Every message carries the run's id, so a reply
- * that belongs to an earlier run is never mistaken for one of this run.
+ * Main → thread: `init` (the tables of the prepared run, and whether its paths are run or only
+ * scored; the thread runs the self-test once, completes the run and allocates one path state) and
+ * `chunk` (a range of paths). Thread → main: `ready`, `chunkDone` (the chunk's summary or scores)
+ * and `error`. Every message carries the run's id, so a reply that belongs to an earlier run is
+ * never mistaken for one of this run.
  *
- * Structured clone and transfer are used, not `SharedArrayBuffer`, so the same protocol works in a
- * browser worker later.
+ * Everything is copied (structured clone), nothing is transferred. A thread that transfers a buffer
+ * detaches it, and V8 compiles code on typed arrays on the assumption that its isolate never did:
+ * the first transfer threw away all the optimized code of the year loop, which was compiled a second
+ * time, with a check at each access that made it a quarter slower. A chunk is some 400 KB, copied in
+ * well under a millisecond. No `SharedArrayBuffer`, so the same protocol works in a browser worker
+ * later.
  */
 
-import type { SimInput } from "@meridian/shared";
 import type { ChunkSummary } from "../aggregate.js";
+import type { PreparedTables } from "../prepare.js";
 import type { PathScores } from "../score.js";
 import { EngineInputError, EngineInvariantError, EngineRuntimeError } from "../errors.js";
 import { SimulationWorkerError } from "./errors.js";
@@ -24,7 +28,8 @@ export interface InitMessage {
   readonly type: "init";
   readonly mode: SimMode;
   readonly runId: number;
-  readonly input: SimInput;
+  /** The run the pool prepared, without the two parts that hold functions (prepare.ts). */
+  readonly tables: PreparedTables;
   /** The versions the pool was built with; a thread from another build refuses the run. */
   readonly engineVersion: string;
   readonly dataVersion: string;
@@ -67,15 +72,6 @@ export type ThreadMessage = ReadyMessage | ChunkDoneMessage | ErrorMessage;
 
 /** The name a thread gives an init whose versions differ from its own (a stale bundle). */
 export const VERSION_MISMATCH = "VersionMismatch";
-
-/** Every buffer of a chunk's summary or scores: moved to the main thread, not copied. */
-export function chunkTransferList(chunk: ChunkSummary | PathScores): ArrayBuffer[] {
-  const out: ArrayBuffer[] = [];
-  for (const value of Object.values(chunk)) {
-    if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer && !out.includes(value.buffer)) out.push(value.buffer);
-  }
-  return out;
-}
 
 /** Flattens anything thrown in a thread. */
 export function errorMessage(runId: number, e: unknown): ErrorMessage {

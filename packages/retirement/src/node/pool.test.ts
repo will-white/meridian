@@ -1,9 +1,9 @@
+import { readFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { SimInput } from "@meridian/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { createChunkSummary } from "../aggregate.js";
 import { W, ZERO_YIELDS } from "../loopTestKit.js";
-import { prepare } from "../prepare.js";
+import { prepare, preparedTables } from "../prepare.js";
 import { account, buildSimInput } from "../testing/index.js";
 import { DATA_VERSION, ENGINE_VERSION } from "../version.js";
 import {
@@ -23,7 +23,7 @@ import {
   runSimulation,
   runThreadMain,
 } from "./index.js";
-import { VERSION_MISMATCH, chunkTransferList, errorMessage, rebuildError } from "./protocol.js";
+import { VERSION_MISMATCH, errorMessage, rebuildError } from "./protocol.js";
 
 // T44 (engine-and-returns §7): the harness's behaviour. Every threaded case starts its threads
 // from the package's dev entry (`thread.boot.mjs`, which registers tsx and imports the .ts
@@ -193,7 +193,7 @@ describe("T44 errors keep their class", () => {
     const worker = new Worker(DEV_THREAD_ENTRY);
     try {
       const reply = new Promise<unknown>((resolve) => worker.once("message", resolve));
-      worker.postMessage({ type: "init", runId: 7, input: t20(100), engineVersion: "0.0.0", dataVersion: DATA_VERSION });
+      worker.postMessage({ type: "init", mode: "run", runId: 7, tables: preparedTables(prepare(t20(100))), engineVersion: "0.0.0", dataVersion: DATA_VERSION });
       const m = (await reply) as { type: string; runId: number; name: string; message: string };
       expect(m).toMatchObject({ type: "error", runId: 7, name: VERSION_MISMATCH });
       expect(m.message).toContain(ENGINE_VERSION);
@@ -247,12 +247,9 @@ describe("thread counts and chunks", () => {
 });
 
 describe("the protocol", () => {
-  it("a chunk summary moves every typed array's buffer, each once", () => {
-    const chunk = createChunkSummary(prepare(t20(100)), 0, 10);
-    const arrays = Object.values(chunk).filter((v) => ArrayBuffer.isView(v));
-    const buffers = chunkTransferList(chunk);
-    expect(buffers).toHaveLength(arrays.length);
-    expect(new Set(buffers).size).toBe(buffers.length);
+  it("a thread copies its results and transfers nothing: a detached buffer would discard the thread's compiled code (protocol.ts)", () => {
+    const calls = Array.from(readFileSync(new URL("./thread.ts", import.meta.url), "utf8").matchAll(/postMessage\(([^;]*)\);/g), (m) => m[1]);
+    expect(calls).toEqual(["ready", "done", "errorMessage(runId, e)"]);
   });
 
   it("engine errors are rebuilt as their own class with their code; anything else becomes a SimulationWorkerError", () => {

@@ -1,8 +1,9 @@
 /**
  * `prepare(input: SimInput)`: the engine's internal tables for one run (engine-and-returns §2.3 and
  * §3.2; seams C1, C12, C13, C15 to C18, C24, C25, C26, C29, C39). `SimInput` is the only boundary
- * input (C1); every thread, the inline mode and the API's single-path re-simulation call this same
- * function on it (C12), so one preparation path serves all of them. `validateInput` is the same
+ * input (C1); the pool, the inline mode and the API's single-path re-simulation call this same
+ * function on it (C12), so one preparation path serves all of them; a simulation thread gets the
+ * tables of the pool's call (`prepareFromTables`). `validateInput` is the same
  * work without throwing (seams §2.4, C13).
  *
  * Money is converted from cents to float64 dollars here and nowhere else (units.ts); basis points
@@ -178,6 +179,9 @@ export interface PreparedRun {
   readonly compileWarnings: ReadonlyArray<CompileWarning | SsCompileWarning>;
 }
 
+/** What of a prepared run is plain data: all but the compiled return model and mortality, which hold functions. */
+export type PreparedTables = Omit<PreparedRun, "model" | "mortality">;
+
 export interface InputIssue {
   readonly code: string;
   readonly message: string;
@@ -253,6 +257,54 @@ function checkHousehold(input: SimInput): void {
   }
 }
 
+/** The compiled objects a path draws from, and the generator key: the mortality, which must give the plan's horizon, and the return model. */
+function compileDraws(input: SimInput, clock: PlanClock): { mortality: CompiledMortality; model: ReturnModel; key: RngKey } {
+  const { years: Y, startYear, firstYearMonths } = clock;
+  const settings = input.settings;
+  // Mortality decides the horizon; the plan's end year must be that horizon (the resolver computes it so, C28).
+  const mortality = compileMortality(
+    input.household.people.map((p) => ({ birthYear: p.birthYear, longevity: p.longevity })),
+    { startYear, firstYearMonths },
+  );
+  if (mortality.years !== Y) {
+    fail("plan_invalid", `the plan ends in ${input.plan.endYear}, but the household's last possible year is ${startYear + mortality.years - 1}`);
+  }
+
+  const key = seedKey(settings.seed);
+  const model = compileReturnModel(settings.returnModel, {
+    key,
+    years: Y,
+    firstYearMonths,
+    requestedPaths: settings.paths,
+    allFixedLongevity: mortality.allFixed,
+    returnShift: settings.returnShift,
+  });
+  if (model.paths * Y > PLAN_LIMITS.maxPathYears) {
+    fail("path_years_too_many", `${model.paths} paths of ${Y} years exceed the engine's ${PLAN_LIMITS.maxPathYears} path-years; lower the path count`);
+  }
+  return { mortality, model, key };
+}
+
+/**
+ * The part of a prepared run that a message can carry to another thread (structured clone): numbers,
+ * strings, typed arrays, maps and plain objects. `prepareFromTables` makes the run of it again.
+ */
+export function preparedTables(run: PreparedRun): PreparedTables {
+  const { model: _model, mortality: _mortality, ...tables } = run;
+  return tables;
+}
+
+/**
+ * The run whose tables another thread of the same engine and data version prepared (`preparedTables`):
+ * the same tables, with the return model and the mortality compiled here from the same input. It
+ * saves a simulation thread the validation of the tax data and of every plan year's law, which the
+ * calling thread has just done. The paths are those of `prepare(tables.input)`, bit for bit.
+ */
+export function prepareFromTables(tables: PreparedTables): PreparedRun {
+  const { mortality, model } = compileDraws(tables.input, tables.clock);
+  return { ...tables, model, mortality };
+}
+
 /**
  * Builds the run's tables from the frozen input. Throws `EngineInputError` with the codes of the
  * module comments (and those of `planClock`, `compileMortality`, `compileReturnModel`,
@@ -273,27 +325,7 @@ export function prepare(input: SimInput): PreparedRun {
   const people = input.household.people;
   const P = people.length;
 
-  // Mortality decides the horizon; the plan's end year must be that horizon (the resolver computes it so, C28).
-  const mortality = compileMortality(
-    people.map((p) => ({ birthYear: p.birthYear, longevity: p.longevity })),
-    { startYear, firstYearMonths: clock.firstYearMonths },
-  );
-  if (mortality.years !== Y) {
-    fail("plan_invalid", `the plan ends in ${input.plan.endYear}, but the household's last possible year is ${startYear + mortality.years - 1}`);
-  }
-
-  const key = seedKey(settings.seed);
-  const model = compileReturnModel(settings.returnModel, {
-    key,
-    years: Y,
-    firstYearMonths: clock.firstYearMonths,
-    requestedPaths: settings.paths,
-    allFixedLongevity: mortality.allFixed,
-    returnShift: settings.returnShift,
-  });
-  if (model.paths * Y > PLAN_LIMITS.maxPathYears) {
-    fail("path_years_too_many", `${model.paths} paths of ${Y} years exceed the engine's ${PLAN_LIMITS.maxPathYears} path-years; lower the path count`);
-  }
+  const { mortality, model, key } = compileDraws(input, clock);
 
   // People.
   const personIndex = (id: string, where: string): number => {

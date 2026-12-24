@@ -7,6 +7,7 @@
  *   node scripts/bundle.mjs <entry.ts> <outfile.js>
  */
 import { build } from "esbuild";
+import { topLevelConst } from "./topLevelConst.mjs";
 
 const [entry, outfile] = process.argv.slice(2);
 if (!entry || !outfile) {
@@ -33,6 +34,7 @@ await build({
     js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
   },
   plugins: [
+    topLevelConst(),
     {
       name: "externalize-node-modules",
       setup(b) {

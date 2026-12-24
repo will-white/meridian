@@ -6,8 +6,10 @@ import { detPow } from "./detmath.js";
 import { EngineInputError } from "./errors.js";
 import { IY, IY_REC, incomeYearInto } from "./flows.js";
 import { BILLS, BONDS, STOCKS } from "./models/index.js";
-import { TREATMENT, limitIssues, prepare, validateInput } from "./prepare.js";
+import { TREATMENT, limitIssues, prepare, prepareFromTables, preparedTables, validateInput } from "./prepare.js";
 import { AD, PR, accountDragOffset, progOffset } from "./tax/layout.js";
+import { createProductionState, simulateChunk } from "./simulate.js";
+import { BENCH_MODELS, benchWorkloadInput, chargedBenchInput } from "./testing/benchWorkload.js";
 import { TRADE_FLOWS_ONLY, TRADE_FULL } from "./trades.js";
 import { account, buildSimInput, cashAccount, incomeStream } from "./testing/simInput.js";
 import { DATA_VERSION } from "./version.js";
@@ -547,4 +549,32 @@ describe("Test 11: the inputs fixture's frozen input prepared to stated values (
     const bad: SimInputAccount = { ...input.accounts[R]!, owner: "joint" };
     expect(validateInput({ ...input, accounts: input.accounts.map((a, i) => (i === R ? bad : a)) }).map((i) => i.code)).toEqual(["owner_required"]);
   });
+});
+
+describe("prepareFromTables: the run a simulation thread makes of the pool's tables", () => {
+  const plans: Record<string, SimInput> = {
+    "the inputs fixture": fixtureSimInput(),
+    "the reference workload, parametric": benchWorkloadInput(BENCH_MODELS.parametric, 300),
+    "the reference workload, bootstrap, with its charges": chargedBenchInput(benchWorkloadInput(BENCH_MODELS.bootstrap, 300)),
+    "the reference workload, historical": benchWorkloadInput({ kind: "historical", cohorts: "complete" }, 300),
+  };
+  for (const [name, input] of Object.entries(plans)) {
+    it(`${name}: the tables pass a structured clone unchanged, and every path is the same bit for bit`, () => {
+      const run = prepare(input);
+      const tables = structuredClone(preparedTables(run));
+      expect(tables).toEqual(preparedTables(run));
+      const copy = prepareFromTables(tables);
+      expect(Object.keys(copy).sort()).toEqual(Object.keys(run).sort());
+      expect(copy.paths).toBe(run.paths);
+      const n = Math.min(300, run.paths);
+      const a = simulateChunk(run, 0, n, createProductionState(run));
+      const b = simulateChunk(copy, 0, n, createProductionState(copy));
+      expect(Object.keys(b)).toEqual(Object.keys(a));
+      for (const [k, v] of Object.entries(a)) {
+        const other = (b as unknown as Record<string, unknown>)[k];
+        if (ArrayBuffer.isView(v)) expect(Buffer.from((other as Uint8Array).buffer).equals(Buffer.from(v.buffer)), k).toBe(true);
+        else expect(other, k).toBe(v);
+      }
+    });
+  }
 });
