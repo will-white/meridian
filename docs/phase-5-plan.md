@@ -85,6 +85,13 @@ Between B1 and A3 the settings can name charges the engine does not compute. Tha
 - *A rule replaces the profile's list unread*: an error in the list (a conversion in the past, two in one year) does not block a plan that does not use it.
 - *Every Colorado plan* on the default rule set now carries `state_schedule_disputed`. The fixture plans of `shared` and `db` have three more warnings; no other expected value changed.
 
+**B3, paired statistics and the comparison (2026-12-24).** `paired.ts` (McNemar, the mean difference with its error, `Z95`, `TIE_Z`), `compare.ts` (`compareRuns`, `planChanges`, `settingsChanges`), `ComparisonResponse` in `api.ts`, and `compareScenarios` in `packages/db/src/services/retirementCompare.ts`. Route 31 itself comes with B5.
+
+- *Contract, for C3.* Three figures of a pair can be missing: `afterTax` and `taxesAndCharges` are null when a run has no such series (every run until lane A stores them), and `seCents` is absent without sampling. `pairs` holds each scenario that pairs with the first, even when another one does not; `pairing.reasons` names the scenario and both values. `higherBp` is the share of futures with the higher amount, which for taxes is the worse one.
+- *Settings with a `kind`* (return model, spending rule, order, conversions) come as one change with both whole values, not leaf by leaf: `settingLabel` cannot word "fill the 12% bracket until 74" from a bracket alone.
+- *Without sampling* any difference in money is distinct, because every case was run; success keeps McNemar's test.
+- *`changes` describes the plans as they are now*, the figures describe the newest finished run. `run.current` false means that the two may not belong together, and the page should say so.
+
 ### Lane C: independent calculator, then web
 
 Owns `packages/retirement/reference/**`, `src/reference.test.ts`, `src/referenceKit.ts`, `src/testing/referenceScenarios.ts` (after B1), and `apps/web/**`.
