@@ -71,6 +71,16 @@ function isTooltipParam(p: unknown): p is TooltipParam {
 }
 
 /**
+ * Which way the low point's label runs from its point. Centred it is about 100 px wide, half of
+ * it over the axis when the low is on one of the first or last days: there it starts, or ends,
+ * at the point (gate finding F2). A fifth of the width is 60 px on a phone.
+ */
+export function lowLabelAlign(index: number, count: number): "left" | "center" | "right" {
+  const at = count <= 1 ? 0 : index / (count - 1);
+  return at < 0.2 ? "left" : at > 0.8 ? "right" : "center";
+}
+
+/**
  * One line per series over a shared category axis of dates. Each series with
  * a threshold gets a dashed horizontal mark line; each series marks its lowest
  * day; a vertical marker shows the first day below the threshold.
@@ -101,7 +111,7 @@ export function cashFlowChartOption(input: { dates: string[]; series: CashFlowCh
         symbol: "circle",
         symbolSize: 10,
         itemStyle: { color: s.bold ? theme.bad : color, borderColor: theme.panel, borderWidth: 2 },
-        label: { show: s.bold === true, position: "top" as const, color: theme.ink, formatter: () => `low ${money(s.minCents)}` },
+        label: { show: s.bold === true, position: "top" as const, align: lowLabelAlign(dates.indexOf(s.minDate), dates.length), color: theme.ink, formatter: () => `low ${money(s.minCents)}` },
         data: [{ name: "low point", coord: [s.minDate, centsToDollars(s.minCents)] }],
       },
       markLine: {

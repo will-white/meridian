@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChartTheme } from "./EChart.js";
-import { axisDate, axisMoney, cashFlowChartOption, centsToDollars, seriesColor } from "./chartOptions.js";
+import { axisDate, axisMoney, cashFlowChartOption, centsToDollars, lowLabelAlign, seriesColor } from "./chartOptions.js";
 
 const theme: ChartTheme = { ink: "#000", muted: "#666", line: "#ddd", accent: "#06a", bad: "#b00", warn: "#b50", panel: "#fff", dark: false };
 
@@ -47,6 +47,13 @@ describe("cashFlowChartOption", () => {
     expect(chkMarks).toEqual([expect.objectContaining({ xAxis: "2026-10-14" })]);
     const low = (series[1]!.markPoint as { data: Array<{ coord: [string, number] }> }).data[0]!;
     expect(low.coord).toEqual(["2026-10-14", 1000]);
+  });
+
+  it("keeps the low point's label off the axis at both ends (F2)", () => {
+    expect([0, 5, 6, 15, 24, 25, 30].map((i) => lowLabelAlign(i, 31))).toEqual(["left", "left", "center", "center", "center", "right", "right"]);
+    expect(lowLabelAlign(0, 1)).toBe("left");
+    const option = cashFlowChartOption({ dates, series: [{ ...combined, minDate: dates[0]! }], theme });
+    expect(((option.series as Array<Record<string, unknown>>)[0]!.markPoint as { label: { align: string } }).label.align).toBe("left");
   });
 
   it("formats the tooltip from the cents strings, never from the plotted floats", () => {
