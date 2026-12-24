@@ -504,6 +504,9 @@ describe("audit b6: holdings, income filter, rebalance notes and the chart range
     // After a buy on the lots basis: the trades' cash takes B below zero.
     expect(cashStatText("27000", "-13050")).toEqual({ totalCents: "13950", sub: "$270.00 reported · − $130.50 inferred (not in the positions list)" });
     expect(cashStatText("27000", "0")).toEqual({ totalCents: "27000", sub: null });
+    // Securities and Cash add up to the total: 43,820.00 listed, 270.00 of it cash, and 1,432.00 inferred make 45,252.00.
+    expect(securitiesStatCents("4382000", "27000")).toBe("4355000");
+    expect(BigInt(securitiesStatCents("4382000", "27000")) + BigInt(cashStatText("27000", "143200").totalCents)).toBe(4525200n);
   });
   it("b6-16 and b6-03: no class editor on the cash row (with or without a cash security); a key for the inferred-cash row", () => {
     expect(canEditSecurityClass({ securityId: "c", type: "cash" }, false)).toBe(false);
