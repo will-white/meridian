@@ -16,11 +16,13 @@ interface Props {
   categories: CategoryView[];
   accounts: AccountView[];
   mutations: RecurringMutations;
+  /** Sees the series and its charges; confirming, editing and dismissing are the owner's. */
+  viewer: boolean;
   focused: boolean;
 }
 
 /** One detected series awaiting review: confirm (with a category), edit, dismiss, or inspect its charges. */
-export function SuggestionCard({ item, today, panel, onPanel, categories, accounts, mutations, focused }: Props) {
+export function SuggestionCard({ item, today, panel, onPanel, categories, accounts, mutations, viewer, focused }: Props) {
   const busy = mutations.update.isPending;
   const inflow = !item.expectedCents.startsWith("-");
   const toggle = (p: Panel) => onPanel(panel === p ? null : p);
@@ -33,17 +35,19 @@ export function SuggestionCard({ item, today, panel, onPanel, categories, accoun
           <Badge tone={confidenceTone(item.confidence)}>{confidenceLabel(item.confidence)}</Badge>
           <Badge tone={inflow ? "ok" : "neutral"}>{inflow ? "income" : "expense"}</Badge>
         </div>
-        <div className="rec-actions">
-          <button onClick={() => toggle("confirm")} disabled={busy} aria-pressed={panel === "confirm"}>
-            Confirm…
-          </button>
-          <button className="secondary" onClick={() => toggle("edit")} disabled={busy} aria-pressed={panel === "edit"}>
-            Edit
-          </button>
-          <button className="secondary" onClick={() => mutations.update.mutate({ id: item.id, status: "dismissed" })} disabled={busy} title="Hide this series. It stays hidden while its charges keep arriving.">
-            Dismiss
-          </button>
-        </div>
+        {!viewer && (
+          <div className="rec-actions">
+            <button onClick={() => toggle("confirm")} disabled={busy} aria-pressed={panel === "confirm"}>
+              Confirm…
+            </button>
+            <button className="secondary" onClick={() => toggle("edit")} disabled={busy} aria-pressed={panel === "edit"}>
+              Edit
+            </button>
+            <button className="secondary" onClick={() => mutations.update.mutate({ id: item.id, status: "dismissed" })} disabled={busy} title="Hide this series. It stays hidden while its charges keep arriving.">
+              Dismiss
+            </button>
+          </div>
+        )}
       </div>
       <dl className="rec-facts">
         <div>
@@ -81,7 +85,7 @@ export function SuggestionCard({ item, today, panel, onPanel, categories, accoun
           <dd>{item.accountName ?? "—"}</dd>
         </div>
       </dl>
-      {panel === "confirm" && (
+      {!viewer && panel === "confirm" && (
         <RecurringForm
           mode="confirm"
           item={item}
@@ -93,7 +97,7 @@ export function SuggestionCard({ item, today, panel, onPanel, categories, accoun
           onSubmit={(body) => mutations.update.mutate({ id: item.id, ...body }, { onSuccess: () => onPanel(null) })}
         />
       )}
-      {panel === "edit" && (
+      {!viewer && panel === "edit" && (
         <RecurringForm
           mode="edit"
           item={item}
@@ -105,7 +109,7 @@ export function SuggestionCard({ item, today, panel, onPanel, categories, accoun
           onSubmit={(body) => mutations.update.mutate({ id: item.id, ...body }, { onSuccess: () => onPanel(null) })}
         />
       )}
-      {panel === "charges" && <ChargesPanel item={item} mutations={mutations} />}
+      {panel === "charges" && <ChargesPanel item={item} mutations={mutations} viewer={viewer} />}
     </li>
   );
 }

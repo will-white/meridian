@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { isInvestmentAccountType } from "@meridian/shared";
@@ -47,11 +47,16 @@ export function PositionsImport({ accounts, connections }: { accounts: readonly 
 }
 
 /** The viewer role (plan decision 19): the preview and the commit are both owner-only writes, so the flow is not shown. */
-export function ImportsAreOwnerOnly({ what }: { what: string }) {
+export function ImportsAreOwnerOnly({ what, instead }: { what: string; instead?: ReactNode }) {
   return (
     <Card>
       <Empty>
-        Importing {what} is for the owner role. Browse the <Link to="/investments">Portfolio</Link> and each account's <Link to="/accounts">positions and trades</Link> instead.
+        Importing {what} is for the owner role.{" "}
+        {instead ?? (
+          <>
+            Browse the <Link to="/investments">Portfolio</Link> and each account's <Link to="/accounts">positions and trades</Link> instead.
+          </>
+        )}
       </Empty>
     </Card>
   );

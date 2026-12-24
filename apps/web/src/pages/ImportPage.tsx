@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { CsvDateFormat, type AccountView, type ConnectionView, type CsvKind, type CsvMappingInput, type CsvPreviewResponse, type ImportResult } from "@meridian/shared";
 import { api } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
@@ -23,7 +23,8 @@ import {
 import { Suspects } from "../components/import/Suspects.js";
 import { undoResultText } from "../lib/ledgerCorrections.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
-import { PositionsImport } from "../components/import/PositionsImport.js";
+import { useIsViewer } from "../components/investments/queries.js";
+import { ImportsAreOwnerOnly, PositionsImport } from "../components/import/PositionsImport.js";
 import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo } from "../components/import/ImportHistory.js";
 import { OfxImport } from "../components/import/OfxImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
@@ -86,6 +87,12 @@ export function ImportPage() {
   );
 }
 
+function BankImport(props: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
+  const viewer = useIsViewer();
+  if (viewer) return <ImportsAreOwnerOnly what="bank transactions" instead={<>Browse the <Link to="/transactions">transactions</Link> instead.</>} />;
+  return <BankImportEditor {...props} />;
+}
+
 /**
  * The Phase 1 bank-transactions flow: file, account and saved profile → the
  * mapping editor (the server's guess, the profile's mapping, or a hand-built
@@ -93,7 +100,7 @@ export function ImportPage() {
  * preview is a query keyed by its request (`useCsvPreview`), so it runs once
  * per change and the cards stay on screen while it does.
  */
-function BankImport({ accounts: accountList, connections: connectionList }: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
+function BankImportEditor({ accounts: accountList, connections: connectionList }: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
   const qc = useQueryClient();
   const profiles = connectionList.filter((c) => c.type === "csv" && c.csvKind === "bank" && c.csvMapping);
 

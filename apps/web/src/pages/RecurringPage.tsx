@@ -5,6 +5,7 @@ import { DetectResponse, type AccountView, type CategoryView, type JobView, type
 import { api, query } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
+import { useIsViewer } from "../components/investments/queries.js";
 import { ChargesPanel } from "../components/recurring/ChargesPanel.js";
 import { RecurringForm } from "../components/recurring/RecurringForm.js";
 import { SuggestionCard, type Panel } from "../components/recurring/SuggestionCard.js";
@@ -34,6 +35,7 @@ function isListStatus(s: string | null): s is ListStatus {
 
 export function RecurringPage() {
   const qc = useQueryClient();
+  const viewer = useIsViewer();
   const [searchParams] = useSearchParams();
   const focus = searchParams.get("focus");
   const today = useMemo(() => localToday(), []);
@@ -64,7 +66,7 @@ export function RecurringPage() {
   const categories = useQuery({ queryKey: ["categories"], queryFn: () => api<CategoryView[]>("/categories") });
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts") });
   // Suggestions for the payee field (free text, so any name works): one page of names (audit a8-ledger-ui-03 made the list a page).
-  const payees = useQuery({ queryKey: ["payees", "suggest-all"], queryFn: async () => (await api<PayeeList>("/payees?limit=500")).items, enabled: adding });
+  const payees = useQuery({ queryKey: ["payees", "suggest-all"], queryFn: async () => (await api<PayeeList>("/payees?limit=500")).items, enabled: adding && !viewer });
 
   // Deep links (/recurring?focus=<id>, from alerts and the dashboard): find the item wherever it is, switch to its tab and scroll to it.
   const focusLookup = useQuery({
@@ -141,14 +143,16 @@ export function RecurringPage() {
     <>
       <div className="row space wrap">
         <h1>Recurring</h1>
-        <div className="row wrap">
-          <button className="secondary" onClick={() => setAdding((v) => !v)} aria-pressed={adding}>
-            {adding ? "Close form" : "Add recurring"}
-          </button>
-          <button onClick={() => detect.mutate()} disabled={detect.isPending || scan !== null} title="Run the detector over the last 36 months of charges">
-            {scan ? "Scanning…" : "Scan now"}
-          </button>
-        </div>
+        {!viewer && (
+          <div className="row wrap">
+            <button className="secondary" onClick={() => setAdding((v) => !v)} aria-pressed={adding}>
+              {adding ? "Close form" : "Add recurring"}
+            </button>
+            <button onClick={() => detect.mutate()} disabled={detect.isPending || scan !== null} title="Run the detector over the last 36 months of charges">
+              {scan ? "Scanning…" : "Scan now"}
+            </button>
+          </div>
+        )}
       </div>
       <LoadErrors of={[detect, jobs]} />
       <ErrorText error={mutations.remove.error} />
@@ -162,7 +166,7 @@ export function RecurringPage() {
         </p>
       )}
 
-      {adding && (
+      {adding && !viewer && (
         <Card title="Add a recurring item">
           <p className="muted small">For bills the detector cannot see yet (a yearly renewal, a new lease). The item starts active and links its charges as they post.</p>
           <ErrorText error={payees.error} />
@@ -180,7 +184,7 @@ export function RecurringPage() {
         </Card>
       )}
 
-      <Card title={`Suggested${suggested.length > 0 ? ` (${suggested.length})` : ""}`} actions={<span className="muted small">detected from your charges; confirm to plan them</span>}>
+      <Card title={`Suggested${suggested.length > 0 ? ` (${suggested.length})` : ""}`} actions={<span className="muted small">{viewer ? "detected from the charges; the owner confirms them" : "detected from your charges; confirm to plan them"}</span>}>
         <ErrorText error={suggestions.error} />
         {suggestions.isPending && <p className="muted">Loading…</p>}
         {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
@@ -197,6 +201,7 @@ export function RecurringPage() {
                 categories={cats}
                 accounts={accts}
                 mutations={mutations}
+                viewer={viewer}
                 focused={focus === item.id}
               />
             ))}
@@ -230,7 +235,7 @@ export function RecurringPage() {
       {list.isPending && <p className="muted">Loading…</p>}
       {list.data !== undefined && items.length === 0 && (
         <Empty>
-          {tab === "active" && "No active recurring items. Confirm a suggestion above or add one by hand."}
+          {tab === "active" && (viewer ? "No active recurring items." : "No active recurring items. Confirm a suggestion above or add one by hand.")}
           {tab === "paused" && "Nothing is paused."}
           {tab === "cancelled" && "Nothing has been cancelled."}
           {tab === "dismissed" && "No dismissed suggestions."}
@@ -295,27 +300,27 @@ export function RecurringPage() {
                     </td>
                     <td>
                       <div className="rec-actions">
-                        {item.status === "active" && (
+                        {!viewer && item.status === "active" && (
                           <button className="link" onClick={() => setStatus(item, "paused")} disabled={mutations.update.isPending}>
                             Pause
                           </button>
                         )}
-                        {item.status === "paused" && (
+                        {!viewer && item.status === "paused" && (
                           <button className="link" onClick={() => setStatus(item, "active")} disabled={mutations.update.isPending}>
                             Resume
                           </button>
                         )}
-                        {(item.status === "cancelled" || item.status === "dismissed") && (
+                        {!viewer && (item.status === "cancelled" || item.status === "dismissed") && (
                           <button className="link" onClick={() => setStatus(item, "active")} disabled={mutations.update.isPending}>
                             Reactivate
                           </button>
                         )}
-                        {(item.status === "active" || item.status === "paused") && (
+                        {!viewer && (item.status === "active" || item.status === "paused") && (
                           <button className="link" onClick={() => setStatus(item, "cancelled")} disabled={mutations.update.isPending}>
                             Cancel
                           </button>
                         )}
-                        {item.status !== "dismissed" && (
+                        {!viewer && item.status !== "dismissed" && (
                           <button className="link" onClick={() => togglePanel(item.id, "edit")} aria-pressed={panel === "edit"}>
                             Edit
                           </button>
@@ -323,17 +328,19 @@ export function RecurringPage() {
                         <button className="link" onClick={() => togglePanel(item.id, "charges")} aria-pressed={panel === "charges"}>
                           Charges
                         </button>
-                        <button className="link danger" onClick={() => remove(item)} disabled={mutations.remove.isPending}>
-                          Delete
-                        </button>
+                        {!viewer && (
+                          <button className="link danger" onClick={() => remove(item)} disabled={mutations.remove.isPending}>
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>,
                   panel && (
                     <tr key={`${item.id}-panel`} className="rec-expanded">
                       <td colSpan={6}>
-                        {panel === "charges" && <ChargesPanel item={item} mutations={mutations} />}
-                        {(panel === "edit" || panel === "confirm") && (
+                        {panel === "charges" && <ChargesPanel item={item} mutations={mutations} viewer={viewer} />}
+                        {!viewer && (panel === "edit" || panel === "confirm") && (
                           <RecurringForm
                             mode={panel}
                             item={item}

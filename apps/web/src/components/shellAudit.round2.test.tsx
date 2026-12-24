@@ -147,7 +147,7 @@ describe("b8-web-layout-13, second round: a load that failed is an error, never 
   const ITEM = { id: U(5), payeeId: U(6), payeeName: "Netflix", name: "Netflix", chargeCount: 3, expectedCents: "-1649", status: "active" } as unknown as RecurringView;
   const idle = { error: null, isPending: false, mutate: () => undefined };
   const PANELS: Array<[string, ReactElement]> = [
-    ["the charges of a recurring item", <ChargesPanel key="c" item={ITEM} mutations={{ link: idle, unlink: idle } as unknown as RecurringMutations} />],
+    ["the charges of a recurring item", <ChargesPanel key="c" item={ITEM} mutations={{ link: idle, unlink: idle } as unknown as RecurringMutations} viewer={false} />],
     [
       "the transactions behind a plan cell",
       <DrillPanel key="d" target={{ kind: "uncategorized", month: "2026-10" } as never} title="Uncategorized" categories={[]} canEdit onRecategorize={() => undefined} onClose={() => undefined} />,

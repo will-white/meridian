@@ -33,8 +33,8 @@ function ChargeRow({ t, action }: { t: TransactionView; action: ReactNode }) {
   );
 }
 
-/** The charges linked to one recurring item, with unlink, plus a search to link another transaction. */
-export function ChargesPanel({ item, mutations }: { item: RecurringView; mutations: RecurringMutations }) {
+/** The charges linked to one recurring item, with unlink, plus a search to link another transaction (both the owner's). */
+export function ChargesPanel({ item, mutations, viewer }: { item: RecurringView; mutations: RecurringMutations; viewer: boolean }) {
   const charges = useInfiniteQuery({
     queryKey: ["transactions", "recurring", item.id],
     queryFn: ({ pageParam }) => api<TransactionList>(`/recurring/${item.id}/transactions${query({ limit: 50, cursor: pageParam })}`),
@@ -63,9 +63,11 @@ export function ChargesPanel({ item, mutations }: { item: RecurringView; mutatio
         <strong>
           {item.chargeCount} linked charge{item.chargeCount === 1 ? "" : "s"}
         </strong>
-        <button className="link small" onClick={() => setLinking((v) => !v)}>
-          {linking ? "Done linking" : "Link a charge…"}
-        </button>
+        {!viewer && (
+          <button className="link small" onClick={() => setLinking((v) => !v)}>
+            {linking ? "Done linking" : "Link a charge…"}
+          </button>
+        )}
       </div>
       <ErrorText error={charges.error} />
       <ErrorText error={mutations.unlink.error} />
@@ -80,9 +82,11 @@ export function ChargesPanel({ item, mutations }: { item: RecurringView; mutatio
                 key={t.id}
                 t={t}
                 action={
-                  <button className="link small" onClick={() => mutations.unlink.mutate({ id: item.id, transactionId: t.id })} disabled={mutations.unlink.isPending} title="Remove this charge from the series">
-                    unlink
-                  </button>
+                  viewer ? null : (
+                    <button className="link small" onClick={() => mutations.unlink.mutate({ id: item.id, transactionId: t.id })} disabled={mutations.unlink.isPending} title="Remove this charge from the series">
+                      unlink
+                    </button>
+                  )
                 }
               />
             ))}
