@@ -228,7 +228,7 @@ function Statement({ overview, current, accounts, fileBase64, fileKey, today }: 
               </button>
             </p>
           )}
-          {commit.data && !undo.data && <Notes of={[...(commit.data.trades?.warnings ?? []), ...(commit.data.positions?.warnings ?? [])].map((w) => (w.rowIndex !== undefined ? `row ${w.rowIndex + 1}: ${w.message}` : w.message))} />}
+          {commit.data && !undo.data && <Notes of={(commit.data.trades?.warnings ?? []).map((w) => (w.rowIndex !== undefined ? `row ${w.rowIndex + 1}: ${w.message}` : w.message))} />}
           {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
           <ErrorText error={undo.error} />
         </Card>
