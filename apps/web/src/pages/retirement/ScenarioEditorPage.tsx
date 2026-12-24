@@ -20,7 +20,7 @@ import { RunSettingsForm, settingsFieldId } from "../../components/retirement/Ru
 import { RenameScenarioDialog } from "../../components/retirement/ScenarioDialogs.js";
 import { ScenarioHistory } from "../../components/retirement/ScenarioHistory.js";
 import { Seg } from "../../components/retirement/Seg.js";
-import { useUnsavedGuard } from "../../components/retirement/useUnsavedGuard.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 import { Badge, Card, ErrorText, LoadErrors } from "../../components/ui.js";
 
 type Tab = "changes" | "settings" | "history";

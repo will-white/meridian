@@ -13,6 +13,7 @@ import { useIsViewer } from "../components/investments/queries.js";
 import { BackupsCard } from "../components/settings/BackupsCard.js";
 import { InstallCard } from "../components/settings/InstallCard.js";
 import { SecuritySettings } from "../components/settings/SecuritySettings.js";
+import { useUnsavedGuard } from "../lib/unsavedGuard.js";
 import "./SettingsPage.css";
 
 export interface Form {
@@ -133,6 +134,7 @@ export function SettingsPage() {
   const [clientError, setClientError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const zones = useMemo(zoneList, []);
+  useUnsavedGuard(dirty);
 
   useEffect(() => {
     if (settings.data && !dirty) setForm(fromView(settings.data));

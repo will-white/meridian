@@ -23,6 +23,7 @@ import {
 import { priceModeLabel } from "../../lib/reconcileView.js";
 import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./SecuritiesPage.css";
 
@@ -372,6 +373,7 @@ function SecurityFields({ form, onChange, isCash }: { form: SecurityForm; onChan
 
 function SecurityEditForm({ security, pending, error, onSave, onClose }: { security: SecurityView; pending: boolean; error: unknown; onSave: (body: UpdateSecurityBody) => void; onClose: () => void }) {
   const [form, setForm] = useState<SecurityForm>(() => securityForm(security));
+  useUnsavedForm(form);
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -402,6 +404,7 @@ function SecurityEditForm({ security, pending, error, onSave, onClose }: { secur
 
 function CreateSecurityCard({ initialTicker, pending, error, onCreate, onClose }: { initialTicker: string; pending: boolean; error: unknown; onCreate: (body: CreateSecurityBody) => void; onClose: () => void }) {
   const [form, setForm] = useState<SecurityForm>(() => newSecurityForm(initialTicker));
+  useUnsavedForm(form);
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -433,6 +436,7 @@ function CreateSecurityCard({ initialTicker, pending, error, onCreate, onClose }
 function AliasForm({ security, pending, error, onAdd, onClose }: { security: SecurityView; pending: boolean; error: unknown; onAdd: (kind: SecurityIdentityKind, value: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<SecurityIdentityKind>("ticker");
   const [value, setValue] = useState("");
+  useUnsavedForm(value);
   return (
     <form
       className="row wrap sec-alias"

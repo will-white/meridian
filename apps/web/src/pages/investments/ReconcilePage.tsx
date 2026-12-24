@@ -13,6 +13,7 @@ import { ReconcileForm } from "../../components/investments/ReconcileForm.js";
 import { invalidateReconcile, ReconcileHistory } from "../../components/investments/ReconcileHistory.js";
 import { ReconcilePreview } from "../../components/investments/ReconcilePreview.js";
 import { INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./ReconcilePage.css";
 
@@ -48,6 +49,9 @@ export function ReconcilePage() {
   const [rows, setRows] = useState<ReconcileRowForm[]>([]);
   const [statementTotal, setStatementTotal] = useState("");
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
+  /** The statement was typed into since it was opened, prefilled or recorded. Checking it saves nothing, so a viewer has nothing to lose. */
+  const [typed, setTyped] = useState(false);
+  useUnsavedGuard(typed && !viewer);
 
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts"), staleTime: INVESTMENTS_STALE_MS });
   const securities = useQuery({ queryKey: ["securities", "all"], queryFn: () => api<SecurityView[]>("/investments/securities"), staleTime: INVESTMENTS_STALE_MS });
@@ -71,6 +75,7 @@ export function ReconcilePage() {
     setRows([]);
     setStatementTotal("");
     setResult(null);
+    setTyped(false);
   }, [accountId, date]);
 
   const parsed = useMemo(() => parseReconcileRows(rows), [rows]);
@@ -98,6 +103,7 @@ export function ReconcilePage() {
   const commit = useMutation({
     mutationFn: (b: ReconcileCommitBody) => api<ReconcileCommitResponse>("/reconcile/commit", { method: "POST", body: b }),
     onSuccess: (r, b) => {
+      setTyped(false);
       setResult({ text: commitResultText(r, b.date), ok: r.matchesToDollar });
       invalidateReconcile(qc);
     },
@@ -186,10 +192,16 @@ export function ReconcilePage() {
             </p>
             <ReconcileForm
               rows={rows}
-              onChange={setRows}
+              onChange={(r) => {
+                setRows(r);
+                setTyped(true);
+              }}
               tickers={tickers}
               statementTotal={statementTotal}
-              onStatementTotal={setStatementTotal}
+              onStatementTotal={(v) => {
+                setStatementTotal(v);
+                setTyped(true);
+              }}
               sumCents={parsed.ok ? parsed.sumCents : null}
               errors={parsed.ok ? {} : parsed.errors}
               onPrefill={prefill}

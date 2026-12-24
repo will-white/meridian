@@ -20,6 +20,7 @@ import {
   type GoalCategoryOption,
   type GoalFormState,
 } from "../lib/planGoalForm.js";
+import { useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./GoalsPage.css";
 
 interface GoalFormProps {
@@ -39,6 +40,7 @@ function GoalForm({ goal, categories, accounts, goals, currentMonth, pending, er
   const accountOptions = linkedAccountOptions(accounts, goals, goal?.id ?? null);
   const [f, setF] = useState<GoalFormState>(() => initialGoalForm(goal, currentMonth));
   const [formError, setFormError] = useState<string | null>(null);
+  useUnsavedForm(f);
   const set = <K extends keyof GoalFormState>(key: K, value: GoalFormState[K]) => setF((prev) => ({ ...prev, [key]: value }));
   const editing = goal !== null;
 

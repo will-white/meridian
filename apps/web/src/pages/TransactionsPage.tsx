@@ -8,7 +8,7 @@ import { api, query } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
 import { TRANSACTION_DRAG_TYPE, canDragToRecategorize, recategorizePrompt, ruleSavedNotice, type RulePromptTarget } from "../lib/recategorize.js";
 import { buildManualTransaction, transferLabel, type ManualTransactionForm, type TransactionEditBody } from "../lib/register.js";
-import { invalidateLedger, recategorizeOptions } from "../lib/registerMutations.js";
+import { invalidateLedger, forgetTransaction, recategorizeOptions } from "../lib/registerMutations.js";
 import { amountOfLines, type SplitRequestLine } from "../lib/splits.js";
 import { useDebounced } from "../lib/useDebounced.js";
 import { useLocalToday } from "../lib/useLocalToday.js";
@@ -18,6 +18,7 @@ import { RowActions } from "../components/transactions/RowActions.js";
 import { RulePrompt } from "../components/transactions/RulePrompt.js";
 import { SplitEditor } from "../components/transactions/SplitEditor.js";
 import { Badge, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
+import { useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./TransactionsPage.css";
 
 type Transfers = "include" | "exclude" | "only";
@@ -189,8 +190,9 @@ export function TransactionsPage() {
       else if (v.action === "transfer") await api<TransactionView>(`/transactions/${v.id}`, { method: "PATCH", body: { isTransfer: true } });
       else await api<{ ok: true }>(`/transactions/${v.id}`, { method: "DELETE" });
     },
-    onSuccess: () => {
+    onSuccess: (_, v) => {
       setCorrecting(null);
+      if (v.action === "delete") forgetTransaction(qc, v.id);
       invalidate();
       void qc.invalidateQueries({ queryKey: ["accounts"] });
     },
@@ -557,6 +559,7 @@ function AddTransaction({ accounts, categories, pending, error, onSave }: { acco
   const today = useLocalToday();
   const [form, setForm] = useState<ManualTransactionForm>(() => ({ ...EMPTY_FORM, date: today }));
   const [problem, setProblem] = useState<string | null>(null);
+  useUnsavedForm(form);
   const set = (patch: Partial<ManualTransactionForm>) => setForm({ ...form, ...patch });
   const submit = (e: FormEvent) => {
     e.preventDefault();

@@ -4,6 +4,7 @@ import { NETWORK_ERROR_MESSAGE } from "../lib/api.js";
 import { useAuthStatus, useLogout } from "../lib/auth.js";
 import { NAV_LINKS, pageTitle, revealInside } from "../lib/navigation.js";
 import { useAppUpdate } from "../lib/swUpdate.js";
+import { SIGN_OUT_QUESTION, confirmLeave } from "../lib/unsavedGuard.js";
 import { useDocumentTitle } from "../lib/useDocumentTitle.js";
 import { ErrorBoundary, PageError } from "./ErrorBoundary.js";
 
@@ -55,7 +56,7 @@ export function Layout() {
         </ul>
         <div className="nav-foot">
           <span className="muted nav-user">{status.data?.username}</span>
-          <button className="link" onClick={() => logout.mutate()} disabled={logout.isPending}>
+          <button className="link" onClick={() => confirmLeave(SIGN_OUT_QUESTION) && logout.mutate()} disabled={logout.isPending}>
             Sign out
           </button>
         </div>

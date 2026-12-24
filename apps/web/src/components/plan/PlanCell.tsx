@@ -2,6 +2,7 @@ import { memo, useRef, useState, type CSSProperties, type FocusEvent, type Keybo
 import type { PlanCellView, PlanRow } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { carriedText, plannedInputValue, resolveCellCommit, sourceMarker, type CellCommit, type PlanCategoryRow } from "../../lib/plan.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 export type MoveDir = "up" | "down" | "left" | "right";
 export type MonthState = "past" | "current" | "future";
@@ -68,6 +69,7 @@ export const CategoryCell = memo(function CategoryCell({ row, cell, month, rowIn
   const draftRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  useUnsavedGuard(draft !== null && draft !== display);
 
   const setDraftBoth = (v: string | null) => {
     draftRef.current = v;

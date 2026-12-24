@@ -5,6 +5,7 @@ import { api, query } from "../../lib/api.js";
 import { useDebounced } from "../../lib/useDebounced.js";
 import { NOTES_MAX, PAYEE_MAX, transactionEditBody, transactionEditForm, type TransactionEditBody, type TransactionEditForm } from "../../lib/register.js";
 import { ErrorText, LoadErrors } from "../ui.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 /**
  * A row's payee, notes and tags (audit a8-ledger-ui-04): the fields the household owns, which a
@@ -14,6 +15,7 @@ import { ErrorText, LoadErrors } from "../ui.js";
 export function TransactionEditor({ transaction: t, pending, error, onSave }: { transaction: TransactionView; pending: boolean; error: unknown; onSave: (body: TransactionEditBody) => void }) {
   const [form, setForm] = useState<TransactionEditForm>(() => transactionEditForm(t));
   const [problem, setProblem] = useState<string | null>(null);
+  useUnsavedForm(form);
   const typed = useDebounced(form.payee.trim(), 250);
   const suggestions = useQuery({
     queryKey: ["payees", "suggest", typed],

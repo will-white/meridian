@@ -18,6 +18,7 @@ import {
 } from "../lib/rulesForm.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
+import { useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./RulesPage.css";
 
 /** The names of accounts and categories are undefined until their lists have loaded: nothing is called removed before (audit b8-web-layout-13). */
@@ -84,6 +85,7 @@ function RuleEditor({
   const [form, setForm] = useState<RuleForm>(initial);
   const [applyTo, setApplyTo] = useState<"none" | "uncategorized" | "all">("uncategorized");
   const [clientError, setClientError] = useState<string | null>(null);
+  useUnsavedForm(form);
   const set = (patch: Partial<RuleForm>) => setForm({ ...form, ...patch });
   const submit = (e: FormEvent) => {
     e.preventDefault();

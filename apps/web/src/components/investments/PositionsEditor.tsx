@@ -7,6 +7,7 @@ import { buildPositionsBody, derivedPriceText, derivedValueText, emptyPositionRo
 import { ErrorText, LoadErrors } from "../ui.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS } from "./queries.js";
 import { SecurityPicker } from "./SecurityPicker.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 /**
  * Enter or correct an account's positions by hand (imports design §3.10):
@@ -24,6 +25,7 @@ export function PositionsEditor({ accountId, initial, defaultDate, today, onClos
   const [statementTotal, setStatementTotal] = useState("");
   const [clientError, setClientError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  useUnsavedForm([rows, asOfDate, statementTotal]);
 
   const save = useMutation({
     mutationFn: (body: ManualPositionsBody) => api<HoldingSnapshotView>(`/investments/accounts/${accountId}/positions`, { method: "PUT", body }),

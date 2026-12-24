@@ -49,3 +49,14 @@ export function recategorizeOptions(
     onSettled: () => invalidateLedger(qc),
   };
 }
+
+/** The query behind a row's "Pair with the other leg of a transfer". */
+export const transferCandidatesKey = (id: string) => ["transactions", "transfer-candidates", id] as const;
+
+/**
+ * A deleted row's queries go before the lists refresh: the row's panel is still on the page at
+ * that moment, and refreshing its transfer candidates would ask for a row that is gone (404).
+ */
+export function forgetTransaction(qc: QueryClient, id: string): void {
+  qc.removeQueries({ queryKey: transferCandidatesKey(id) });
+}

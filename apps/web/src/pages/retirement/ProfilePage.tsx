@@ -11,7 +11,7 @@ import { BaselineBanner } from "../../components/retirement/BaselineBanner.js";
 import { useProfileForm } from "../../components/retirement/formContext.js";
 import { ProfileForm } from "../../components/retirement/ProfileForm.js";
 import { invalidateRetirement, profileKey, useRetirementMeta, useRetirementProfile } from "../../components/retirement/queries.js";
-import { useUnsavedGuard } from "../../components/retirement/useUnsavedGuard.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 import { useIsViewer } from "../../components/investments/queries.js";
 import { Empty, ErrorText } from "../../components/ui.js";
 

@@ -3,6 +3,7 @@ import { Cadence, type AccountView, type Bucket, type CategoryView, type PayeeVi
 import { CurrentOption, ErrorText } from "../ui.js";
 import { CADENCE_LABELS, MONTH_NAMES, categoryPlanHint, expectedLabel, scheduleSummary } from "./recurringFormat.js";
 import { createBodyFromForm, emptyForm, formFromItem, type CreateBody, type RecurringFormState, type UpdateBody, updateBodyFromForm } from "./recurringForm.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 const BUCKETS: Array<[Bucket, string]> = [
   ["bills", "Bills"],
@@ -37,6 +38,7 @@ export function RecurringForm(props: Props) {
   const [form, setForm] = useState<RecurringFormState>(() => (props.mode === "create" ? (props.initial ?? emptyForm()) : formFromItem(props.item)));
   const [showDetails, setShowDetails] = useState(props.mode !== "confirm");
   const [formError, setFormError] = useState<string | null>(null);
+  useUnsavedForm(form);
   const set = <K extends keyof RecurringFormState>(key: K, value: RecurringFormState[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   const submit = (e: FormEvent) => {

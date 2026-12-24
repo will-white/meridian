@@ -3,6 +3,7 @@ import type { TransactionView, TransferCandidateView } from "@meridian/shared";
 import { api } from "../../lib/api.js";
 import { canDelete, candidateLabel, deleteWarning } from "../../lib/ledgerCorrections.js";
 import { splitTransferQuestion, type TransactionEditBody } from "../../lib/register.js";
+import { transferCandidatesKey } from "../../lib/registerMutations.js";
 import { ErrorText } from "../ui.js";
 import { TransactionEditor } from "./TransactionEditor.js";
 
@@ -43,7 +44,7 @@ export function RowActions({
     return question === null || window.confirm(question);
   };
   const candidates = useQuery({
-    queryKey: ["transactions", "transfer-candidates", t.id],
+    queryKey: transferCandidatesKey(t.id),
     queryFn: () => api<TransferCandidateView[]>(`/transactions/${t.id}/transfer-candidates`),
     enabled: !t.isTransfer,
   });

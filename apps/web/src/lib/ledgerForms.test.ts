@@ -1,10 +1,10 @@
-import { MutationObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountView, HouseholdSettingView, TransactionList, TransactionView } from "@meridian/shared";
 import * as apiModule from "./api.js";
 import { closeQuestion, netWorthCents, parseManualBalance, parseThreshold, reopenNotice, typeChangeQuestion, typeChangeRefusal } from "./accountForms.js";
 import { accountTypeLabel } from "./format.js";
-import { recategorizeOptions } from "./registerMutations.js";
+import { forgetTransaction, invalidateLedger, recategorizeOptions, transferCandidatesKey } from "./registerMutations.js";
 import { buildManualTransaction, parseTags, splitTransferQuestion, transactionEditBody, transactionEditForm, transferLabel, withCategory } from "./register.js";
 import { buildRule, emptyRuleForm, ruleAccountOptions, ruleCategoryOptions, ruleFormFrom } from "./rulesForm.js";
 import { buildSplitLines } from "./splits.js";
@@ -289,6 +289,23 @@ describe("a8-ledger-ui-16 and -05: the category change shows at once, goes back 
     const out = withCategory(data, U(102), U(300), "Groceries")!;
     expect(out.pages[0]!.items.map((r) => r.categoryId)).toEqual([null, U(300)]);
     expect(withCategory(data, U(999), U(300), "Groceries")).toBe(data);
+  });
+});
+
+describe("owner-09: deleting a row asks nothing more about it", () => {
+  it("the row's transfer candidates are not fetched again while its panel is still open; another row's are", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const asked: string[] = [];
+    const open = (id: string) =>
+      new QueryObserver(qc, { queryKey: transferCandidatesKey(id), queryFn: async () => (asked.push(id), []) }).subscribe(() => undefined);
+    const close = [open(U(101)), open(U(102))];
+    await vi.waitFor(() => expect(asked).toEqual([U(101), U(102)]));
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    forgetTransaction(qc, U(101));
+    invalidateLedger(qc);
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked[2]).toBe(U(102));
+    for (const c of close) c();
   });
 });
 

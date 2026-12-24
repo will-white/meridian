@@ -6,6 +6,7 @@ import { api } from "../../lib/api.js";
 import { defaultTradeAmountCents, emptyTradeForm, parseTradeForm, securityLabel, TRADE_TYPES, type TradeFormState } from "../../lib/investmentForms.js";
 import { ErrorText } from "../ui.js";
 import { invalidateInvestments } from "./queries.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 /**
  * Record a trade by hand (imports design §3.10, §5): a type-switched form
@@ -39,6 +40,7 @@ export function TradeForm({
   const qc = useQueryClient();
   const [form, setForm] = useState<TradeFormState>(() => ({ ...emptyTradeForm(today, initialType), counterpartyAccountId, direction: counterpartyAccountId ? "out" : "in" }));
   const [clientError, setClientError] = useState<string | null>(null);
+  useUnsavedForm(form);
   const others = accounts.filter((a) => a.id !== accountId && isInvestmentAccountType(a.type) && !a.closed);
   const tradable = securities.filter((s) => !s.archived && s.type !== "cash");
 

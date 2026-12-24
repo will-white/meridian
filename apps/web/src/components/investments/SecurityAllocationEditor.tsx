@@ -5,6 +5,7 @@ import { api } from "../../lib/api.js";
 import { ASSET_CLASSES, assetClassLabel, parseSplitsForm, splitRows, type SplitRowForm } from "../../lib/investments.js";
 import { ErrorText } from "../ui.js";
 import { invalidateInvestments } from "./queries.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 /**
  * A security's primary asset class and optional splits (plan decision 16):
@@ -18,6 +19,7 @@ export function SecurityAllocationEditor({ security, onClose }: { security: Secu
   const [primary, setPrimary] = useState<AssetClass>(security.assetClass);
   const [rows, setRows] = useState<SplitRowForm[]>(() => splitRows(security.splits));
   const [clientError, setClientError] = useState<string | null>(null);
+  useUnsavedForm([primary, rows]);
   const isCash = security.type === "cash";
 
   const save = useMutation({

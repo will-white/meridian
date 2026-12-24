@@ -3,6 +3,7 @@ import type { CategoryView, TransactionView } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { MAX_SPLIT_LINES, buildSplitLines, initialSplitDraft, splitRemainderLabel, type SplitDraftLine, type SplitRequestLine } from "../../lib/splits.js";
 import { CurrentOption, ErrorText } from "../ui.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 export interface SplitEditorProps {
   transaction: TransactionView;
@@ -23,6 +24,7 @@ export function SplitEditor({ transaction, categories, pending, error, onSave, o
   const total = BigInt(transaction.amountCents);
   const [lines, setLines] = useState<SplitDraftLine[]>(() => initialSplitDraft(transaction));
   const [problem, setProblem] = useState<string | null>(null);
+  useUnsavedForm(lines);
   const status = splitRemainderLabel(total, lines);
   const patch = (index: number, change: Partial<SplitDraftLine>) => {
     setProblem(null);

@@ -6,6 +6,7 @@ import { money } from "../../lib/format.js";
 import { ASSET_CLASSES, assetClassLabel, bpToPpInput, dollarsToCents, formatBp, parseTargetsForm, ppToBp, targetsForm, targetsSumBp, type TargetsForm } from "../../lib/investments.js";
 import { ErrorText } from "../ui.js";
 import { invalidateInvestments } from "./queries.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 /**
  * The household's allocation targets (plan decision 16): six percent inputs
@@ -29,6 +30,7 @@ export function AllocationTargetsEditor({
   const qc = useQueryClient();
   const [form, setForm] = useState<TargetsForm>(() => targetsForm(classes, targetsSet));
   const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty);
   const [clientError, setClientError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -116,6 +118,7 @@ function RebalanceSettings({ settings }: { settings: HouseholdSettingView }) {
   const [band, setBand] = useState(() => bpToPpInput(settings.rebalanceBandBp));
   const [minTrade, setMinTrade] = useState(() => money(settings.rebalanceMinTradeCents).replace(/^\$/, ""));
   const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty);
   const [clientError, setClientError] = useState<string | null>(null);
 
   useEffect(() => {

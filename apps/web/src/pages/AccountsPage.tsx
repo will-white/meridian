@@ -11,6 +11,7 @@ import { balanceFieldLabel, closeQuestion, isDebtType, netWorthCents, owedText, 
 import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
 import { FidelityBadge } from "../components/investments/FidelityBadge.js";
 import { useIsViewer } from "../components/investments/queries.js";
+import { useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./AccountsPage.css";
 
 const GROUPS: Array<[string, AccountView["type"][]]> = [
@@ -88,6 +89,7 @@ function cashFlowSummary(a: AccountView, nameOf: (id: string) => string): string
 function CashFlowEditor({ account, accounts, pending, error, onSave, onClose }: { account: AccountView; accounts: AccountView[]; pending: boolean; error: unknown; onSave: (patch: CashFlowPatch) => void; onClose: () => void }) {
   const [form, setForm] = useState<EditorForm>(() => editorForm(account));
   const [clientError, setClientError] = useState<string | null>(null);
+  useUnsavedForm(form);
   const payers = accounts.filter((x) => x.id !== account.id && x.onBudget && !x.closed && (x.type === "checking" || x.type === "savings"));
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -165,6 +167,7 @@ function CashFlowEditor({ account, accounts, pending, error, onSave, onClose }: 
 function BalanceEditor({ account, pending, error, onSave, onClose }: { account: AccountView; pending: boolean; error: unknown; onSave: (body: { balanceCents: string; date?: string }) => void; onClose: () => void }) {
   const [amount, setAmount] = useState(() => owedText(account.balanceCents, account.type));
   const [date, setDate] = useState("");
+  useUnsavedForm([amount, date]);
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -271,6 +274,7 @@ export function AccountsPage() {
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<AccountView["type"]>("checking");
   const [newBalance, setNewBalance] = useState("");
+  useUnsavedForm([newName, newBalance]);
   const [createError, setCreateError] = useState<string | null>(null);
   const [balanceEditing, setBalanceEditing] = useState<string | null>(null);
 

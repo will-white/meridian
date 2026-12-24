@@ -16,6 +16,7 @@ import { LotPickDialog } from "../../components/investments/LotPickDialog.js";
 import { PositionsEditor } from "../../components/investments/PositionsEditor.js";
 import { TradeForm } from "../../components/investments/TradeForm.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./AccountInvestmentsPage.css";
 
@@ -565,6 +566,7 @@ function TxnEditForm({ txn, today, pending, error, onSave, onClose }: { txn: Inv
   const [amount, setAmount] = useState(formatCents(BigInt(txn.amountCents)));
   const [fee, setFee] = useState(formatCents(BigInt(txn.feeCents)));
   const [memo, setMemo] = useState(txn.memo ?? "");
+  useUnsavedForm([date, quantity, price, amount, fee, memo]);
   const [clientError, setClientError] = useState<string | null>(null);
   const hasShares = txn.type === "buy" || txn.type === "sell" || txn.type === "reinvest" || (txn.type === "transfer" && txn.securityId !== null);
   const submit = (e: FormEvent) => {
