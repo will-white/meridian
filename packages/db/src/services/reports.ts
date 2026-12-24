@@ -41,7 +41,7 @@ import {
 import type { DbOrTx } from "../index.js";
 import { account, balanceSnapshot, category, categoryGroup, payee, recurring, savingsGoal, tag, transaction } from "../schema/index.js";
 import { PlanError } from "./audit.js";
-import { countActualTransactions, loadCategoryActuals, loadGoalLinks, loadGoalNets, loadPayeeActuals, loadUncategorized, type UncategorizedActual } from "./plan.js";
+import { countActualTransactions, loadCategoryActuals, loadGoalLinks, loadGoalNets, loadPayeeActuals, loadUncategorized, loadWindowActuals, type UncategorizedActual } from "./plan.js";
 import { countsInPastNetWorth, ledgerFilterSql, type LedgerFilter } from "./planScope.js";
 import { listSubscriptions } from "./recurring.js";
 
@@ -136,7 +136,8 @@ async function loadCategoryInfo(db: DbOrTx): Promise<Map<string, CategoryInfo>> 
 
 /** One summand of a report: an amount in its bucket's direction, as `computePlan` counts it. */
 interface Entry {
-  categoryId: string;
+  /** Null for a payee's sum, which is of a bucket's categories together. */
+  categoryId: string | null;
   bucket: Bucket;
   month: MonthKey;
   cents: bigint;
@@ -153,11 +154,21 @@ const exclusiveEnd = (r: DateRange): IsoDate => addDays(r.to, 1);
 async function loadEntries(db: DbOrTx, range: DateRange, filter: LedgerFilter, categories: ReadonlyMap<string, CategoryInfo>, byPayee = false): Promise<Entry[]> {
   const hi = exclusiveEnd(range);
   const out: Entry[] = [];
-  const actuals = byPayee ? await loadPayeeActuals(db, range.from, hi, filter) : (await loadCategoryActuals(db, range.from, hi, filter)).map((a) => ({ ...a, payeeId: null }));
-  for (const a of actuals) {
-    const c = categories.get(a.categoryId);
-    if (c) out.push({ categoryId: c.id, bucket: c.bucket, month: a.month, cents: bucketSign(c.bucket) * a.signedCents, count: a.count, payeeId: a.payeeId, goalTransfer: false });
+  if (byPayee) {
+    for (const a of await loadPayeeActuals(db, range.from, hi, filter)) out.push({ categoryId: null, bucket: a.bucket, month: a.month, cents: bucketSign(a.bucket) * a.signedCents, count: a.count, payeeId: a.payeeId, goalTransfer: false });
+  } else {
+    for (const a of await loadCategoryActuals(db, range.from, hi, filter)) {
+      const c = categories.get(a.categoryId);
+      if (c) out.push({ categoryId: c.id, bucket: c.bucket, month: a.month, cents: bucketSign(c.bucket) * a.signedCents, count: a.count, payeeId: null, goalTransfer: false });
+    }
   }
+  return [...out, ...(await loadGoalEntries(db, range, filter, categories))];
+}
+
+/** The goals' net transfers of a range, under their categories. */
+async function loadGoalEntries(db: DbOrTx, range: DateRange, filter: LedgerFilter, categories: ReadonlyMap<string, CategoryInfo>): Promise<Entry[]> {
+  const hi = exclusiveEnd(range);
+  const out: Entry[] = [];
   const byGoal = new Map([...categories.values()].flatMap((c) => (c.goalId === null ? [] : [[c.goalId, c] as const])));
   for (const n of await loadGoalNets(db, range.from, hi, await loadGoalLinks(db), filter)) {
     const c = byGoal.get(n.goalId);
@@ -220,30 +231,40 @@ export async function spendingReport(db: DbOrTx, q: SpendingInput): Promise<Spen
   if (buckets.includes("income")) throw new PlanError(400, "validation", "Income is not spending");
   const categories = await loadCategoryInfo(db);
   const byPayee = groupBy === "payee";
-  const keyOf = (e: Entry): string => (!byPayee ? e.categoryId : e.goalTransfer ? TRANSFERS_KEY : (e.payeeId ?? NO_PAYEE_KEY));
+  const keyOf = (e: Entry): string => (!byPayee ? e.categoryId! : e.goalTransfer ? TRANSFERS_KEY : (e.payeeId ?? NO_PAYEE_KEY));
 
   const sums = new Map<string, SpendingSums>();
   const total = noSums();
-  const collect = async (range: DateRange, add: (s: SpendingSums, e: Entry) => void): Promise<void> => {
-    for (const e of await loadEntries(db, range, filter, categories, byPayee)) {
-      if (!buckets.includes(e.bucket)) continue;
-      const key = keyOf(e);
-      const s = sums.get(key) ?? noSums();
-      sums.set(key, s);
-      add(s, e);
-      add(total, e);
-    }
+  const addTo = (key: string, add: (s: SpendingSums) => void): void => {
+    const s = sums.get(key) ?? noSums();
+    sums.set(key, s);
+    add(s);
+    add(total);
   };
-  await collect({ from: q.from, to: q.to }, (s, e) => {
+  const collect = (entries: readonly Entry[], add: (s: SpendingSums, e: Entry) => void): void => {
+    for (const e of entries) if (buckets.includes(e.bucket)) addTo(keyOf(e), (s) => add(s, e));
+  };
+  collect(await loadEntries(db, q, filter, categories, byPayee), (s, e) => {
     s.amount += e.cents;
     // Of the ledger's lines; the transactions are counted below.
     if (e.goalTransfer) s.count += e.count;
     s.byMonth.set(e.month, (s.byMonth.get(e.month) ?? 0n) + e.cents);
     if (!windows.partial) s.basis += e.cents;
   });
-  if (windows.partial) await collect(windows.basis, (s, e) => void (s.basis += e.cents));
-  await collect(windows.previous, (s, e) => void (s.previous += e.cents));
-  await collect(windows.yearAgo, (s, e) => void (s.yearAgo += e.cents));
+  // What the range is compared with needs no months: one pass over the ledger for all of it.
+  const compared: Array<readonly [DateRange, "basis" | "previous" | "yearAgo"]> = [
+    [windows.previous, "previous"],
+    [windows.yearAgo, "yearAgo"],
+  ];
+  if (windows.partial) compared.push([windows.basis, "basis"]);
+  for (const a of await loadWindowActuals(db, compared.map(([range]) => range), filter, groupBy)) {
+    if (!buckets.includes(a.bucket)) continue;
+    compared.forEach(([, field], i) => {
+      const cents = a.signedCents[i]!;
+      if (cents !== null) addTo(a.key ?? NO_PAYEE_KEY, (s) => void (s[field] += bucketSign(a.bucket) * cents));
+    });
+  }
+  for (const [range, field] of compared) collect(await loadGoalEntries(db, range, filter, categories), (s, e) => void (s[field] += e.cents));
 
   const counted = await countActualTransactions(db, q.from, exclusiveEnd(q), filter, groupBy, buckets);
   for (const [key, n] of counted.byKey) sums.get(key ?? NO_PAYEE_KEY)!.count += n;
@@ -316,7 +337,7 @@ export async function cashFlowReport(db: DbOrTx, q: ReportInput): Promise<CashFl
   const { meta, filter } = await reportBase(db, q);
   const categories = await loadCategoryInfo(db);
   const sums = new Map<string, bigint>();
-  for (const e of await loadEntries(db, q, filter, categories)) sums.set(e.categoryId, (sums.get(e.categoryId) ?? 0n) + e.cents);
+  for (const e of await loadEntries(db, q, filter, categories)) sums.set(e.categoryId!, (sums.get(e.categoryId!) ?? 0n) + e.cents);
   const uncategorized = uncategorizedView(await loadUncategorized(db, q.from, exclusiveEnd(q), filter));
   // Throws when the chart does not balance: a 500 in the log, never a slightly wrong chart.
   const sankey = buildSankey(

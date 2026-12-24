@@ -221,9 +221,17 @@ describe.skipIf(!TEST_DATABASE_URL).each([1, 2, 3])("equality rule on a random l
   });
 
   it("payees partition the actuals", async () => {
-    const byCategory = new Map<string, bigint>();
-    for (const p of await loadPayeeActuals(t.db, lo, hi)) byCategory.set(`${p.categoryId}|${p.month}`, (byCategory.get(`${p.categoryId}|${p.month}`) ?? 0n) + p.signedCents);
-    expect(byCategory).toEqual(new Map((await loadCategoryActuals(t.db, lo, hi)).map((a) => [`${a.categoryId}|${a.month}`, a.signedCents])));
+    const byBucket = (rows: Array<{ bucket: string; month: string; signedCents: bigint; count: number }>) => {
+      const out = new Map<string, { cents: bigint; count: number }>();
+      for (const r of rows) {
+        const s = out.get(`${r.bucket}|${r.month}`) ?? { cents: 0n, count: 0 };
+        out.set(`${r.bucket}|${r.month}`, { cents: s.cents + r.signedCents, count: s.count + r.count });
+      }
+      return out;
+    };
+    const whole = byBucket((await loadCategoryActuals(t.db, lo, hi)).map((a) => ({ ...a, bucket: bucketOf.get(a.categoryId)! })));
+    expect(whole.size).toBeGreaterThan(12);
+    expect(byBucket(await loadPayeeActuals(t.db, lo, hi))).toEqual(whole);
   });
 
   it("equals the register list behind each figure, under account and tag filters", async () => {
@@ -243,7 +251,7 @@ describe.skipIf(!TEST_DATABASE_URL).each([1, 2, 3])("equality rule on a random l
       expect(none).toHaveLength(u?.count ?? 0);
       expect(sum(none.map((r) => contribution(r, (c) => c === null)))).toBe(u?.signedCents ?? 0n);
       // A payee's bills and spending. Off-budget accounts can only count their feed line, which is income.
-      const payees = (await loadPayeeActuals(t.db, mLo, mHi, filter)).filter((p) => ["bills", "spending"].includes(bucketOf.get(p.categoryId)!));
+      const payees = (await loadPayeeActuals(t.db, mLo, mHi, filter)).filter((p) => ["bills", "spending"].includes(p.bucket));
       for (const payeeId of [...L.payeeIds, null]) {
         const rows = await list({ payeeId, buckets: ["bills", "spending"] });
         const inBucket = (c: string | null) => c !== null && ["bills", "spending"].includes(bucketOf.get(c)!);

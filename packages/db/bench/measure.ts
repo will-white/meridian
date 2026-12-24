@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { addMonths } from "@meridian/shared";
 import { createTestDb } from "../src/test/db.js";
 import { importLog } from "../src/schema/index.js";
-import { getDashboard, getPlan, importCsvRows, latestBalances, listTransactions, loadCategoryActuals, netWorth, projectForHousehold, undoImport } from "../src/index.js";
+import { cashFlowReport, getDashboard, getPlan, importCsvRows, incomeSpendingReport, latestBalances, listTransactions, loadCategoryActuals, netWorth, netWorthReport, projectForHousehold, spendingReport, subscriptionsReport, undoImport } from "../src/index.js";
 import { seedTenYears, TEN_YEARS_FROM, TEN_YEARS_TODAY, type TenYears } from "./seedTenYears.js";
 
 /** What docs/design/phase-6/polish.md §5 measures at ten years, against the budgets of §5.3. */
@@ -48,6 +48,18 @@ export async function measureTenYears({ runs = 7, warmUps = 2 } = {}): Promise<{
     await time("listTransactions, newest 50", null, () => listTransactions(db, { limit: 50 }));
     await time("listTransactions, one cell", 50, () => listTransactions(db, { categoryId: S.spendingIds[3]!, from: `${month}-01`, to: `${month}-31`, planScope: true, transfers: "exclude", limit: 200 }));
     await time("listTransactions, text without a hit", null, () => listTransactions(db, { q: "no such text", limit: 50 }));
+
+    // The reports: the last twelve months with their comparisons, and ten years.
+    for (const [label, budget, from] of [["12 months", 250, `${addMonths(month, -11)}-01`], ["120 months", 500, `${addMonths(month, -119)}-01`]] as const) {
+      const q = { today, from, to: `${month}-31` };
+      const buckets = ["bills", "spending"] as const;
+      await time(`spending by category, ${label}`, budget, () => spendingReport(db, { ...q, groupBy: "category", buckets: [...buckets] }));
+      await time(`spending by payee, ${label}`, budget, () => spendingReport(db, { ...q, groupBy: "payee", buckets: [...buckets] }));
+      await time(`income and savings rate, ${label}`, budget, () => incomeSpendingReport(db, q));
+      await time(`cash flow, ${label}`, budget, () => cashFlowReport(db, q));
+      await time(`net worth report, ${label}`, budget, () => netWorthReport(db, q));
+      await time(`subscriptions, ${label}`, budget, () => subscriptionsReport(db, q));
+    }
 
     // Once each: an import changes the ledger, and its undo puts it back.
     const [log] = await db.insert(importLog).values({ kind: "csv", status: "ok", stats: {} }).returning({ id: importLog.id });

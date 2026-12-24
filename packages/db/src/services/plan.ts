@@ -1,5 +1,6 @@
-import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import {
+  addDays,
   addMonths,
   assignGoalNets,
   averageWindow,
@@ -22,6 +23,7 @@ import {
   type AutoPlanInput,
   type Bucket,
   type ComputePlanInput,
+  type DateRange,
   type GoalAccountLink,
   type GoalInput,
   type GoalNetInput,
@@ -158,21 +160,59 @@ export async function loadCategoryActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, 
     .groupBy(cat, lineMonth);
 }
 
-export interface PayeeActual extends ActualInput {
+/** What the spending report sums `loadCategoryActuals`'s lines by: a category, or a payee's part of one bucket. */
+export type ActualKey = "category" | "payee";
+const actualKey = (by: ActualKey) => (by === "category" ? sql<string | null>`${lineCategory}` : sql<string | null>`${transaction.payeeId}`);
+
+export interface PayeeActual {
   /** Null: the rows carry no payee. */
   payeeId: string | null;
+  bucket: Bucket;
+  month: MonthKey;
+  signedCents: bigint;
+  count: number;
 }
 
-/** The lines of `loadCategoryActuals`, also by payee: summed over the payees it is the same table. */
+/**
+ * The lines of `loadCategoryActuals` by payee and bucket: summed over the payees it is that table
+ * by bucket. Not by category, which no payee row needs and which makes twice the rows on ten years.
+ */
 export async function loadPayeeActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter?: LedgerFilter): Promise<PayeeActual[]> {
-  const cat = sql<string>`${lineCategory}`;
   return db
-    .select({ payeeId: transaction.payeeId, categoryId: cat, ...actualSums })
+    .select({ payeeId: transaction.payeeId, bucket: category.bucket, month: lineMonth, signedCents: actualSums.signedCents, count: actualSums.count })
     .from(transaction)
     .innerJoin(account, eq(account.id, transaction.accountId))
     .leftJoin(split, eq(split.transactionId, transaction.id))
+    .innerJoin(category, eq(category.id, lineCategory))
     .where(actualLines(lo, hi, filter))
-    .groupBy(transaction.payeeId, cat, lineMonth);
+    .groupBy(transaction.payeeId, category.bucket, lineMonth);
+}
+
+export interface WindowActual {
+  /** The category's or payee's id. */
+  key: string | null;
+  bucket: Bucket;
+  /** One sum per window, in their order; null where the window has no line. */
+  signedCents: Array<bigint | null>;
+}
+
+/** The same lines summed over whole windows (inclusive dates, which may overlap), all read in one pass. */
+export async function loadWindowActuals(db: DbOrTx, windows: readonly DateRange[], filter: LedgerFilter | undefined, by: ActualKey): Promise<WindowActual[]> {
+  if (windows.length === 0) return [];
+  const lo = windows.reduce((min, w) => (w.from < min ? w.from : min), windows[0]!.from);
+  const to = windows.reduce((max, w) => (w.to > max ? w.to : max), windows[0]!.to);
+  const within = (w: DateRange) => sql`(${transaction.date} between ${w.from}::date and ${w.to}::date)`;
+  const key = actualKey(by);
+  const sums = Object.fromEntries(windows.map((w, i) => [`w${i}`, sql<bigint | null>`(sum(${lineAmount}) filter (where ${within(w)}))::bigint`]));
+  const rows = await db
+    .select({ key, bucket: category.bucket, sums })
+    .from(transaction)
+    .innerJoin(account, eq(account.id, transaction.accountId))
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .innerJoin(category, eq(category.id, lineCategory))
+    .where(and(actualLines(lo, addDays(to, 1), filter), or(...windows.map(within))))
+    .groupBy(key, category.bucket);
+  return rows.map((r) => ({ key: r.key, bucket: r.bucket, signedCents: windows.map((_, i) => r.sums[`w${i}`] ?? null) }));
 }
 
 /**
@@ -180,9 +220,9 @@ export async function loadPayeeActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, fil
  * (key null: no payee), and in all. A split transaction counts once wherever it appears, so a
  * count is the length of the list behind it; adding up counts of lines would not give that.
  */
-export async function countActualTransactions(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter: LedgerFilter | undefined, by: "category" | "payee", buckets: readonly Bucket[]): Promise<{ byKey: Map<string | null, number>; total: number }> {
+export async function countActualTransactions(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter: LedgerFilter | undefined, by: ActualKey, buckets: readonly Bucket[]): Promise<{ byKey: Map<string | null, number>; total: number }> {
   if (buckets.length === 0) return { byKey: new Map(), total: 0 };
-  const key = by === "category" ? sql<string | null>`${lineCategory}` : sql<string | null>`${transaction.payeeId}`;
+  const key = actualKey(by);
   const n = sql<number>`count(distinct ${transaction.id})::int`;
   const where = and(actualLines(lo, hi, filter), inArray(category.bucket, [...buckets]));
   const rows = await db
