@@ -259,14 +259,38 @@ No garbage collection over 2,000 paths in any row. The times are the best round,
 - *Resolver.* It writes the version 2 fields: the returns of the two years before the plan, other household members, Part D, and quotes with the enrolled premium filled in. The new warnings, `enrollment: "at_retirement"`, the synthetic Roth account for conversion rules and the check that a schedule and a rule are not both present belong to B2 and are not there yet.
 - *Different from the design documents.* `STATE_TAX_MODULES` maps a state to its name, its rule sets and which of them are disputed, not to a bare list. A study candidate nests its figures under `score`. `ProfileResponse` has a new field, `storedSchemaVersion`: below 2, the saved profile has not been saved since the update, and the web can show the notice of decision 4 (C4).
 - *Three repairs in the web beyond the listed literals*, because version 2 would have lost data or words there: `parseRunSettingsForm` keeps the saved withdrawal order instead of writing `default`, the scenario history reads settings stored in version 1, and `retirementChanges.ts` has words for the new profile fields (its test walks the schema).
-- *Until the later steps.* The worker does not know `retirement.study` and fails such a job (B5); nothing creates one yet. A run stores the two new series only when the engine's result has them (lane A, then the worker). Settings that the engine does not implement yet, charges included, are accepted and ignored.
+- *Until the later steps.* The worker did not know `retirement.study` before B5. A run stores the two new series only when the engine's result has them (lane A, then the worker). Settings that the engine does not implement yet, charges included, are accepted and ignored.
 
 **B4, studies (2026-12-24).** `runStudy(frozen, deps)` from the new export `@meridian/retirement/studies`: `candidates.ts`, `track.ts` (scores and pairs), `selection.ts` (eligibility, tie set, verdict, reasons), `driver.ts` (stages) and one file per solver. `studyChanges.ts` in shared says what each choice changes (`candidateChange`, `retirementPatch`, `spendingPatch`) and resolves it (`createStudyResolver`), for the study and for `applyStudy` alike. Tests: O1, O2, O5 to O7 and O21 to O25 by hand on made-up scorers; on the real engine, a study gives the same bytes twice. An engine test holds `Z95`, `TIE_Z`, `STATE_TAX_MODULES` and `STATES_WITH_OWN_AGE_CURVE` equal to the engine's.
 
-- *Not run yet:* a study on the thread pool (B5), and a Roth study whose rules do anything: until A4 the engine ignores `conversions`, so every rule scores like the plan without one. The engine tests cover orders, sensitivity and safe spending only.
+- *Not run in B4:* a study on the thread pool (done in B5), and a Roth study whose rules do anything (the engine applies them since A5). The engine tests cover orders, sensitivity and safe spending only.
 - *Added to the result:* reasons `naive_leads` (the closest choice and by how much it trails) and `median_not_ahead` (for `mixed`); the lists `STUDY_NOTES` and `NOT_APPLICABLE_REASONS`; `StudyDeps.paths`, the engine's own path count (`prepare(input).paths`).
 - *Different from `optimizers.md`.* All candidates, orders too, are resolved again from the document, so a study and `applyStudy` freeze the same plan. IRMAA and marketplace candidates are left out when that charge is off, and without years in the conversion window only the naive and the current plan are compared. Refined level amounts are rounded to 1,000 dollars. A changed `lastAge` counts from the later of two people's default ages. Sensitivity moves the retirement month by 12, which is exact for a typed month. Two people retiring together stop at the first to reach their last age. Without sampling a solver has no band and no fresh check.
 - *For lane C:* scores of a comparison can rest on different path counts (`score.paths`); compare candidates through `vsNaive`, which is paired on common paths.
+
+**B5, studies through the API and the worker (2026-12-24).** `retirementStudies.ts` (request, lifecycle, list, retention, `applyStudy`), `requestComparisonRuns` in `retirementCompare.ts`, `studyHash.ts`, routes 25 to 32, and the job `retirement.study` in `apps/worker/src/jobs/retirementStudy.ts`. The two planner jobs share their crash guard, heartbeat and meaning of errors in `retirementWork.ts`. New setting `RETIREMENT_STUDY_MAX_MS` (15 minutes by default, at most 30), one limit for the whole study. The stale-job sweep covers studies.
+
+*One study of each kind through the built API and worker* (2 threads, the planner fixture on 2026-12-24 with 75,000 dollars a year typed, 10,000 paths, a machine shared with other builders):
+
+| Study | Seconds | Paths | Answer | Saved scenario's own run |
+| --- | --- | --- | --- | --- |
+| Withdrawal order | 32.9 | 90,000 | Proportional, beats the default | 8,584 of 10,000 |
+| Roth conversion | 44.0 | 94,000 | No conversions | 8,445 |
+| Claiming | 96.9 | 380,000 | 69 and 68 | 8,576 |
+| Safe spending | 46.3 | 200,000 | 72,200 dollars for 90% | 9,002 |
+| Earliest retirement | 19.9 | 80,000 | 62 | 9,242 |
+| Sensitivity | 17.4 | 70,000 | Seven rows | nothing to save |
+
+The plan itself funds 8,445. Each saved scenario's run gave exactly the count its study had scored, and paired with the plan. A running study stopped 1.1 seconds after it was cancelled. The table is from the tree with A5 and before A7; with A7 merged, the worker's suite ran one study of each kind on the real engine at 2,000 paths.
+
+- *What the study hash holds, different from `optimizers.md` §6.* The question and the frozen plan; for the kinds that resolve candidates again, also the effective document and the baseline without any date, an account's included. With the dates every study would be out of date the next morning. The effective document stands for the profile and its overrides, because overrides hold nulls, which canonical JSON refuses.
+- *`study_stale` also when the profile was edited*, not only the scenario. Balances that moved do not count: every plan moves with them.
+- *`applyStudy` takes a key*: a scored candidate's, a scored retirement age's, or `SAFE_SPENDING_KEY` (`answer`). Anything else is `409 candidate_not_scored`. The new scenario's notes name the study.
+- *Route 32 does not reuse a finished run made on another day's baseline*, although its input is equal: the comparison pairs by the baseline's hash, so the two would never pair. It also names the settings that still prevent pairing.
+- *Route 31 accepts `today`*, as lane C asked.
+- *A run now stores six series*: with A7 the engine returns `lifetime_charges_real_cents`. The two tests that list the stored series name it, and the gate test compares it and `ending_deferred_real_cents` with the engine path by path.
+- *The API and the worker use the engine's `realPlannerEnv`*; the API's own copy is gone.
+- *While a study runs, other jobs wait*, a bank sync included, as with a run. The worker does one job at a time.
 
 **Asked of lane A (A4):** an IRMAA tier alone is no ceiling in a year in which nobody is due Medicare two years later (`optimizers.md` §3.3), and the study tries tiers 0 to 2 alone. Such a year should convert nothing rather than everything; the design does not say.
 
@@ -309,3 +333,7 @@ No garbage collection over 2,000 paths in any row. The times are the best round,
 - *The gain at other heirs' rates* comes from the stored free and deferred means and includes the plan's own rate.
 - *The solver's curve* joins the amounts tried on the full count; amounts of the rough first look appear only outside them, and all are in the table.
 - *Not in the design:* a finished study can be deleted from its page, a card lists the earlier answers still kept, and any scored choice can be saved, not only the winner.
+- *Running a question again on an unchanged plan* says the stored answer still stands; the page offers no way to force a second identical search.
+- *When the plan's own choice stands,* the reasons, the taxes and the save form name the same other choice. The claiming page then does not call any ages the best funded if all are within chance.
+
+Checked in headless Chromium at 1280 and 390 px as owner and viewer, first with fixtures (every study kind done; queued, running, stalled, failed, cancelled, out of date, not applicable, no study, no profile, a plan with an error, API unreachable; dark colours once), then against the built API and worker with B5 and A7: one study of each kind started from its card (11 to 37 seconds each), a cancel, a repeat, the five answers saved as scenarios, three of them run and compared with "Run all on the same balances", a save from an out-of-date study, and a delete. The comparison's average gain after heirs' tax for the saved Roth choice ($459,887) is the figure its study had stored for those futures. Viewers saw no action, and the API answered their attempts with 403.

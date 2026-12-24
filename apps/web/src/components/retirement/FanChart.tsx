@@ -40,7 +40,7 @@ export function FanChart({ fan, input, table, q, onChange }: { fan: FanSeries; i
         <div className="row wrap">
           <Seg label="What is shown" options={VIEWS} value={q.view} onChange={(v) => onChange({ view: v })} />
           <Seg label="Horizontal axis" options={AXES} value={axis} onChange={(a) => onChange({ axis: a === "year" ? "year" : undefined })} />
-          <button type="button" className="secondary" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
+          <button type="button" className="secondary ret-nowrap" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
             {asTable ? "Show as chart" : "Show as table"}
           </button>
         </div>

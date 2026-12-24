@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { compareRuns, isSampledPlan, planChanges, settingsChanges, type ComparedRun, type PairingReasonCode } from "./compare.js";
+import { compareRuns, isSampledPlan, planChanges, settingsChanges, settingsPairingReasons, type ComparedRun, type PairingReasonCode } from "./compare.js";
 import type { SimInput } from "./input.js";
 import { mergePatch } from "./mergePatch.js";
 import { RetirementProfileDoc } from "./profile.js";
-import { defaultRunSettings } from "./settings.js";
+import { defaultRunSettings, type RunSettings } from "./settings.js";
 import { fixtureProfileDoc, fixtureSimInput } from "./testFixtures.js";
 
 const A = "a0000000-0000-4000-8000-000000000001";
@@ -109,5 +109,21 @@ describe("what changed", () => {
       { path: "withdrawalOrder", before: a.withdrawalOrder, after: b.withdrawalOrder },
     ]);
     expect(settingsChanges(b, a)).toContainEqual({ path: "returnShift", before: b.returnShift });
+  });
+});
+
+describe("settingsPairingReasons (route 32)", () => {
+  const base = defaultRunSettings();
+  it("equal settings, or ones that differ in the plan only, warn of nothing", () => {
+    expect(settingsPairingReasons(base, { ...base, conversions: { kind: "schedule" } }, B)).toEqual([]);
+  });
+  it("another seed, path count or return model is named; the historical model's path count is its own", () => {
+    expect(settingsPairingReasons(base, { ...base, seed: base.seed + 1, paths: 5000 }, B)).toEqual([
+      { code: "seed_differs", scenarioId: B, first: String(base.seed), other: String(base.seed + 1) },
+      { code: "paths_differ", scenarioId: B, first: String(base.paths), other: "5000" },
+    ]);
+    const historical = { ...base, returnModel: { kind: "historical" } as RunSettings["returnModel"] };
+    expect(settingsPairingReasons(historical, { ...historical, paths: 5000 }, B)).toEqual([]);
+    expect(settingsPairingReasons(base, { ...historical, paths: 5000 }, B).map((r) => r.code)).toEqual(["return_model_differs"]);
   });
 });

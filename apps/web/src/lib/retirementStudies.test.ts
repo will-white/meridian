@@ -222,3 +222,28 @@ describe("states", () => {
     expect(scenarioNameFor("x".repeat(80), "y", []).length).toBe(80);
   });
 });
+
+describe("when the plan's own claiming ages stand", () => {
+  const plan = "claim:p1-66-0:p2-66-0";
+  const other = "claim:p1-62-0:p2-70-0";
+  const base = claimingResult();
+  const r = claimingResult({
+    winnerKey: plan, confirm: undefined, verdict: "naive_best", reasons: [{ code: "within_noise", data: { key: other, won: 3, lost: 0, fresh: false } }],
+    candidates: base.candidates.map((c) => ({ ...c, tied: true })),
+  });
+
+  it("the reasons, the taxes and the save form name the same other choice", () => {
+    expect(verdictText(r, NAMES).details.join(" ")).toContain("Claiming at 62 (Alex) and 70 (Sam) came out ahead, but not by more than chance (3 futures better, 0 worse).");
+    expect(taxesView(r, NAMES)!.winner).toBe("Alex at 62, Sam at 70");
+    expect(saveOptions(r, NAMES)[0]).toEqual({ key: other, label: "Alex at 62, Sam at 70" });
+    expect(saveOptions(r, NAMES).map((o) => o.key)).not.toContain(plan);
+  });
+
+  it("no ages are called the best funded when none differ from the plan's", () => {
+    expect(claimingDisagreement(r, NAMES)).toBe("Your ages fund as many futures as any others, as far as this simulation can tell; the most income over a lifetime comes with Alex at 62, Sam at 62 ($5.2M).");
+  });
+
+  it("a yearly amount has no cents", () => {
+    expect(choiceText({ type: "conversions", rule: { kind: "level", annualCents: "6300000", window: {} } }, NAMES)).toBe("Convert $63,000 a year (today's dollars)");
+  });
+});

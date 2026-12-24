@@ -3,13 +3,14 @@ import { OkResponse, QueryBoolean, TodayQuery, UuidParams } from "../api.js";
 import { AllocationSource, BasisCoverage, OwnerId, PlanBucket, SimRunStatus } from "../enums.js";
 import { CentsString, IsoDateInput, IsoDateString } from "../wire.js";
 import { RetirementBaseline } from "./baseline.js";
-import { ComparisonPair, RunPairing } from "./compare.js";
+import { ComparisonPair, PairingReason, RunPairing } from "./compare.js";
 import { SimInput } from "./input.js";
 import { ClassWeights, PlanIssue } from "./primitives.js";
 import { RetirementProfileDoc } from "./profile.js";
 import { FanSeries, SimSummary, YearTable } from "./results.js";
 import { ParametricParams } from "./returnModel.js";
 import { RunSettings } from "./settings.js";
+import { StudyDetail, StudyKind, StudyQuestion, StudyView } from "./studies.js";
 import {
   FederalTaxPreviewRequest,
   FederalTaxPreviewResponse,
@@ -20,7 +21,8 @@ import {
 
 /**
  * The planner's routes (`apps/api/src/routes/retirement.ts`, prefix `/api/retirement`): routes 1
- * to 21 of inputs-and-data §4.7 and §4.8 and routes 22 to 24 of tax-rmd-ss §4.4 (seams C42).
+ * to 21 of inputs-and-data §4.7 and §4.8, routes 22 to 24 of tax-rmd-ss §4.4 (seams C42) and
+ * routes 25 to 32 (studies and comparison) of Phase 5's optimizers.md §8.
  * Request contracts use the bounded wire shapes only (the API refuses to register a route that
  * does not); responses carry database values and use the loose shapes. Every read is a GET or a
  * read-only POST; every other mutation is owner-only. Errors are `{ error, code }` through
@@ -118,6 +120,55 @@ export type RunPathParams = z.infer<typeof RunPathParams>;
 /** Route 20. */
 export const UpdateRunBody = z.object({ pinned: z.boolean().optional(), note: z.string().max(500).nullable().optional() }).strict();
 export type UpdateRunBody = z.infer<typeof UpdateRunBody>;
+
+const studyRequest = { today: IsoDateInput.optional(), refresh: z.boolean().default(true), force: z.boolean().default(false) };
+const [orderQuestion, rothQuestion, claimingQuestion, spendingQuestion, retirementQuestion, sensitivityQuestion] = StudyQuestion.options;
+
+/** Route 25: the question (its kind and that kind's own params); `refresh` and `force` as on route 14. */
+export const StudyRequestBody = z.discriminatedUnion("kind", [
+  orderQuestion.extend(studyRequest),
+  rothQuestion.extend(studyRequest),
+  claimingQuestion.extend(studyRequest),
+  spendingQuestion.extend(studyRequest),
+  retirementQuestion.extend(studyRequest),
+  sensitivityQuestion.extend(studyRequest),
+]);
+export type StudyRequestBody = z.infer<typeof StudyRequestBody>;
+
+/** Route 26: newest first. */
+export const StudyListQuery = z.object({
+  scenarioId: Uuid.optional(),
+  kind: StudyKind.optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type StudyListQuery = z.infer<typeof StudyListQuery>;
+
+/**
+ * Route 30: saves a choice of a finished study as a new scenario. `candidateKey` is a scored
+ * candidate's key, a scored retirement option's key, or `SAFE_SPENDING_KEY`. `acceptStale` applies
+ * the choice to the scenario as it is now even when it or the profile was edited since the study.
+ */
+export const StudyApplyBody = z.object({ candidateKey: z.string().min(1).max(200), name: ScenarioName, acceptStale: z.boolean().default(false) }).strict();
+export type StudyApplyBody = z.infer<typeof StudyApplyBody>;
+
+export const MIN_COMPARED_SCENARIOS = 2;
+export const MAX_COMPARED_SCENARIOS = 4;
+const ComparedIds = z.array(Uuid).min(MIN_COMPARED_SCENARIOS).max(MAX_COMPARED_SCENARIOS);
+
+/** Route 31: `?scenarios=a,b`, the first being the one the others are measured against. */
+export const CompareQuery = z.object({
+  scenarios: z
+    .string()
+    .max(400)
+    .transform((s) => s.split(",").map((v) => v.trim()).filter((v) => v.length > 0))
+    .pipe(ComparedIds),
+  today: IsoDateInput.optional(),
+});
+export type CompareQuery = z.infer<typeof CompareQuery>;
+
+/** Route 32. */
+export const CompareRunsBody = z.object({ scenarioIds: ComparedIds, today: IsoDateInput.optional() }).strict();
+export type CompareRunsBody = z.infer<typeof CompareRunsBody>;
 
 // ---- Responses ----
 
@@ -370,8 +421,20 @@ export const ScenarioInputResponse = z.object({
 });
 export type ScenarioInputResponse = z.infer<typeof ScenarioInputResponse>;
 
-export const MIN_COMPARED_SCENARIOS = 2;
-export const MAX_COMPARED_SCENARIOS = 4;
+/** Route 25: 202 with a new study, 200 when an existing one answers the same question. */
+export const StudyRequestResponse = z.object({ study: StudyView, created: z.boolean(), reused: z.boolean(), baselineChanges: z.array(BaselineChange) });
+export type StudyRequestResponse = z.infer<typeof StudyRequestResponse>;
+
+/** Route 26. */
+export const StudyListResponse = z.object({ items: z.array(StudyView) });
+export type StudyListResponse = z.infer<typeof StudyListResponse>;
+
+/**
+ * Route 32: one run per scenario, in the order asked for, on one set of balances. `warnings` name
+ * the settings that will still keep a scenario's run from pairing with the first one's.
+ */
+export const CompareRunsResponse = z.object({ runs: z.array(SimRunView), baselineChanges: z.array(BaselineChange), warnings: z.array(PairingReason) });
+export type CompareRunsResponse = z.infer<typeof CompareRunsResponse>;
 
 /**
  * Route 31 (Phase 5 optimizers.md §11), scenarios in the order asked for; every difference is
@@ -406,7 +469,7 @@ export interface RetirementRoute {
   readonly response: Readonly<Partial<Record<200 | 201 | 202, z.ZodTypeAny>>>;
 }
 
-/** The 24 routes, in the designs' numbering (inputs-and-data §4.7, tax-rmd-ss §4.4). */
+/** The 32 routes, in the designs' numbering (inputs-and-data §4.7, tax-rmd-ss §4.4, Phase 5 optimizers.md §8). */
 export const RETIREMENT_ROUTES: readonly RetirementRoute[] = [
   { n: 1, method: "GET", path: "/meta", role: "any", response: { 200: RetirementMeta } },
   { n: 2, method: "GET", path: "/profile", role: "any", querystring: TodayQuery, response: { 200: ProfileResponse } },
@@ -447,4 +510,20 @@ export const RETIREMENT_ROUTES: readonly RetirementRoute[] = [
     body: SocialSecurityPreviewRequest,
     response: { 200: SocialSecurityPreviewResponse },
   },
+  {
+    n: 25,
+    method: "POST",
+    path: "/scenarios/:id/studies",
+    role: "owner",
+    params: UuidParams,
+    body: StudyRequestBody,
+    response: { 200: StudyRequestResponse, 202: StudyRequestResponse },
+  },
+  { n: 26, method: "GET", path: "/studies", role: "any", querystring: StudyListQuery, response: { 200: StudyListResponse } },
+  { n: 27, method: "GET", path: "/studies/:id", role: "any", params: UuidParams, response: { 200: StudyDetail } },
+  { n: 28, method: "POST", path: "/studies/:id/cancel", role: "owner", params: UuidParams, response: { 200: StudyView } },
+  { n: 29, method: "DELETE", path: "/studies/:id", role: "owner", params: UuidParams, response: { 200: OkResponse } },
+  { n: 30, method: "POST", path: "/studies/:id/apply", role: "owner", params: UuidParams, body: StudyApplyBody, response: { 201: ScenarioView } },
+  { n: 31, method: "GET", path: "/compare", role: "any", querystring: CompareQuery, response: { 200: ComparisonResponse } },
+  { n: 32, method: "POST", path: "/compare/runs", role: "owner", body: CompareRunsBody, response: { 202: CompareRunsResponse } },
 ];

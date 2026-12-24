@@ -282,6 +282,16 @@ describe("study charts", () => {
     expect(o.series[2]!.markLine!.data[1]!.xAxis).toBe(1);
   });
 
+  it("the target stays in view, on round percentages", () => {
+    const axis = (ys: number[]) => {
+      const { yAxis } = solverCurveOption({ points: ys.map((y, i) => point(i, y)), targetPct: 90, axis: "labels", theme }) as unknown as { yAxis: { min: number; max: number } };
+      return [yAxis.min, yAxis.max];
+    };
+    expect(axis([99.8, 99.96])).toEqual([90, 100]);
+    expect(axis([99.8, 77])).toEqual([75, 100]);
+    expect(axis([89.4, 90.6])).toEqual([89, 91]);
+  });
+
   it("bars: the largest at the top, room for a label on both sides, names escaped", () => {
     const o = changeBarsOption([{ label: "Returns <lower>", points: -12, change: "−12 points", success: "78%" }, { label: "Up", points: 6, change: "+6 points", success: "96%" }], theme) as unknown as { xAxis: { min: number; max: number }; yAxis: { data: string[] }; tooltip: { formatter: (p: unknown) => string }; series: Array<{ data: Array<{ value: number; label: { formatter: () => string } }> }> };
     expect(o.yAxis.data).toEqual(["Up", "Returns <lower>"]);
