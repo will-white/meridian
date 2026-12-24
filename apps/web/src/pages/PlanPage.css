@@ -115,9 +115,8 @@
   padding: 0 0.2rem;
   line-height: 1;
   font-size: 1rem;
-  opacity: 0.35;
 }
-.plan-cell:hover .plan-menu-btn, .plan-cell:focus-within .plan-menu-btn, .plan-menu-btn:focus { opacity: 1; }
+.plan-cell:hover .plan-menu-btn, .plan-cell:focus-within .plan-menu-btn, .plan-menu-btn:focus { color: var(--ink); }
 
 /* Rows are measured, so these lines may wrap: actual on the left, remaining on the right, notes under them. */
 .plan-sub { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 0.5rem; font-size: 0.78em; line-height: 1.25; }
@@ -128,7 +127,7 @@
 .plan-remaining { color: var(--ok); }
 .plan-remaining.neg { color: var(--bad); }
 .plan-carried { color: var(--info); }
-.plan-cell.future .plan-carried { opacity: 0.6; }
+.plan-cell.future .plan-carried { color: var(--muted); }
 .plan-pending { color: var(--muted); font-style: italic; }
 /*
  * Compact: the cell shows the remaining. The planned input lies over it, transparent, and shows

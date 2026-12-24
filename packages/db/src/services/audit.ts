@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, not, or, sql, type SQL } from "drizzle-orm";
 import type { AuditAction, AuditEntity } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import { auditLog, user } from "../schema/index.js";
@@ -59,6 +59,8 @@ export interface ListAuditQuery {
   batchId?: string;
   limit: number;
   cursor?: string;
+  /** Run the page on to the oldest (matching) entry of its last batch, so no batch is split between pages. */
+  wholeBatches?: boolean;
 }
 
 /** Plain JSON: bigint → decimal string, Date → ISO, undefined dropped. */
@@ -125,38 +127,42 @@ function auditCursor(cursor: string): { at: string; id: string } {
 export async function listAudit(db: DbOrTx, query: ListAuditQuery): Promise<{ items: AuditRow[]; nextCursor: string | null }> {
   const cursor = query.cursor !== undefined ? auditCursor(query.cursor) : undefined;
   const limit = Math.max(1, Math.min(query.limit, 200));
-  const rows = await db
-    .select({
-      id: auditLog.id,
-      at: auditLog.at,
-      atText: sql<string>`${auditLog.at}::text`,
-      userId: auditLog.userId,
-      username: user.username,
-      batchId: auditLog.batchId,
-      entity: auditLog.entity,
-      entityId: auditLog.entityId,
-      action: auditLog.action,
-      before: auditLog.before,
-      after: auditLog.after,
-    })
-    .from(auditLog)
-    .leftJoin(user, eq(user.id, auditLog.userId))
-    .where(
-      and(
-        query.entity ? eq(auditLog.entity, query.entity) : undefined,
-        query.entities && query.entities.length > 0 ? inArray(auditLog.entity, [...query.entities]) : undefined,
-        query.entityId ? eq(auditLog.entityId, query.entityId) : undefined,
-        query.batchId ? eq(auditLog.batchId, query.batchId) : undefined,
-        cursor
-          ? or(
-              sql`${auditLog.at} < ${cursor.at}::timestamptz`,
-              and(sql`${auditLog.at} = ${cursor.at}::timestamptz`, sql`${auditLog.id} < ${cursor.id}::uuid`),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(desc(auditLog.at), desc(auditLog.id))
-    .limit(limit + 1);
+  const filter = and(
+    query.entity ? eq(auditLog.entity, query.entity) : undefined,
+    query.entities && query.entities.length > 0 ? inArray(auditLog.entity, [...query.entities]) : undefined,
+    query.entityId ? eq(auditLog.entityId, query.entityId) : undefined,
+    query.batchId ? eq(auditLog.batchId, query.batchId) : undefined,
+  );
+  const select = (range: SQL | undefined) =>
+    db
+      .select({
+        id: auditLog.id,
+        at: auditLog.at,
+        atText: sql<string>`${auditLog.at}::text`,
+        userId: auditLog.userId,
+        username: user.username,
+        batchId: auditLog.batchId,
+        entity: auditLog.entity,
+        entityId: auditLog.entityId,
+        action: auditLog.action,
+        before: auditLog.before,
+        after: auditLog.after,
+      })
+      .from(auditLog)
+      .leftJoin(user, eq(user.id, auditLog.userId))
+      .where(and(filter, range))
+      .orderBy(desc(auditLog.at), desc(auditLog.id));
+  const olderThan = (p: { at: string; id: string }) =>
+    or(sql`${auditLog.at} < ${p.at}::timestamptz`, and(sql`${auditLog.at} = ${p.at}::timestamptz`, sql`${auditLog.id} < ${p.id}::uuid`));
+  const rows = await select(cursor && olderThan(cursor)).limit(limit + 1);
+  const cut = rows[limit - 1];
+  if (query.wholeBatches && cut && rows[limit]?.batchId === cut.batchId) {
+    const [oldest] = await db.select({ at: sql<string>`${auditLog.at}::text`, id: auditLog.id }).from(auditLog).where(and(filter, eq(auditLog.batchId, cut.batchId))).orderBy(asc(auditLog.at), asc(auditLog.id)).limit(1);
+    const rest = await select(and(olderThan({ at: cut.atText, id: cut.id }), not(olderThan(oldest!)!)));
+    const [more] = await select(olderThan(oldest!)).limit(1);
+    const all = [...rows.slice(0, limit), ...rest];
+    return { items: all.map(({ atText: _atText, ...r }) => r), nextCursor: more ? encodeCursor([oldest!.at, oldest!.id]) : null };
+  }
 
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];

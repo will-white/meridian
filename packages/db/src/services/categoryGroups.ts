@@ -3,6 +3,7 @@ import { BUCKET_ORDER, type Bucket } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
 import { category, categoryGroup } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
+import { categoryAuditJson } from "./categories.js";
 
 /**
  * Category groups: named sections under a bucket header in the grid. A group's
@@ -90,38 +91,53 @@ export async function createCategoryGroup(db: Db, input: { name: string; bucket:
 
 /** Rename or hide a group. The bucket is immutable. */
 export async function updateCategoryGroup(db: Db, id: string, patch: { name?: string; hidden?: boolean }, ctx: AuditContext): Promise<CategoryGroupRow> {
-  await db.transaction(async (tx) => {
-    const existing = await requireStored(tx, id);
-    const set: Partial<typeof categoryGroup.$inferInsert> = {};
-    if (patch.name !== undefined) {
-      const name = patch.name.trim();
-      if (!name) throw new PlanError(400, "validation", "Name is required");
-      if (name !== existing.name) {
-        await assertNameFree(tx, existing.bucket, name, id);
-        set.name = name;
-      }
-    }
-    if (patch.hidden !== undefined && patch.hidden !== existing.hidden) set.hidden = patch.hidden;
-    if (Object.keys(set).length === 0) return;
-    const [after] = await tx
-      .update(categoryGroup)
-      .set({ ...set, updatedAt: new Date() })
-      .where(eq(categoryGroup.id, id))
-      .returning();
-    await writeAudit(tx, { ...ctx, entity: "category_group", entityId: id, action: "update", before: categoryGroupAuditJson(existing), after: categoryGroupAuditJson(after!) });
-  });
+  await db.transaction((tx) => patchCategoryGroup(tx, id, patch, ctx));
   return (await getCategoryGroup(db, id))!;
 }
 
-/** Delete a group; its categories become ungrouped at their existing positions. */
+/** `updateCategoryGroup` inside the caller's transaction; an undo may also put the position back. */
+export async function patchCategoryGroup(tx: DbOrTx, id: string, patch: { name?: string; hidden?: boolean; position?: number }, ctx: AuditContext): Promise<void> {
+  const existing = await requireStored(tx, id);
+  const set: Partial<typeof categoryGroup.$inferInsert> = {};
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (!name) throw new PlanError(400, "validation", "Name is required");
+    if (name !== existing.name) {
+      await assertNameFree(tx, existing.bucket, name, id);
+      set.name = name;
+    }
+  }
+  if (patch.hidden !== undefined && patch.hidden !== existing.hidden) set.hidden = patch.hidden;
+  if (patch.position !== undefined && patch.position !== existing.position) set.position = patch.position;
+  if (Object.keys(set).length === 0) return;
+  const [after] = await tx
+    .update(categoryGroup)
+    .set({ ...set, updatedAt: new Date() })
+    .where(eq(categoryGroup.id, id))
+    .returning();
+  await writeAudit(tx, { ...ctx, entity: "category_group", entityId: id, action: "update", before: categoryGroupAuditJson(existing), after: categoryGroupAuditJson(after!) });
+}
+
+/** Put a deleted group back under its own id (an undo). 409 when its name is taken. */
+export async function restoreCategoryGroup(tx: DbOrTx, row: Pick<StoredGroup, "id" | "name" | "bucket" | "position" | "hidden">, ctx: AuditContext): Promise<void> {
+  await assertNameFree(tx, row.bucket, row.name);
+  const [after] = await tx.insert(categoryGroup).values(row).returning();
+  await writeAudit(tx, { ...ctx, entity: "category_group", entityId: row.id, action: "create", before: null, after: categoryGroupAuditJson(after!) });
+}
+
+/** Delete a group; its categories become ungrouped at their existing positions (audited in the same batch, so the delete can be undone whole). */
 export async function deleteCategoryGroup(db: Db, id: string, ctx: AuditContext): Promise<void> {
-  await db.transaction(async (tx) => {
-    const existing = await requireStored(tx, id);
-    // category.group_id carries no FK (Phase 1 table), so detach by hand.
-    await tx.update(category).set({ groupId: null }).where(eq(category.groupId, id));
-    await tx.delete(categoryGroup).where(eq(categoryGroup.id, id));
-    await writeAudit(tx, { ...ctx, entity: "category_group", entityId: id, action: "delete", before: categoryGroupAuditJson(existing), after: null });
-  });
+  await db.transaction((tx) => removeCategoryGroup(tx, id, ctx));
+}
+
+/** `deleteCategoryGroup` inside the caller's transaction. */
+export async function removeCategoryGroup(tx: DbOrTx, id: string, ctx: AuditContext): Promise<void> {
+  const existing = await requireStored(tx, id);
+  // category.group_id carries no FK (Phase 1 table), so detach by hand.
+  const members = await tx.update(category).set({ groupId: null }).where(eq(category.groupId, id)).returning();
+  for (const c of members) await writeAudit(tx, { ...ctx, entity: "category", entityId: c.id, action: "update", before: categoryAuditJson({ ...c, groupId: id }), after: categoryAuditJson(c) });
+  await tx.delete(categoryGroup).where(eq(categoryGroup.id, id));
+  await writeAudit(tx, { ...ctx, entity: "category_group", entityId: id, action: "delete", before: categoryGroupAuditJson(existing), after: null });
 }
 
 /**

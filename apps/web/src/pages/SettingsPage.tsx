@@ -8,7 +8,7 @@ import { parseThreshold } from "../lib/accountForms.js";
 import { accountTypeLabel, money } from "../lib/format.js";
 import { bpToPpInput, dollarsToCents, ppToBp } from "../lib/investments.js";
 import { securityLabel } from "../lib/investmentForms.js";
-import { Card, ErrorText } from "../components/ui.js";
+import { Card, CurrentOption, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import { SecuritySettings } from "../components/settings/SecuritySettings.js";
 import "./SettingsPage.css";
@@ -178,9 +178,8 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <ErrorText error={settings.error} />
-      <ErrorText error={accounts.error} />
-      {!form && settings.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[settings, accounts, securities, categories]} />
+      {settings.isPending && <p className="muted">Loading…</p>}
       {form && current && (
         <form className="settings-form" onSubmit={submit}>
           {/* The viewer role reads the settings and changes none (plan decision 19): every field is disabled and the save row is not shown. */}
@@ -216,6 +215,7 @@ export function SettingsPage() {
                         {a.name} ({accountTypeLabel(a.type)})
                       </option>
                     ))}
+                    {accounts.data === undefined && <CurrentOption value={form.primaryAccountId} options={[]} label="(current account; the list has not loaded)" />}
                     {primaryMissing && <option value={form.primaryAccountId}>(current: not an on-budget open account)</option>}
                   </select>
                   <span className="muted small">Planned spending that cannot be attributed to an account is drawn from here.</span>
@@ -262,6 +262,7 @@ export function SettingsPage() {
                         {securityLabel(s)}
                       </option>
                     ))}
+                    {securities.data === undefined && <CurrentOption value={form.benchmarkSecurityId} options={[]} label="(current benchmark; the list has not loaded)" />}
                     {benchmarkMissing && <option value={form.benchmarkSecurityId}>(current: not an active security)</option>}
                   </select>
                   <span className="muted small">
@@ -278,6 +279,11 @@ export function SettingsPage() {
                         {c.name}
                       </option>
                     ))}
+                    <CurrentOption
+                      value={form.investmentIncomeCategoryId}
+                      options={incomeCategories}
+                      label={categories.data === undefined ? "(current category; the list has not loaded)" : "(current: not a visible income category)"}
+                    />
                   </select>
                   <span className="muted small">
                     An income-bucket category that dividends and interest fed into the plan land in; each account chooses its feed mode on its{" "}

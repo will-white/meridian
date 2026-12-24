@@ -21,7 +21,7 @@ import {
   type BankPreviewBody,
 } from "../lib/importMapping.js";
 import { importHistoryLine, undoResultText } from "../lib/ledgerCorrections.js";
-import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import { PositionsImport } from "../components/import/PositionsImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
@@ -68,11 +68,10 @@ export function ImportPage() {
           ))}
         </div>
       </div>
-      <ErrorText error={accounts.error} />
-      <ErrorText error={connections.error} />
-      {kind === "bank" && <BankImport accounts={accounts.data ?? []} connections={connections.data ?? []} />}
-      {kind === "positions" && <PositionsImport key="positions" accounts={accounts.data ?? []} connections={connections.data ?? []} />}
-      {kind === "trades" && <TradesImport key="trades" accounts={accounts.data ?? []} connections={connections.data ?? []} />}
+      <LoadErrors of={[accounts, connections]} />
+      {kind === "bank" && <BankImport accounts={accounts.data} connections={connections.data ?? []} />}
+      {kind === "positions" && <PositionsImport key="positions" accounts={accounts.data} connections={connections.data ?? []} />}
+      {kind === "trades" && <TradesImport key="trades" accounts={accounts.data} connections={connections.data ?? []} />}
     </>
   );
 }
@@ -84,7 +83,7 @@ export function ImportPage() {
  * preview is a query keyed by its request (`useCsvPreview`), so it runs once
  * per change and the cards stay on screen while it does.
  */
-function BankImport({ accounts: accountList, connections: connectionList }: { accounts: readonly AccountView[]; connections: readonly ConnectionView[] }) {
+function BankImport({ accounts: accountList, connections: connectionList }: { accounts: readonly AccountView[] | undefined; connections: readonly ConnectionView[] }) {
   const qc = useQueryClient();
   const profiles = connectionList.filter((c) => c.type === "csv" && c.csvKind === "bank" && c.csvMapping);
 
@@ -158,7 +157,7 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
           </label>
           <select value={accountId} onChange={(e) => setAccountId(e.target.value)} required aria-label="Account">
             <option value="">Into account…</option>
-            {accountList
+            {(accountList ?? [])
               .filter((a) => !a.closed)
               .map((a) => (
                 <option key={a.id} value={a.id}>
@@ -182,7 +181,8 @@ function BankImport({ accounts: accountList, connections: connectionList }: { ac
             ))}
           </select>
         </div>
-        {accountList.length === 0 && <Empty>Create an account first (Accounts page).</Empty>}
+        {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+        {accountList !== undefined && accountList.length === 0 && <Empty>Create an account first (Accounts page).</Empty>}
       </Card>
 
       {preview.reading && <p className="muted">Reading file…</p>}

@@ -369,8 +369,8 @@ export interface PlanCellEditInput {
   categoryId: string;
   /** undefined = untouched; null = clear (the auto value shows through); else the explicit magnitude. */
   plannedCents?: bigint | null;
-  /** How the stored value came to be; default manual. */
-  source?: "manual" | "average";
+  /** How the stored value came to be; default manual. The API takes manual and average; an undo puts a frozen value back as frozen. */
+  source?: "manual" | "average" | "recurring" | "goal";
   /** Per-month override of the carry OUT of this month; null clears it. */
   rolloverMode?: RolloverMode | null;
   /** Pins this month's carried-in; null clears it. */

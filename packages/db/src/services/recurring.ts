@@ -1116,14 +1116,79 @@ export async function updateRecurring(tx: DbOrTx, id: string, patch: UpdateRecur
   }
 }
 
-/** Hard delete: links nulled, alerts cascade. A detected series is re-suggested on the next run. */
+/** Hard delete: links nulled (their ids stay in the audit entry, for an undo), alerts cascade. A detected series is re-suggested on the next run. */
 export async function deleteRecurring(tx: DbOrTx, id: string, opts: { audit?: AuditContext } = {}): Promise<boolean> {
   const [row] = await tx.select().from(recurring).where(eq(recurring.id, id));
   if (!row) return false;
-  await tx.update(transaction).set({ recurringId: null }).where(eq(transaction.recurringId, id));
+  const unlinked = await tx.update(transaction).set({ recurringId: null }).where(eq(transaction.recurringId, id)).returning({ id: transaction.id });
   await tx.delete(recurring).where(eq(recurring.id, id));
-  if (opts.audit) await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "delete", before: recurringAuditJson(row), after: null });
+  if (opts.audit) await writeAudit(tx, { ...opts.audit, entity: "recurring", entityId: id, action: "delete", before: { ...recurringAuditJson(row), linkedTransactionIds: unlinked.map((t) => t.id).sort() }, after: null });
   return true;
+}
+
+/** The columns an audit entry of a recurring item holds, as they are stored. */
+export type RecurringSnapshot = Pick<
+  StoredRecurring,
+  | "id" | "payeeId" | "categoryId" | "accountId" | "transferAccountId" | "name" | "cadence" | "anchorDay" | "anchorDay2" | "anchorMonth" | "anchorDate"
+  | "expectedCents" | "toleranceCents" | "amountMode" | "amountLocked" | "scheduleLocked" | "source" | "status" | "statusReason" | "notes"
+>;
+
+async function assertRestorable(tx: DbOrTx, row: Pick<StoredRecurring, "status" | "categoryId" | "accountId" | "transferAccountId">): Promise<void> {
+  if (row.status === "active" && !row.categoryId) throw new RecurringError(400, "category_required", "An active item needs a category");
+  if (row.status === "active" && !row.accountId) throw new RecurringError(400, "account_required", "An active item needs the account it is charged to");
+  if (row.categoryId) await assertCategory(tx, row.categoryId);
+  if (row.accountId) await assertAccount(tx, row.accountId, "Account");
+  if (row.transferAccountId) await assertAccount(tx, row.transferAccountId, "Transfer account");
+}
+
+/**
+ * Put columns of an item back as an audit entry recorded them (an undo): the locks, the status and
+ * its reason included, whatever the transition. An item that is active again starts its missed clock
+ * today, as a resume does. What the locks leave to the charges is then derived from them again.
+ */
+export async function restoreRecurringFields(tx: DbOrTx, id: string, fields: Partial<RecurringSnapshot>, today: IsoDate, now: Date, audit: AuditContext): Promise<void> {
+  const row = await loadRow(tx, id);
+  await assertRestorable(tx, { ...row, ...fields });
+  const set: RecurringPatch = { ...fields, updatedAt: now };
+  if (fields.status !== undefined && fields.status !== row.status) {
+    set.statusChangedAt = now;
+    set.consecutiveMissed = 0;
+    if (fields.status === "active") set.missedFromDate = today;
+  }
+  await tx.update(recurring).set(set).where(eq(recurring.id, id));
+  await refreshRecurringItem(tx, id, today, now);
+  await writeAudit(tx, { ...audit, entity: "recurring", entityId: id, action: "update", before: recurringAuditJson(row), after: recurringAuditJson(await loadRow(tx, id)) });
+}
+
+/**
+ * Put a deleted item back under its own id with the charges it held (an undo). Charges another
+ * item took since stay there, except a suggestion's: the detector made that from the same
+ * charges after the delete, and it goes once it has none left.
+ */
+export async function restoreRecurring(tx: DbOrTx, row: RecurringSnapshot, linkedIds: readonly string[], today: IsoDate, now: Date, audit: AuditContext): Promise<void> {
+  const [p] = await tx.select({ id: payee.id }).from(payee).where(eq(payee.id, row.payeeId));
+  if (!p) throw new RecurringError(409, "conflict", `The payee of "${row.name}" no longer exists; add the item again on the Recurring page`);
+  await assertRestorable(tx, row);
+  await tx.insert(recurring).values({ ...row, missedFromDate: today, statusChangedAt: now, createdAt: now, updatedAt: now });
+  if (linkedIds.length > 0) {
+    const suggestions = (await tx.select({ id: recurring.id, expectedCents: recurring.expectedCents }).from(recurring).where(and(eq(recurring.payeeId, row.payeeId), eq(recurring.status, "suggested"))))
+      .filter((s) => s.id !== row.id && signOf(s.expectedCents) === signOf(row.expectedCents))
+      .map((s) => s.id);
+    await tx
+      .update(transaction)
+      .set({ recurringId: row.id })
+      .where(
+        and(
+          inArray(transaction.id, [...linkedIds]),
+          eq(transaction.payeeId, row.payeeId),
+          eq(transaction.isTransfer, false),
+          suggestions.length > 0 ? or(isNull(transaction.recurringId), inArray(transaction.recurringId, suggestions)) : isNull(transaction.recurringId),
+        ),
+      );
+    for (const s of suggestions) if ((await loadLinks(tx, s)).length === 0) await tx.delete(recurring).where(eq(recurring.id, s));
+  }
+  await refreshRecurringItem(tx, row.id, today, now);
+  await writeAudit(tx, { ...audit, entity: "recurring", entityId: row.id, action: "create", before: null, after: recurringAuditJson(await loadRow(tx, row.id)) });
 }
 
 // ---- Links ----

@@ -46,7 +46,7 @@ export function DashboardPage() {
         )}
       </div>
       <ErrorText error={dash.error} />
-      {!d && dash.isLoading && <p className="muted">Loading…</p>}
+      {dash.isPending && <p className="muted">Loading…</p>}
       {d && (
         <div className="dash-grid">
           <PlanCard plan={d.plan} />

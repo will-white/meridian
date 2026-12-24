@@ -1,10 +1,10 @@
 import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { addMonths, BUCKET_ORDER, isMonthKey, maxMonth, minMonth, monthKey, monthRange, type Bucket, type IsoDate, type MonthKey, type RolloverMode } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
-import { category, categoryGroup, monthPlan, recurring, rule, savingsGoal, split, transaction } from "../schema/index.js";
+import { category, categoryGroup, householdSetting, monthPlan, payee, recurring, rule, savingsGoal, split, transaction } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { applyPlanCellEdits } from "./plan.js";
-import { getHouseholdSetting } from "./settings.js";
+import { applyPlanCellEdits, planCellAuditJson } from "./plan.js";
+import { getHouseholdSetting, patchHouseholdSetting } from "./settings.js";
 
 export const DEFAULT_CATEGORIES: Array<{ name: string; bucket: "income" | "bills" | "savings" | "spending" }> = [
   { name: "Paycheck", bucket: "income" },
@@ -196,6 +196,11 @@ export interface UpdateCategoryInput {
   rolloverFromMonth?: MonthKey | null;
 }
 
+/** An undo's patch (planUndo.ts): the values are stored as they were, the position included. */
+export interface RestoreCategoryInput extends UpdateCategoryInput {
+  position?: number;
+}
+
 /**
  * A rollover change applies from the current month on. Before the category row changes, the
  * months that already happened are pinned to the mode they ran under: every month from the
@@ -242,110 +247,143 @@ async function pinPastRollover(
  * the months that already happened (`pinPastRollover`).
  */
 export async function updateCategory(db: Db, id: string, patch: UpdateCategoryInput, ctx: AuditContext & { today: IsoDate }): Promise<CategoryRow> {
-  if (patch.rolloverFromMonth !== undefined && patch.rolloverFromMonth !== null && !isMonthKey(patch.rolloverFromMonth)) {
-    throw new PlanError(400, "validation", "rolloverFromMonth must be YYYY-MM");
-  }
-  await db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(category).where(eq(category.id, id));
-    if (!existing) throw new PlanError(404, "not_found", "Category not found");
-    const [goal] = await tx.select({ id: savingsGoal.id }).from(savingsGoal).where(eq(savingsGoal.categoryId, id));
-
-    const set: Partial<typeof category.$inferInsert> = {};
-    const bucket = patch.bucket ?? existing.bucket;
-    if (patch.name !== undefined) {
-      const name = patch.name.trim();
-      if (!name) throw new PlanError(400, "validation", "Name is required");
-      set.name = name;
-    }
-    if (patch.hidden !== undefined) set.hidden = patch.hidden;
-
-    if (patch.bucket !== undefined && patch.bucket !== existing.bucket) {
-      if (goal && patch.bucket !== "savings") throw new PlanError(400, "goal_category", "A goal's category must stay in the savings bucket");
-      set.bucket = patch.bucket;
-    }
-
-    let groupId = existing.groupId;
-    if (patch.groupId !== undefined) {
-      groupId = patch.groupId;
-    } else if (groupId !== null && set.bucket !== undefined) {
-      // Bucket moved: drop a group of the old bucket.
-      const [group] = await tx.select().from(categoryGroup).where(eq(categoryGroup.id, groupId));
-      if (!group || group.bucket !== bucket) groupId = null;
-    }
-    if (groupId !== null && (patch.groupId !== undefined || set.bucket !== undefined)) {
-      const group = await requireGroup(tx, groupId);
-      if (group.bucket !== bucket) throw new PlanError(400, "bucket_mismatch", "Category bucket does not match group");
-    }
-    if (groupId !== existing.groupId || set.bucket !== undefined) {
-      set.groupId = groupId;
-      set.position = await nextPosition(tx, bucket, groupId);
-    }
-
-    // Rollover.
-    let rolloverMode = patch.rolloverMode ?? existing.rolloverMode;
-    let rolloverFromMonth = patch.rolloverFromMonth !== undefined ? patch.rolloverFromMonth : existing.rolloverFromMonth;
-    if (bucket === "income") {
-      if (patch.rolloverMode !== undefined && patch.rolloverMode !== "none") throw new PlanError(400, "income_no_rollover", "Income categories cannot roll over");
-      rolloverMode = "none";
-      rolloverFromMonth = null;
-    } else if (rolloverMode === "none") {
-      rolloverFromMonth = null;
-    } else if (rolloverFromMonth === null) {
-      rolloverFromMonth = monthKey(ctx.today);
-    }
-    if (rolloverFromMonth !== null) {
-      const setting = await getHouseholdSetting(tx, ctx.today);
-      if (rolloverFromMonth < setting.planStartMonth) throw new PlanError(400, "before_plan_start", `rolloverFromMonth is before the plan start month ${setting.planStartMonth}`);
-    }
-    if (rolloverMode !== existing.rolloverMode) set.rolloverMode = rolloverMode;
-    if (rolloverFromMonth !== existing.rolloverFromMonth) set.rolloverFromMonth = rolloverFromMonth;
-    // Income months never carry and take no overrides, so a move into or out of income pins nothing.
-    if ((set.rolloverMode !== undefined || set.rolloverFromMonth !== undefined) && existing.bucket !== "income" && bucket !== "income") {
-      const setting = await getHouseholdSetting(tx, ctx.today);
-      await pinPastRollover(tx, id, { mode: existing.rolloverMode, fromMonth: existing.rolloverFromMonth }, { mode: rolloverMode, fromMonth: rolloverFromMonth }, setting.planStartMonth, ctx);
-    }
-
-    if (Object.keys(set).length === 0) return;
-    const [after] = await tx.update(category).set(set).where(eq(category.id, id)).returning();
-    await writeAudit(tx, { ...ctx, entity: "category", entityId: id, action: "update", before: categoryAuditJson(existing), after: categoryAuditJson(after!) });
-  });
+  await db.transaction((tx) => patchCategory(tx, id, patch, ctx));
   return (await getCategory(db, id))!;
 }
 
-/** Delete an unused category (month_plan rows cascade). 409 `in_use` when any transaction, split, recurring item, goal or rule references it. */
+/**
+ * `updateCategory` inside the caller's transaction. `exact` (an undo) keeps the given position and a
+ * carrying mode's empty start month (the plan's start) instead of choosing new ones.
+ */
+export async function patchCategory(tx: DbOrTx, id: string, patch: RestoreCategoryInput, ctx: AuditContext & { today: IsoDate }, opts: { exact?: boolean } = {}): Promise<void> {
+  if (patch.rolloverFromMonth !== undefined && patch.rolloverFromMonth !== null && !isMonthKey(patch.rolloverFromMonth)) {
+    throw new PlanError(400, "validation", "rolloverFromMonth must be YYYY-MM");
+  }
+  const [existing] = await tx.select().from(category).where(eq(category.id, id));
+  if (!existing) throw new PlanError(404, "not_found", "Category not found");
+  const [goal] = await tx.select({ id: savingsGoal.id }).from(savingsGoal).where(eq(savingsGoal.categoryId, id));
+
+  const set: Partial<typeof category.$inferInsert> = {};
+  const bucket = patch.bucket ?? existing.bucket;
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (!name) throw new PlanError(400, "validation", "Name is required");
+    set.name = name;
+  }
+  if (patch.hidden !== undefined) set.hidden = patch.hidden;
+
+  if (patch.bucket !== undefined && patch.bucket !== existing.bucket) {
+    if (goal && patch.bucket !== "savings") throw new PlanError(400, "goal_category", "A goal's category must stay in the savings bucket");
+    set.bucket = patch.bucket;
+  }
+
+  let groupId = existing.groupId;
+  if (patch.groupId !== undefined) {
+    groupId = patch.groupId;
+  } else if (groupId !== null && set.bucket !== undefined) {
+    // Bucket moved: drop a group of the old bucket.
+    const [group] = await tx.select().from(categoryGroup).where(eq(categoryGroup.id, groupId));
+    if (!group || group.bucket !== bucket) groupId = null;
+  }
+  if (groupId !== null && (patch.groupId !== undefined || set.bucket !== undefined)) {
+    const group = await requireGroup(tx, groupId);
+    if (group.bucket !== bucket) throw new PlanError(400, "bucket_mismatch", "Category bucket does not match group");
+  }
+  if (groupId !== existing.groupId || set.bucket !== undefined) {
+    set.groupId = groupId;
+    set.position = await nextPosition(tx, bucket, groupId);
+  }
+  if (opts.exact && patch.position !== undefined) set.position = patch.position;
+
+  // Rollover.
+  let rolloverMode = patch.rolloverMode ?? existing.rolloverMode;
+  let rolloverFromMonth = patch.rolloverFromMonth !== undefined ? patch.rolloverFromMonth : existing.rolloverFromMonth;
+  if (bucket === "income") {
+    if (patch.rolloverMode !== undefined && patch.rolloverMode !== "none") throw new PlanError(400, "income_no_rollover", "Income categories cannot roll over");
+    rolloverMode = "none";
+    rolloverFromMonth = null;
+  } else if (rolloverMode === "none") {
+    rolloverFromMonth = null;
+  } else if (rolloverFromMonth === null && !opts.exact) {
+    rolloverFromMonth = monthKey(ctx.today);
+  }
+  if (rolloverFromMonth !== null) {
+    const setting = await getHouseholdSetting(tx, ctx.today);
+    if (rolloverFromMonth < setting.planStartMonth) throw new PlanError(400, "before_plan_start", `rolloverFromMonth is before the plan start month ${setting.planStartMonth}`);
+  }
+  if (rolloverMode !== existing.rolloverMode) set.rolloverMode = rolloverMode;
+  if (rolloverFromMonth !== existing.rolloverFromMonth) set.rolloverFromMonth = rolloverFromMonth;
+  // Income months never carry and take no overrides, so a move into or out of income pins nothing.
+  if ((set.rolloverMode !== undefined || set.rolloverFromMonth !== undefined) && existing.bucket !== "income" && bucket !== "income") {
+    const setting = await getHouseholdSetting(tx, ctx.today);
+    await pinPastRollover(tx, id, { mode: existing.rolloverMode, fromMonth: existing.rolloverFromMonth }, { mode: rolloverMode, fromMonth: rolloverFromMonth }, setting.planStartMonth, ctx);
+  }
+
+  if (Object.keys(set).length === 0) return;
+  const [after] = await tx.update(category).set(set).where(eq(category.id, id)).returning();
+  await writeAudit(tx, { ...ctx, entity: "category", entityId: id, action: "update", before: categoryAuditJson(existing), after: categoryAuditJson(after!) });
+}
+
+/** Put a deleted category back under its own id, and as the default of the payees that lost it with it (an undo). 409 when its name is taken or its group is gone. */
+export async function restoreCategory(tx: DbOrTx, row: Omit<StoredCategory, "createdAt">, defaultForPayeeIds: readonly string[], ctx: AuditContext): Promise<void> {
+  await assertCategoryNameFree(tx, row.name, row.id);
+  if (row.groupId !== null) {
+    const [group] = await tx.select().from(categoryGroup).where(eq(categoryGroup.id, row.groupId));
+    if (!group || group.bucket !== row.bucket) throw new PlanError(409, "conflict", `The group "${row.name}" was in no longer exists; undo the group's deletion first`);
+  }
+  const [after] = await tx.insert(category).values(row).returning();
+  if (defaultForPayeeIds.length > 0) await tx.update(payee).set({ defaultCategoryId: row.id }).where(and(inArray(payee.id, [...defaultForPayeeIds]), isNull(payee.defaultCategoryId)));
+  await writeAudit(tx, { ...ctx, entity: "category", entityId: row.id, action: "create", before: null, after: categoryAuditJson(after!) });
+}
+
+export async function assertCategoryNameFree(tx: DbOrTx, name: string, exceptId: string): Promise<void> {
+  const [taken] = await tx.select({ id: category.id }).from(category).where(eq(category.name, name));
+  if (taken && taken.id !== exceptId) throw new PlanError(409, "conflict", `Another category is named "${name}" now`);
+}
+
+/** Delete an unused category and its plan cells (each audited in the same batch, so the delete can be undone whole). 409 `in_use` when any transaction, split, recurring item, goal or rule references it. */
 export async function deleteCategory(db: Db, id: string, ctx: AuditContext): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(category).where(eq(category.id, id));
-    if (!existing) throw new PlanError(404, "not_found", "Category not found");
-    const countWhere = async (table: typeof transaction | typeof split | typeof recurring | typeof savingsGoal) => {
-      const [row] = await tx.select({ n: count() }).from(table).where(eq(table.categoryId, id));
-      return row?.n ?? 0;
-    };
-    const refs = {
-      transactions: await countWhere(transaction),
-      splits: await countWhere(split),
-      recurring: await countWhere(recurring),
-      goals: await countWhere(savingsGoal),
-    };
-    const reasons: string[] = [];
-    if (refs.transactions > 0) reasons.push(`${refs.transactions} transaction(s)`);
-    if (refs.splits > 0) reasons.push(`${refs.splits} split(s)`);
-    if (refs.recurring > 0) reasons.push(`${refs.recurring} recurring item(s)`);
-    if (refs.goals > 0) reasons.push("a goal");
-    // Audit a6-text-rules-accounts-02: a rule that sets the category would make every import with a matching row fail.
-    const rules = await tx
-      .select({ name: rule.name })
-      .from(rule)
-      .where(sql`${rule.actions} ->> 'setCategoryId' = ${id}`)
-      .orderBy(asc(rule.position), asc(rule.id));
-    if (rules.length > 0) {
-      const names = rules.slice(0, 3).map((r) => r.name || "unnamed");
-      reasons.push(`${rules.length} rule(s) (${names.join(", ")}${rules.length > 3 ? ", …" : ""})`);
-    }
-    if (reasons.length > 0) throw new PlanError(409, "in_use", `Category is in use by ${reasons.join(", ")}; hide it instead`);
-    await tx.delete(category).where(eq(category.id, id));
-    await writeAudit(tx, { ...ctx, entity: "category", entityId: id, action: "delete", before: categoryAuditJson(existing), after: null });
-  });
+  await db.transaction((tx) => removeCategory(tx, id, ctx));
+}
+
+/** `deleteCategory` inside the caller's transaction. */
+export async function removeCategory(tx: DbOrTx, id: string, ctx: AuditContext): Promise<void> {
+  const [existing] = await tx.select().from(category).where(eq(category.id, id));
+  if (!existing) throw new PlanError(404, "not_found", "Category not found");
+  const countWhere = async (table: typeof transaction | typeof split | typeof recurring | typeof savingsGoal) => {
+    const [row] = await tx.select({ n: count() }).from(table).where(eq(table.categoryId, id));
+    return row?.n ?? 0;
+  };
+  const refs = {
+    transactions: await countWhere(transaction),
+    splits: await countWhere(split),
+    recurring: await countWhere(recurring),
+    goals: await countWhere(savingsGoal),
+  };
+  const reasons: string[] = [];
+  if (refs.transactions > 0) reasons.push(`${refs.transactions} transaction(s)`);
+  if (refs.splits > 0) reasons.push(`${refs.splits} split(s)`);
+  if (refs.recurring > 0) reasons.push(`${refs.recurring} recurring item(s)`);
+  if (refs.goals > 0) reasons.push("a goal");
+  // Audit a6-text-rules-accounts-02: a rule that sets the category would make every import with a matching row fail.
+  const rules = await tx
+    .select({ name: rule.name })
+    .from(rule)
+    .where(sql`${rule.actions} ->> 'setCategoryId' = ${id}`)
+    .orderBy(asc(rule.position), asc(rule.id));
+  if (rules.length > 0) {
+    const names = rules.slice(0, 3).map((r) => r.name || "unnamed");
+    reasons.push(`${rules.length} rule(s) (${names.join(", ")}${rules.length > 3 ? ", …" : ""})`);
+  }
+  if (reasons.length > 0) throw new PlanError(409, "in_use", `Category is in use by ${reasons.join(", ")}; hide it instead`);
+  const cells = await tx.delete(monthPlan).where(eq(monthPlan.categoryId, id)).returning();
+  for (const c of cells) await writeAudit(tx, { userId: ctx.userId, batchId: ctx.batchId, entity: "month_plan", entityId: `${c.month}:${id}`, action: "delete", before: planCellAuditJson(c), after: null });
+  // What else points at it is recorded too: the setting in its own entry, the payees' defaults in the category's.
+  const [setting] = await tx.select({ income: householdSetting.investmentIncomeCategoryId }).from(householdSetting).where(eq(householdSetting.id, 1));
+  if (setting?.income === id) await patchHouseholdSetting(tx, { investmentIncomeCategoryId: null }, ctx);
+  const payees = await tx.update(payee).set({ defaultCategoryId: null }).where(eq(payee.defaultCategoryId, id)).returning({ id: payee.id });
+  await tx.delete(category).where(eq(category.id, id));
+  await writeAudit(tx, { ...ctx, entity: "category", entityId: id, action: "delete", before: { ...categoryAuditJson(existing), defaultForPayeeIds: payees.map((p) => p.id).sort() }, after: null });
 }
 
 export interface ReorderCategoriesInput {

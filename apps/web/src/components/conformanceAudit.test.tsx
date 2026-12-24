@@ -238,13 +238,13 @@ describe("b9-03: the plan's history can be reviewed and undone", () => {
     expect(t).toContain("Plan history");
     expect(t).toContain("Goal Emergency fund: monthly contribution $500.00 → $400.00");
     expect(t).toContain("Category Coffee created");
-    expect(t).toContain("not undoable here: a new item is removed on its own page");
     expect(t).toContain("3 changes");
     expect(t).toContain("Dining · Jan 2027: planned $250.00 (was automatic)");
     expect(t).toContain("Dining · Nov 2026: planned $250.00 (was $200.00)");
     expect(t).toContain("owner");
-    // Two batches can be undone (the goal edit and the fill-right); the category's creation cannot.
-    expect(html.match(/>Undo</g)).toHaveLength(2);
+    // Every batch can be undone: the goal edit, the category's creation and the fill-right (second round).
+    expect(params).toMatchObject({ wholeBatches: true });
+    expect(html.match(/>Undo</g)).toHaveLength(3);
   });
 
   it("a viewer reviews the same history without the undo; a cell's own history is filtered to it", () => {

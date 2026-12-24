@@ -132,6 +132,25 @@ Tests, all seven failing on the code before the change:
 - `packages/shared/src/conformance.audit.test.ts`, suite "b9 second round: a price from before a split is not the price after it" (five: the ratio with 2:1, 1:10, 3:2 and two splits that cancel; the trade price; the last close; the day change; the performance engine).
 - `packages/db/src/services/conformance.audit.test.ts`, suite "audit b9, second round: a full-history account whose last price is from before a split" (two: Portfolio, Holdings, lots drawer, transfer and Performance agree, on a trade price and on a close).
 
+### Second round, b9-conformance-plan-investments-03 (incomplete) (medium): much of the plan's history could not be undone, and an undo could stop half way
+
+Status: fixed.
+
+What was wrong. The undo was made in the browser from the batch's entries: one PATCH per changed entity, then one PUT for the cells.
+- It was several requests, so a failure after the first left half a change undone, and a successful one was several batches in the history, though decision A30 promised one that could itself be undone.
+- Ordinary edits were refused. The first amount or schedule edit of a detected recurring item also sets its lock, a field the undo did not know; a category moved to another group or bucket also gets a new place there; a confirmed or dismissed suggestion, a reorder, and everything created or deleted were refused as well.
+- A cell's rollover pin was lost: the undo knew the modes `surplus_only` and `surplus_and_overspend`, which do not exist (they are `surplus` and `all`), and dropped the real ones. A value frozen at a month's close came back as typed.
+- "Later changes touched the same values" looked only at the page of the history on screen, so from an older page nothing was asked, and a change split between two pages was counted and judged by the part shown.
+- Deleting a category removed its plan cells, its payees' default and the investment income setting without recording it, and deleting a group did not record the categories it ungrouped.
+- **History** opened its panel under the grid, out of sight.
+
+What changed: `POST /api/audit/undo` (`undoBatch`, `packages/db/src/services/planUndo.ts`) puts back everything one batch changed, or one cell of it, in one transaction and one new batch. What was created is removed under its page's own rules (a category in use is not, and the answer says by what), what was deleted returns under its own id with its cells, categories, charges and references, and locks, places, statuses, pins and frozen values return as recorded. When the same values changed again since, compared with what is stored now, the answer is 409 `changed_since` and the panel asks first. The deletes above record what they take with them. `GET /api/audit?wholeBatches=true` never ends a page inside a batch. The panel scrolls into view. Deletions made before this change recorded less, so undoing one brings back the item alone. Phase 2 plan decision A30.
+
+Tests:
+- `apps/api/src/planUndo.test.ts` (ten): the lock, suggestion and status, a deleted recurring item with its charges, moves and reorders, creates and deletes and the undo of an undo, a rollover change in the same and in the next month, pins and frozen values, `changed_since` and one cell, whole or not at all, pages. Most compare the whole stored plan before and after.
+- `packages/shared/src/conformance.audit.test.ts`, "b9-03: undoing a batch of the plan's history", now three tests of `netChanges` and `changeStanding`; the two route tests in `plan.extra.test.ts` and the panel's test use the new route.
+- Browser at 1280 and 390 px against the built app: undo of a goal with its category, the question about a later change declined and accepted, the undo of an undo, an "already undone" answer; the panel is in view and nothing overflows.
+
 ### Second round, b9-conformance-plan-investments-08 (incomplete) (low): the statement preview, the Prices page and the chips still spoke of a feed that does not exist
 
 Status: fixed.

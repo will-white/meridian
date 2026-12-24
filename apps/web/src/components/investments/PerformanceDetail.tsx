@@ -19,19 +19,19 @@ import { INVESTMENTS_STALE_MS } from "./queries.js";
 export function PerformanceDetail({ body, accountId, accountNames }: { body: PerformanceRequestBody; accountId: string | null; accountNames: ReadonlyMap<string, string> }) {
   const detail = useQuery({
     queryKey: ["investments", "performance-detail", body],
-    queryFn: () => api<PerformanceResponse>("/investments/performance", { method: "POST", body }),
+    queryFn: () => api<PerformanceResponse>("/investments/performance", { method: "POST", body, read: true }),
     staleTime: INVESTMENTS_STALE_MS,
   });
   const d = detail.data;
-  if (detail.isLoading) return <p className="muted small">Computing…</p>;
-  if (detail.error) return <ErrorText error={detail.error} />;
-  if (!d) return null;
+  // A failed refetch keeps the computation on screen, under its error.
+  if (!d) return detail.error ? <ErrorText error={detail.error} /> : <p className="muted small">Computing…</p>;
   const account: AccountPerformanceView | null = accountId === null ? null : (d.accounts.find((a) => a.accountId === accountId) ?? null);
   const block = account ?? d.total;
   if (accountId !== null && account === null) return <p className="muted small">This account is not in the computation.</p>;
   const benchmark: BenchmarkPerformanceView | null = block.benchmark;
   return (
     <div className="perf-detail">
+      <ErrorText error={detail.error} />
       <div className="row wrap perf-detail-head">
         <span>
           Method <Badge tone={block.method === "true_twr" ? "ok" : "info"}>{methodLabel(block.method)}</Badge>

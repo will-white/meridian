@@ -6,7 +6,7 @@ import { api, query } from "../../lib/api.js";
 import { money, shortDate } from "../../lib/format.js";
 import { localToday } from "../../lib/plan.js";
 import { asOfFromParams, assetClassLabel, bpToPpInput, driftTone, formatBp, formatPp, lineKindLabel, signedMoney, taxTreatmentLabel } from "../../lib/investments.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, Empty, LoadErrors } from "../../components/ui.js";
 import { AccountWarnings } from "../../components/investments/AccountWarnings.js";
 import { AllocationBars } from "../../components/investments/AllocationBars.js";
 import { AllocationTargetsEditor } from "../../components/investments/AllocationTargetsEditor.js";
@@ -60,8 +60,8 @@ export function AllocationPage() {
         <h2>Allocation</h2>
         <AsOfPicker value={asOf} today={today} />
       </div>
-      <ErrorText error={allocation.error} />
-      {!a && allocation.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[allocation, settings]} />
+      {!a && allocation.isPending && <p className="muted">Loading…</p>}
       {a && noAccounts && (
         <Card>
           <Empty>
@@ -137,7 +137,6 @@ export function AllocationPage() {
               </p>
             ) : (
               <>
-                <ErrorText error={settings.error} />
                 {editorOpen && <AllocationTargetsEditor classes={a.classes} targetsSet={a.targetsSet} settings={settings.data} />}
                 {!editorOpen && settings.data && (
                   <p className="muted small">

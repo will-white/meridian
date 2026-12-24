@@ -47,3 +47,30 @@ What changed: decision 103 keeps the maps and uses them. A stack in the househol
 Tests:
 - `apps/api/src/deployStack.test.ts`, "a9-dependencies-02: the images run the bundles with their source maps, so a logged stack names the source file and line". Both images copy their whole `dist` and set `NODE_OPTIONS=--enable-source-maps`. The test bundles a two-file fixture with `scripts/bundle.mjs` and runs it with the image's `NODE_OPTIONS`. The stack must name `thrower.ts:2` and not the bundle, and the map must list both sources and carry no `sourcesContent`.
 - Manual: the stacks before and after on the simulated image, the `pnpm start` runs and the timing (`laneB/a9-manual-check.txt`).
+
+### Second round, new issue 1 (low): decision 103's cost of the source maps left out memory
+
+Status: fixed (recorded; the decision stands).
+
+What was wrong: decision 103 gave the time `--enable-source-maps` costs and the size of the maps on disk, not the memory. Node keeps a parsed map in memory from the first stack it formats.
+
+Measured on Node 22.24.0 (Linux, 16 GB), the built bundles with `NODE_ENV=production`, an empty migrated database and its own ports, five runs each way in turn; resident memory (`VmRSS`) in MB, median and range. "After" is about 13 s after one stack through the bundle was formatted.
+
+| Process | Without, before | With, before | Without, after | With, after |
+|---|---|---|---|---|
+| API (`server.js`) | 139 (109 to 143) | 168 (165 to 171) | 113 (110 to 117) | 142 (136 to 173) |
+| Worker (`main.js`) | 98 (97 to 98) | 101 (101 to 101) | 66 (65 to 66) | 84 (83 to 118) |
+
+The API pays from its start, the worker from its first logged stack. Four simulation threads (`simThread.js`) add 131 MB without the flag and 135 MB with it, before any stack. A simulation's own peak was not measured.
+
+What changed: decision 103 states about 30 MB for the API and 18 MB for the worker, and the size of the four maps there are now (2.6 MB). The maps stay: that is small on a home server, and a stack in the household's log is what someone fixing a bug has to go on.
+
+### Second round, new issue 2 (low): the -02 test could have passed without the map
+
+Status: fixed.
+
+What was wrong: the test ran the fixture's bundle with `thrower.ts` and `entry.ts` still on disk beside it, unlike the image, and never showed what the stack is without the flag. With the sources gone one of its assertions failed: above the stack Node then quotes the bundle's line instead of the source's, so "the output names no line of `entry.js`" held only because the sources were there. The frames themselves were and are mapped.
+
+What changed (test only): the bundle and its map move to a folder of their own and the sources are deleted before the run. A run without `NODE_OPTIONS` must show the frame in `entry.js`; the run with the image's `NODE_OPTIONS` must name `thrower.ts:2` and have no frame in `entry.js`. Checked that it fails when `scripts/bundle.mjs` writes no map.
+
+Test: `apps/api/src/deployStack.test.ts`, "a9-dependencies-02: the images run the bundles with their source maps, so a logged stack names the source file and line".

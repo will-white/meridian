@@ -51,7 +51,8 @@ export function AlertsPage() {
           disabled={dismissAll.isPending || openCount === 0}
           title={kind ? `Dismiss every open ${ALERT_TITLES[kind].toLowerCase()} alert` : "Dismiss every open alert"}
         >
-          Dismiss all{kind ? ` ${ALERT_TITLES[kind].toLowerCase()}` : ""} ({openCount})
+          Dismiss all{kind ? ` ${ALERT_TITLES[kind].toLowerCase()}` : ""}
+          {alerts.data !== undefined && ` (${openCount})`}
         </button>
       </div>
       <div className="alerts-toolbar">
@@ -81,8 +82,9 @@ export function AlertsPage() {
           </button>
         </p>
       )}
-      {alerts.isLoading && <p className="muted">Loading…</p>}
-      {!alerts.isLoading && items.length === 0 && (
+      {alerts.isPending && <p className="muted">Loading…</p>}
+      {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+      {alerts.data !== undefined && items.length === 0 && (
         <Empty>
           {showDismissed || showResolved || kind ? "No alerts match." : "No open alerts. Price increases, new recurring charges, missed charges and converted free trials show up here."}
         </Empty>

@@ -7,7 +7,9 @@
 .alert-price_increase::before, .alert-trial_converted::before { background: var(--warn); }
 .alert-missed_charge::before { background: var(--bad); }
 .alert-new_recurring::before { background: var(--info); }
-.alert-item.closed { opacity: 0.6; }
+/* A closed alert is quieter by its colours, which stay readable (audit b8-web-layout-12). */
+.alert-item.closed { background: transparent; color: var(--muted); }
+.alert-item.closed::before { background: var(--line); }
 .alert-body { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 .alert-body .badge { margin-left: 0; margin-right: 0.35rem; }
 .alert-meta { font-size: 0.85em; color: var(--muted); display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }

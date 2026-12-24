@@ -61,8 +61,9 @@ export function DrillPanel({ target, title, categories, canEdit, onRecategorize,
       </div>
       {canEdit && <p className="muted small">Drag a row onto a category in the grid above to move it there, or pick the category in its row.</p>}
       <ErrorText error={list.error} />
-      {list.isLoading && <p className="muted">Loading…</p>}
-      {!list.isLoading && items.length === 0 && <Empty>No transactions.</Empty>}
+      {list.isPending && <p className="muted">Loading…</p>}
+      {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+      {list.data !== undefined && items.length === 0 && <Empty>No transactions.</Empty>}
       {items.length > 0 && (
         <table className="table small plan-drill-table">
           <tbody>

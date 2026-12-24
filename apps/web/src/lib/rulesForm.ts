@@ -211,14 +211,14 @@ export interface RuleOption {
  */
 export function ruleCategoryOptions(categories: ReadonlyArray<Pick<CategoryView, "id" | "name" | "hidden">>, current: string): RuleOption[] {
   const out = categories.filter((c) => !c.hidden || c.id === current).map((c) => ({ value: c.id, label: c.hidden ? `${c.name} (hidden)` : c.name }));
-  // An empty list is one that has not loaded yet: nothing is called deleted before it has.
-  if (current !== "" && current !== "none" && categories.length > 0 && !categories.some((c) => c.id === current)) out.push({ value: current, label: "(deleted category: sets nothing)" });
+  // An empty list is one that has not loaded: nothing is called deleted before it has, and the select still shows that the rule sets one.
+  if (current !== "" && current !== "none" && !categories.some((c) => c.id === current)) out.push({ value: current, label: categories.length > 0 ? "(deleted category: sets nothing)" : "(the rule's category; the list has not loaded)" });
   return out;
 }
 
 /** The accounts the editor offers: the open ones, plus the rule's own account when it is closed ("(closed)") or removed. */
 export function ruleAccountOptions(accounts: ReadonlyArray<Pick<AccountView, "id" | "name" | "closed">>, current: string): RuleOption[] {
   const out = accounts.filter((a) => !a.closed || a.id === current).map((a) => ({ value: a.id, label: a.closed ? `${a.name} (closed)` : a.name }));
-  if (current !== "" && accounts.length > 0 && !accounts.some((a) => a.id === current)) out.push({ value: current, label: "(removed account)" });
+  if (current !== "" && !accounts.some((a) => a.id === current)) out.push({ value: current, label: accounts.length > 0 ? "(removed account)" : "(the rule's account; the list has not loaded)" });
   return out;
 }

@@ -53,7 +53,7 @@ export function CashFlowPage() {
   );
   const projection = useQuery({
     queryKey: ["cashflow", body],
-    queryFn: () => api<CashFlowProjectionResponse>("/cashflow/projection", { method: "POST", body }),
+    queryFn: () => api<CashFlowProjectionResponse>("/cashflow/projection", { method: "POST", body, read: true }),
     placeholderData: keepPreviousData,
   });
   const p = projection.data;
@@ -151,7 +151,7 @@ export function CashFlowPage() {
         </div>
       </div>
       <ErrorText error={projection.error} />
-      {!p && projection.isLoading && <p className="muted">Projecting…</p>}
+      {!p && projection.isPending && <p className="muted">Projecting…</p>}
       {p && (
         <div className={`cf-layout ${drawerOpen ? "" : "closed"}`}>
           <div className="cf-main">

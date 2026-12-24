@@ -104,6 +104,11 @@ async function assertIncomeCategory(tx: DbOrTx, id: string): Promise<void> {
 
 /** Apply a settings patch and audit it (entity household_setting, entity id "1"). */
 export async function updateHouseholdSetting(db: Db, patch: HouseholdSettingPatch, ctx: AuditContext & { today?: IsoDate }): Promise<HouseholdSettingRow> {
+  return db.transaction((tx) => patchHouseholdSetting(tx, patch, ctx));
+}
+
+/** `updateHouseholdSetting` inside the caller's transaction. */
+export async function patchHouseholdSetting(tx: DbOrTx, patch: HouseholdSettingPatch, ctx: AuditContext & { today?: IsoDate }): Promise<HouseholdSettingRow> {
   if (patch.planStartMonth !== undefined && !isMonthKey(patch.planStartMonth)) throw new PlanError(400, "validation", "planStartMonth must be YYYY-MM");
   if (patch.timezone !== undefined && !isValidTimeZone(patch.timezone)) throw new PlanError(400, "validation", "Unknown time zone");
   if (patch.projectionDefaultDays !== undefined && (!Number.isInteger(patch.projectionDefaultDays) || patch.projectionDefaultDays < 1 || patch.projectionDefaultDays > 366)) {
@@ -115,43 +120,41 @@ export async function updateHouseholdSetting(db: Db, patch: HouseholdSettingPatc
   if (patch.rebalanceMinTradeCents !== undefined && patch.rebalanceMinTradeCents < 0n) {
     throw new PlanError(400, "validation", "rebalanceMinTradeCents must not be negative");
   }
-  return db.transaction(async (tx) => {
-    const before = await getHouseholdSetting(tx, ctx.today);
-    if (patch.benchmarkSecurityId) await assertBenchmark(tx, patch.benchmarkSecurityId);
-    if (patch.investmentIncomeCategoryId) await assertIncomeCategory(tx, patch.investmentIncomeCategoryId);
-    const set: Partial<typeof householdSetting.$inferInsert> = {};
-    if (patch.planStartMonth !== undefined) set.planStartMonth = patch.planStartMonth;
-    if (patch.zeroBased !== undefined) set.zeroBased = patch.zeroBased;
-    if (patch.lowBalanceThresholdCents !== undefined) set.lowBalanceThresholdCents = patch.lowBalanceThresholdCents;
-    if (patch.primaryAccountId !== undefined) set.primaryAccountId = patch.primaryAccountId;
-    if (patch.projectionDefaultDays !== undefined) set.projectionDefaultDays = patch.projectionDefaultDays;
-    if (patch.timezone !== undefined) set.timezone = patch.timezone;
-    if (patch.benchmarkSecurityId !== undefined) set.benchmarkSecurityId = patch.benchmarkSecurityId;
-    if (patch.investmentIncomeCategoryId !== undefined) set.investmentIncomeCategoryId = patch.investmentIncomeCategoryId;
-    if (patch.rebalanceBandBp !== undefined) set.rebalanceBandBp = patch.rebalanceBandBp;
-    if (patch.rebalanceMinTradeCents !== undefined) set.rebalanceMinTradeCents = patch.rebalanceMinTradeCents;
-    if (Object.keys(set).length === 0) return before;
-    const [after] = await tx
-      .update(householdSetting)
-      .set({ ...set, updatedAt: new Date() })
-      .where(eq(householdSetting.id, 1))
-      .returning();
-    // Months newly inside the plan need their auto values frozen (plan-math design).
-    if (set.planStartMonth !== undefined && set.planStartMonth < before.planStartMonth) {
-      await enqueueJob(tx, "plan.close_month", { reason: "start_month" }, { dedupe: true });
-    }
-    // A feed-setting change re-runs the income feed (plan decision 13).
-    if (set.investmentIncomeCategoryId !== undefined && set.investmentIncomeCategoryId !== before.investmentIncomeCategoryId) {
-      await enqueueJob(tx, "investments.income_feed", { reason: "setting", dedupeKey: "investments.income_feed" }, { dedupe: true });
-    }
-    await writeAudit(tx, {
-      ...ctx,
-      entity: "household_setting",
-      entityId: "1",
-      action: "update",
-      before: householdSettingAuditJson(before),
-      after: householdSettingAuditJson(after!),
-    });
-    return after!;
+  const before = await getHouseholdSetting(tx, ctx.today);
+  if (patch.benchmarkSecurityId) await assertBenchmark(tx, patch.benchmarkSecurityId);
+  if (patch.investmentIncomeCategoryId) await assertIncomeCategory(tx, patch.investmentIncomeCategoryId);
+  const set: Partial<typeof householdSetting.$inferInsert> = {};
+  if (patch.planStartMonth !== undefined) set.planStartMonth = patch.planStartMonth;
+  if (patch.zeroBased !== undefined) set.zeroBased = patch.zeroBased;
+  if (patch.lowBalanceThresholdCents !== undefined) set.lowBalanceThresholdCents = patch.lowBalanceThresholdCents;
+  if (patch.primaryAccountId !== undefined) set.primaryAccountId = patch.primaryAccountId;
+  if (patch.projectionDefaultDays !== undefined) set.projectionDefaultDays = patch.projectionDefaultDays;
+  if (patch.timezone !== undefined) set.timezone = patch.timezone;
+  if (patch.benchmarkSecurityId !== undefined) set.benchmarkSecurityId = patch.benchmarkSecurityId;
+  if (patch.investmentIncomeCategoryId !== undefined) set.investmentIncomeCategoryId = patch.investmentIncomeCategoryId;
+  if (patch.rebalanceBandBp !== undefined) set.rebalanceBandBp = patch.rebalanceBandBp;
+  if (patch.rebalanceMinTradeCents !== undefined) set.rebalanceMinTradeCents = patch.rebalanceMinTradeCents;
+  if (Object.keys(set).length === 0) return before;
+  const [after] = await tx
+    .update(householdSetting)
+    .set({ ...set, updatedAt: new Date() })
+    .where(eq(householdSetting.id, 1))
+    .returning();
+  // Months newly inside the plan need their auto values frozen (plan-math design).
+  if (set.planStartMonth !== undefined && set.planStartMonth < before.planStartMonth) {
+    await enqueueJob(tx, "plan.close_month", { reason: "start_month" }, { dedupe: true });
+  }
+  // A feed-setting change re-runs the income feed (plan decision 13).
+  if (set.investmentIncomeCategoryId !== undefined && set.investmentIncomeCategoryId !== before.investmentIncomeCategoryId) {
+    await enqueueJob(tx, "investments.income_feed", { reason: "setting", dedupeKey: "investments.income_feed" }, { dedupe: true });
+  }
+  await writeAudit(tx, {
+    ...ctx,
+    entity: "household_setting",
+    entityId: "1",
+    action: "update",
+    before: householdSettingAuditJson(before),
+    after: householdSettingAuditJson(after!),
   });
+  return after!;
 }

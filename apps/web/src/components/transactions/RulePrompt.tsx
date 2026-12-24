@@ -62,7 +62,7 @@ export function RulePrompt({ target, categoryName, onSaved, onDismiss }: Props) 
           <span className="muted"> Creates a rule and applies it to uncategorized transactions.</span>
         </span>
         <span className="row">
-          <button type="button" onClick={() => createRule.mutate()} disabled={createRule.isPending || check.isLoading}>
+          <button type="button" onClick={() => createRule.mutate()} disabled={createRule.isPending || c === undefined}>
             Always do this
           </button>
           <button type="button" className="secondary" onClick={onDismiss}>
