@@ -4,6 +4,7 @@ import { AssetClass, PlanBucket, type OwnerId, type PersonId } from "../enums.js
 import { maxMonth, truncDiv, type MonthKey } from "../months.js";
 import type { EffectiveInputsView } from "./api.js";
 import type { BaselineAccount, BaselineContribution, RetirementBaseline } from "./baseline.js";
+import { STATE_TAX_MODULES, STATES_WITH_OWN_AGE_CURVE } from "./charges.js";
 import { ageMonth, planStart } from "./clock.js";
 import { inputHash } from "./freeze.js";
 import {
@@ -48,11 +49,14 @@ import { classWeights } from "./weights.js";
  *   engine's mortality horizon, C28);
  * - R4 the accounts: inclusion, balance, owner, allocation, glide path, basis, Roth basis, the fund
  *   cost (C25: typed, else measured, else 0 with `expense_ratio_unknown`), the baseline's flags;
- * - R10 the Roth conversions (resolved here because R5 depends on them);
- * - R5 the synthetic accounts: a Roth account for a person who converts and has none, and
- *   `synthetic:cash` when no taxable or cash account is included (C24);
+ * - R10 the Roth conversions (resolved here because R5 depends on them): the profile's schedule, or
+ *   the settings' rule, which drops the schedule unread (`conversions_both`);
+ * - R5 the synthetic accounts: a Roth account for a person who converts and has none (under a rule,
+ *   everyone with a pre-tax account may), and `synthetic:cash` when no taxable or cash account is
+ *   included (C24);
  * - R6 the income streams, R7 Social Security, R8 spending (with C35's healthcare `inBase` and
- *   `hsa_no_medical`), R9 contributions, R11 the settings;
+ *   `hsa_no_medical`), R9 contributions, R11 the settings with the charges beside federal tax
+ *   (Phase 5 charges.md §9.4);
  * - the engine's limits (C13): accounts with the synthetic ones, income streams, conversions, the
  *   horizon and, for the models whose path count is the request, the path-years;
  * - R12 assembly: arrays sorted, `SimInput.parse`, then `ctx.validateInput` (the engine's, when
@@ -180,6 +184,7 @@ export const PLAN_ERROR_CODES = [
   "conversion_in_past",
   "conversion_overlap",
   "unknown_rule_set",
+  "state_rule_set_unknown",
   "baseline_too_old",
   "start_year_unsupported",
   "too_many_accounts",
@@ -190,7 +195,7 @@ export const PLAN_ERROR_CODES = [
   "input_invalid",
 ] as const;
 
-/** The resolver's warning codes (§3.5, with seams C25's `expense_ratio_unknown` and C35's `hsa_no_medical`). */
+/** The resolver's warning codes (§3.5, with seams C25's `expense_ratio_unknown` and C35's `hsa_no_medical`, and Phase 5's of charges.md §9.4 and optimizers.md §3.1). */
 export const PLAN_WARNING_CODES = [
   "baseline_stale",
   "valuation_stale",
@@ -218,6 +223,14 @@ export const PLAN_WARNING_CODES = [
   "healthcare_zero",
   "hsa_no_medical",
   "goal_before_retirement",
+  "conversions_both",
+  "prior_magi_missing",
+  "marketplace_missing",
+  "marketplace_double_count",
+  "aca_age_curve_state",
+  "aca_illustrative_rules",
+  "state_tax_not_modelled",
+  "state_schedule_disputed",
 ] as const;
 
 /** The allocation of an account nothing else describes (R4): 60% US stock, 40% bonds. */
@@ -557,11 +570,18 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
   const ownerIs = (acct: SimInputAccount, pid: PersonId) => acct.owner === pid;
   const hasOwnedAccount = (pid: PersonId, bucket: string) => included.some((d) => d.bucket === bucket && d.owner === pid);
 
-  // R10. Roth conversions (one entry a year).
+  // R10. Roth conversions (one entry a year). A rule in the settings replaces the profile's schedule, errors in it included.
+  const conversionRule = settings.conversions.kind !== "schedule";
   const conversions: SimInputConversion[] = [];
   const convertsFor = new Set<PersonId>();
   const conversionYears = new Set<string>();
-  for (const id of sortedKeys(doc.rothConversions)) {
+  if (conversionRule) {
+    for (const p of people) if (hasOwnedAccount(p.id, "pre_tax")) convertsFor.add(p.id);
+    if (Object.keys(doc.rothConversions).length > 0) {
+      warn("conversions_both", "rothConversions", "The run settings convert by a rule, so the profile's own list of Roth conversions is not used.");
+    }
+  }
+  for (const id of conversionRule ? [] : sortedKeys(doc.rothConversions)) {
     const c = doc.rothConversions[id]!;
     const at = `rothConversions.${id}`;
     if (known(c.personId, `${at}.personId`) === undefined) continue;
@@ -844,7 +864,8 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
     personId: p.id,
     preMedicareAnnualCents: hc.preMedicareAnnualCents,
     preMedicareFrom: maxMonth(p.retirementMonth, startMonth),
-    medicareFrom: maxMonth(ageMonth(p.person.birthYear, p.person.birthMonth, 65), startMonth),
+    // `at_retirement`: the employer's plan stays primary past 65, so neither Medicare's costs nor its surcharges start earlier.
+    medicareFrom: maxMonth(maxMonth(ageMonth(p.person.birthYear, p.person.birthMonth, 65), startMonth), hc.medicare.enrollment === "at_retirement" ? p.retirementMonth : startMonth),
     medicareAnnualCents: hc.medicareAnnualCents,
     realGrowthBp: hc.realGrowthBp,
     inBase: hc.includedInBase,
@@ -852,7 +873,11 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
     ...frozenQuote(hc.marketplace[p.id]),
   }));
   const noHealthcareAmounts = BigInt(hc.preMedicareAnnualCents) === 0n && BigInt(hc.medicareAnnualCents) === 0n;
-  if (noHealthcareAmounts && !hc.includedInBase) warn("healthcare_zero", "spending.healthcare", "No healthcare costs are entered and they are not part of base spending.");
+  // The people whose marketplace premium the plan counts: the credit's rules are on, and there are months between retirement and Medicare.
+  const acaOn = settings.charges.aca !== "off";
+  const beforeMedicare = acaOn ? people.filter((_, i) => healthcare[i]!.preMedicareFrom < healthcare[i]!.medicareFrom) : [];
+  const quoted = beforeMedicare.filter((p) => hc.marketplace[p.id] !== undefined);
+  if (noHealthcareAmounts && !hc.includedInBase && quoted.length === 0) warn("healthcare_zero", "spending.healthcare", "No healthcare costs are entered and they are not part of base spending.");
   if (noHealthcareAmounts) {
     for (const acct of accounts) {
       if (acct.bucket !== "hsa") continue;
@@ -1018,6 +1043,42 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
 
   // R11. Settings.
   if (!ctx.ruleSets.includes(settings.taxRuleSet)) error("unknown_rule_set", "settings.taxRuleSet", `The tax rule set "${settings.taxRuleSet}" is not available.`);
+
+  // Charges beside federal tax (charges.md §9.4).
+  const charges = settings.charges;
+  if (charges.irmaa) {
+    // A year's surcharge is decided by the return of two years before; the plan's own years supply the later ones.
+    for (const year of [startYear, startYear + 1]) {
+      if (year > endYear || doc.priorMagi[String(year - 2)] !== undefined) continue;
+      if (!healthcare.some((h) => Number(h.medicareFrom.slice(0, 4)) <= year)) continue;
+      warn("prior_magi_missing", `priorMagi.${year - 2}`, `Your ${year - 2} tax return decides the Medicare surcharge of ${year}, and its income is not entered; the plan charges none that year.`);
+    }
+  }
+  for (const p of beforeMedicare) {
+    const at = `spending.healthcare.marketplace.${p.id}`;
+    if (!quoted.includes(p)) {
+      warn("marketplace_missing", at, `${p.person.name} retires before Medicare and has no marketplace quote; premiums for these months are only what the pre-Medicare amount holds.`);
+    } else if (hc.includedInBase || BigInt(hc.preMedicareAnnualCents) > 0n) {
+      const holder = hc.includedInBase ? "Base spending includes healthcare" : "A pre-Medicare healthcare amount is entered";
+      warn("marketplace_double_count", at, `${holder}, and ${p.person.name}'s marketplace premium is added to it; check that the premium is not counted twice.`);
+    }
+  }
+  if (quoted.length > 0 && STATES_WITH_OWN_AGE_CURVE.includes(doc.state)) {
+    warn("aca_age_curve_state", "state", `${doc.state} sets its own marketplace prices by age; the plan uses the federal default.`);
+  }
+  if (charges.aca === "enhanced_restored") {
+    warn("aca_illustrative_rules", "settings.charges.aca", "The premium tax credit follows the expired 2021 to 2025 rules, an illustration and not the law.");
+  }
+  if (charges.stateTax) {
+    const module = Object.hasOwn(STATE_TAX_MODULES, doc.state) ? STATE_TAX_MODULES[doc.state] : undefined;
+    if (module === undefined) {
+      warn("state_tax_not_modelled", "state", `Income tax of ${doc.state} is not part of this plan.`);
+    } else if (!module.ruleSets.includes(charges.stateRuleSet)) {
+      error("state_rule_set_unknown", "settings.charges.stateRuleSet", `The state tax rule set "${charges.stateRuleSet}" is not available for ${module.name}.`);
+    } else if (module.disputed.includes(charges.stateRuleSet)) {
+      warn("state_schedule_disputed", "settings.charges.stateRuleSet", `${module.name}'s income tax schedule is being challenged in court; the run settings offer the rules without it.`);
+    }
+  }
 
   // The engine's limits (C13).
   if (accounts.length > limits.maxAccounts) {
