@@ -43,6 +43,6 @@ These gates are met on synthetic data by automated suites, and the build goes on
 4. Before each push: `pnpm typecheck`, `pnpm lint`, the suites you touched, and `pnpm --filter <app> build` when an app changed. Web changes are also checked in headless Chromium, at desktop width and at 390 px.
 5. Database suites need `TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test`; each makes its own throwaway database. Several builders share this 4-core machine: run the suites you touched, shard long ones (`npx vitest run --shard=1/2`), use your own ports and scratch database names, and stop only processes you started.
 6. Generate a migration only on a tree that has just merged the branch.
-7. No figure from memory. Every external figure names its source and carries a `verification` mark (`primary`, `secondary` with two named sources, or `unverified`). Automated requests never pretend to be a browser.
+7. No figure from memory. (www.irs.gov, www.cms.gov, www.medicare.gov, aspe.hhs.gov and tax.colorado.gov are reachable since 2026-12-24; www.ecfr.gov refuses automated requests.) Every external figure names its source and carries a `verification` mark (`primary`, `secondary` with two named sources, or `unverified`). Automated requests never pretend to be a browser.
 8. Record what was built, and anything built differently from the design, in the phase's plan document.
 9. Keep `zod` on 3.x; the `deepmerge` advisory is accepted (phase-1 plan, decisions 117 and 118).
