@@ -41,7 +41,7 @@ import {
 import type { DbOrTx } from "../index.js";
 import { account, balanceSnapshot, category, categoryGroup, payee, recurring, savingsGoal, tag, transaction } from "../schema/index.js";
 import { PlanError } from "./audit.js";
-import { loadCategoryActuals, loadGoalLinks, loadGoalNets, loadPayeeActuals, loadUncategorized, type UncategorizedActual } from "./plan.js";
+import { countActualTransactions, loadCategoryActuals, loadGoalLinks, loadGoalNets, loadPayeeActuals, loadUncategorized, type UncategorizedActual } from "./plan.js";
 import { countsInPastNetWorth, ledgerFilterSql, type LedgerFilter } from "./planScope.js";
 import { listSubscriptions } from "./recurring.js";
 
@@ -236,13 +236,18 @@ export async function spendingReport(db: DbOrTx, q: SpendingInput): Promise<Spen
   };
   await collect({ from: q.from, to: q.to }, (s, e) => {
     s.amount += e.cents;
-    s.count += e.count;
+    // Of the ledger's lines; the transactions are counted below.
+    if (e.goalTransfer) s.count += e.count;
     s.byMonth.set(e.month, (s.byMonth.get(e.month) ?? 0n) + e.cents);
     if (!windows.partial) s.basis += e.cents;
   });
   if (windows.partial) await collect(windows.basis, (s, e) => void (s.basis += e.cents));
   await collect(windows.previous, (s, e) => void (s.previous += e.cents));
   await collect(windows.yearAgo, (s, e) => void (s.yearAgo += e.cents));
+
+  const counted = await countActualTransactions(db, q.from, exclusiveEnd(q), filter, groupBy, buckets);
+  for (const [key, n] of counted.byKey) sums.get(key ?? NO_PAYEE_KEY)!.count += n;
+  total.count += counted.total;
 
   const payeeIds = byPayee ? [...sums.keys()].filter((k) => k !== TRANSFERS_KEY && k !== NO_PAYEE_KEY) : [];
   const payeeNames = new Map<string, string>();

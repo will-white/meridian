@@ -175,6 +175,34 @@ export async function loadPayeeActuals(db: DbOrTx, lo: IsoDate, hi: IsoDate, fil
     .groupBy(transaction.payeeId, cat, lineMonth);
 }
 
+/**
+ * How many transactions the lines of `loadCategoryActuals` belong to, by category or by payee
+ * (key null: no payee), and in all. A split transaction counts once wherever it appears, so a
+ * count is the length of the list behind it; adding up counts of lines would not give that.
+ */
+export async function countActualTransactions(db: DbOrTx, lo: IsoDate, hi: IsoDate, filter: LedgerFilter | undefined, by: "category" | "payee", buckets: readonly Bucket[]): Promise<{ byKey: Map<string | null, number>; total: number }> {
+  if (buckets.length === 0) return { byKey: new Map(), total: 0 };
+  const key = by === "category" ? sql<string | null>`${lineCategory}` : sql<string | null>`${transaction.payeeId}`;
+  const n = sql<number>`count(distinct ${transaction.id})::int`;
+  const where = and(actualLines(lo, hi, filter), inArray(category.bucket, [...buckets]));
+  const rows = await db
+    .select({ key, n })
+    .from(transaction)
+    .innerJoin(account, eq(account.id, transaction.accountId))
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .innerJoin(category, eq(category.id, lineCategory))
+    .where(where)
+    .groupBy(key);
+  const [all] = await db
+    .select({ n })
+    .from(transaction)
+    .innerJoin(account, eq(account.id, transaction.accountId))
+    .leftJoin(split, eq(split.transactionId, transaction.id))
+    .innerJoin(category, eq(category.id, lineCategory))
+    .where(where);
+  return { byKey: new Map(rows.map((r) => [r.key, r.n])), total: all?.n ?? 0 };
+}
+
 /** The goals' link data in creation order (the tie order of `goalForAccountMonth`). */
 export async function loadGoalLinks(db: DbOrTx): Promise<GoalAccountLink[]> {
   return db

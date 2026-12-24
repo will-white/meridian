@@ -25,6 +25,7 @@ import { netWorth } from "./dashboard.js";
 import { getPlan } from "./plan.js";
 import { listSubscriptions } from "./recurring.js";
 import { cashFlowReport, incomeSpendingReport, netWorthBand, netWorthReport, spendingReport, subscriptionsReport } from "./reports.js";
+import { listTransactions } from "./transactions.js";
 
 /**
  * Phase 6, step R3: the report services against the design's [seed] tables
@@ -310,6 +311,40 @@ describe.skipIf(!TEST_DATABASE_URL).each([11, 12])("report properties on a rando
         expect(b.total).toEqual(a.total);
         expect(b.rows.reduce((s, r) => s + BigInt(r.amountCents), 0n)).toBe(BigInt(a.total.amountCents));
         expect(b.uncategorized).toEqual(a.uncategorized);
+      }
+    }
+  });
+
+  it("every row's figure and count are those of the register's list behind it", async () => {
+    // The queries of the web's `spendingDrill` (apps/web/src/lib/reports.ts).
+    const bucketOf = new Map((await db.select({ id: category.id, bucket: category.bucket }).from(category)).map((c) => [c.id, c.bucket]));
+    const all = async (query: Omit<Parameters<typeof listTransactions>[1], "limit">) => {
+      const items = [];
+      let cursor: string | undefined;
+      do {
+        const page = await listTransactions(db, { ...query, limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+        items.push(...page.items);
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+      return items;
+    };
+    for (const filter of [{}, { tagIds: L.tagIds.slice(0, 2), accountIds: L.accountIds.slice(0, 3) }]) {
+      for (const groupBy of ["category", "payee"] as const) {
+        const r = await spendingReport(db, { ...Q, ...filter, buckets: ALL, groupBy });
+        for (const row of r.rows) {
+          const own: Partial<Parameters<typeof listTransactions>[1]> =
+            row.kind === "category"
+              ? row.goalId !== null
+                ? { goalId: row.goalId }
+                : { categoryId: row.id!, transfers: "exclude" as const }
+              : row.kind === "goal_transfers"
+                ? { goalTransfers: true }
+                : { payeeId: row.id, buckets: ALL };
+          const counts = (c: string | null) => (row.kind === "category" ? c === row.id : c !== null && bucketOf.get(c) !== "income");
+          const items = await all({ from: Q.from, to: Q.to, planScope: true, ...filter, ...own });
+          const sum = items.reduce((s, x) => s + (x.isTransfer ? x.amountCents : -(x.splits.length > 0 ? x.splits : [x]).filter((l) => counts(l.categoryId)).reduce((a, l) => a + l.amountCents, 0n)), 0n);
+          expect([row.name, sum.toString(), items.length]).toEqual([row.name, row.amountCents, row.count]);
+        }
       }
     }
   });

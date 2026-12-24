@@ -1,15 +1,15 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { isIsoDate } from "@meridian/shared";
-import type { AccountView, CategoryView, GoalView, RecurringList, TransactionList, TransactionView } from "@meridian/shared";
+import { Bucket, isIsoDate, UuidList } from "@meridian/shared";
+import type { AccountView, CategoryView, GoalView, RecurringList, TagView, TransactionList, TransactionView } from "@meridian/shared";
 import { SEARCH_MAX_LENGTH } from "../lib/amounts.js";
 import { api, query } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
 import { TRANSACTION_DRAG_TYPE, canDragToRecategorize, recategorizePrompt, ruleSavedNotice, type RulePromptTarget } from "../lib/recategorize.js";
 import { buildManualTransaction, transferLabel, type ManualTransactionForm, type TransactionEditBody } from "../lib/register.js";
 import { invalidateLedger, recategorizeOptions } from "../lib/registerMutations.js";
-import { amountInCategory, type SplitRequestLine } from "../lib/splits.js";
+import { amountOfLines, type SplitRequestLine } from "../lib/splits.js";
 import { useDebounced } from "../lib/useDebounced.js";
 import { useLocalToday } from "../lib/useLocalToday.js";
 import { useIsViewer } from "../components/investments/queries.js";
@@ -33,7 +33,19 @@ interface RegisterFilters {
   to: string;
   /** Set by a plan cell's drill-down: only what the plan counts (on-budget accounts). */
   planScope: boolean;
+  /** Phase 6, set by a report's drill-down: comma-separated ids and buckets, a payee's id or "none", and the goals' transfer legs. */
+  accountIds: string;
+  tagIds: string;
+  payeeId: string;
+  buckets: string;
+  goalTransfers: boolean;
 }
+
+/** A comma-separated id list of the URL, or "" when it is not one. */
+const idList = (raw: string | null): string => {
+  const parsed = UuidList.safeParse(raw ?? "");
+  return parsed.success ? parsed.data.join(",") : "";
+};
 
 function readFilters(params: URLSearchParams): RegisterFilters {
   const date = (key: string): string => {
@@ -51,10 +63,18 @@ function readFilters(params: URLSearchParams): RegisterFilters {
     from: date("from"),
     to: date("to"),
     planScope: params.get("planScope") === "true",
+    accountIds: idList(params.get("accountIds")),
+    tagIds: idList(params.get("tagIds")),
+    payeeId: params.get("payeeId") ?? "",
+    buckets: (params.get("buckets") ?? "")
+      .split(",")
+      .filter((b) => Bucket.safeParse(b).success)
+      .join(","),
+    goalTransfers: params.get("goalTransfers") === "true",
   };
 }
 
-const FILTER_KEYS = ["accountId", "categoryId", "goalId", "recurringId", "uncategorized", "transfers", "from", "to", "planScope"] as const;
+const FILTER_KEYS = ["accountId", "categoryId", "goalId", "recurringId", "uncategorized", "transfers", "from", "to", "planScope", "accountIds", "tagIds", "payeeId", "buckets", "goalTransfers"] as const;
 
 export function TransactionsPage() {
   const qc = useQueryClient();
@@ -87,6 +107,7 @@ export function TransactionsPage() {
 
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts") });
   const categories = useQuery({ queryKey: ["categories"], queryFn: () => api<CategoryView[]>("/categories") });
+  const tags = useQuery({ queryKey: ["tags"], queryFn: () => api<TagView[]>("/tags") });
   // Names for the deep-link chips; fetched only while that filter is on.
   const goals = useQuery({ queryKey: ["goals"], queryFn: () => api<GoalView[]>("/goals"), enabled: f.goalId !== "" });
   const recurring = useQuery({
@@ -105,6 +126,11 @@ export function TransactionsPage() {
     from: f.from,
     to: f.to,
     planScope: f.planScope || undefined,
+    accountIds: f.accountIds || undefined,
+    tagIds: f.tagIds || undefined,
+    payeeId: f.payeeId || undefined,
+    buckets: f.buckets || undefined,
+    goalTransfers: f.goalTransfers || undefined,
     limit: 100,
   };
   const txns = useInfiniteQuery({
@@ -134,6 +160,7 @@ export function TransactionsPage() {
       setCorrecting(null);
       invalidate();
       void qc.invalidateQueries({ queryKey: ["payees"] });
+      void qc.invalidateQueries({ queryKey: ["tags"] });
     },
   });
   const [adding, setAdding] = useState(false);
@@ -170,6 +197,25 @@ export function TransactionsPage() {
   const goalName = f.goalId ? (goals.data?.find((g) => g.id === f.goalId)?.name ?? "goal") : null;
   const recurringName = f.recurringId ? (recurring.data?.items.find((r) => r.id === f.recurringId)?.name ?? "recurring item") : null;
   const items = txns.data?.pages.flatMap((p) => p.items) ?? [];
+
+  // The names behind a report's filters; several accounts or tags have a chip, one tag shows in the select.
+  const namesOf = (ids: string, options: ReadonlyArray<{ id: string; name: string }> | undefined): string =>
+    ids
+      .split(",")
+      .map((id) => options?.find((o) => o.id === id)?.name ?? "(selected)")
+      .join(", ");
+  const oneTag = f.tagIds !== "" && !f.tagIds.includes(",");
+  const payeeName = f.payeeId === "" ? null : f.payeeId === "none" ? "none" : (items[0]?.payeeName ?? "(selected payee)");
+  const bucketList = f.buckets === "" ? [] : f.buckets.split(",");
+  const bucketOf = new Map((categories.data ?? []).map((c) => [c.id, c.bucket as string]));
+  /** Which lines of a split row the filters are about; null when they are about whole rows. */
+  const countedLines: ((categoryId: string | null) => boolean) | null = f.categoryId
+    ? (c) => c === f.categoryId
+    : f.uncategorized
+      ? (c) => c === null
+      : bucketList.length > 0
+        ? (c) => c !== null && bucketList.includes(bucketOf.get(c) ?? "")
+        : null;
 
   const onCategoryChange = (t: TransactionView, value: string) => {
     setPrompt(null);
@@ -216,6 +262,15 @@ export function TransactionsPage() {
           <option value="exclude">Hide transfers</option>
           <option value="only">Transfers only</option>
         </select>
+        <select value={oneTag ? f.tagIds : ""} onChange={(e) => setFilter({ tagIds: e.target.value })} aria-label="Tag">
+          <option value="">{f.tagIds !== "" && !oneTag ? "Several tags" : "All tags"}</option>
+          {(tags.data ?? []).map((g) => (
+            <option key={g.id} value={g.id}>
+              #{g.name}
+            </option>
+          ))}
+          <CurrentOption value={oneTag ? f.tagIds : ""} options={tags.data ?? []} label="(selected tag)" />
+        </select>
         <label className="inline">
           <input type="checkbox" checked={f.uncategorized} onChange={(e) => setFilter({ uncategorized: e.target.checked, categoryId: e.target.checked ? "" : f.categoryId })} /> uncategorized only
         </label>
@@ -244,6 +299,11 @@ export function TransactionsPage() {
               </button>
             </span>
           )}
+          {f.accountIds !== "" && <FilterChip label={`Accounts: ${namesOf(f.accountIds, accounts.data)}`} remove="Remove accounts filter" onRemove={() => setFilter({ accountIds: "" })} />}
+          {f.tagIds !== "" && !oneTag && <FilterChip label={`Any of the tags: ${namesOf(f.tagIds, tags.data)}`} remove="Remove tags filter" onRemove={() => setFilter({ tagIds: "" })} />}
+          {payeeName !== null && <FilterChip label={`Payee: ${payeeName}`} remove="Remove payee filter" onRemove={() => setFilter({ payeeId: "" })} />}
+          {bucketList.length > 0 && <FilterChip label={`In: ${bucketList.join(", ")}`} remove="Remove bucket filter" onRemove={() => setFilter({ buckets: "" })} />}
+          {f.goalTransfers && <FilterChip label="Transfers to goals" remove="Remove goal transfers filter" onRemove={() => setFilter({ goalTransfers: false })} />}
           {f.planScope && (
             <span className="chip" title="The plan counts on-budget accounts only (plus the investment income feed), a split transaction by its lines, and a goal's transfers into its linked account">
               As the plan counts it
@@ -259,7 +319,7 @@ export function TransactionsPage() {
           )}
         </div>
       )}
-      <LoadErrors of={[txns, accounts, categories, goals, recurring]} />
+      <LoadErrors of={[txns, accounts, categories, tags, goals, recurring]} />
       <ErrorText error={update.error} />
       <ErrorText error={recategorize.error} />
       {txns.isPending && <p className="muted">Loading transactions…</p>}
@@ -358,7 +418,7 @@ export function TransactionsPage() {
                     <div className="split-summary">
                       {t.splits.map((s) => (
                         <div key={s.id} className="small">
-                          {s.categoryName ?? "—"} <span className="muted">{money(s.amountCents)}</span>
+                          {s.categoryName ?? <span className="warn-text">uncategorized</span>} <span className="muted">{money(s.amountCents)}</span>
                           {s.memo ? <span className="muted"> · {s.memo}</span> : null}
                         </div>
                       ))}
@@ -408,9 +468,9 @@ export function TransactionsPage() {
                   </button>
                 </td>
                 <td className={`num nowrap ${t.amountCents.startsWith("-") ? "neg" : "pos"}`}>
-                  {f.categoryId && t.splits.length > 0 ? (
-                    <span title={`${money(amountInCategory(t, f.categoryId).toString())} of this ${money(t.amountCents)} transaction is in the selected category`}>
-                      {money(amountInCategory(t, f.categoryId).toString())}
+                  {countedLines !== null && t.splits.length > 0 ? (
+                    <span title={`${money(amountOfLines(t, countedLines).toString())} of this ${money(t.amountCents)} transaction is ${f.categoryId ? "in the selected category" : f.uncategorized ? "uncategorized" : "in the selected buckets"}`}>
+                      {money(amountOfLines(t, countedLines).toString())}
                       <span className="muted small"> of {money(t.amountCents)}</span>
                     </span>
                   ) : (
@@ -467,6 +527,18 @@ export function TransactionsPage() {
         </div>
       )}
     </>
+  );
+}
+
+/** One active filter that has no control of its own, with its remove button. */
+function FilterChip({ label, remove, onRemove }: { label: string; remove: string; onRemove: () => void }) {
+  return (
+    <span className="chip">
+      {label}
+      <button className="link" onClick={onRemove} aria-label={remove}>
+        ×
+      </button>
+    </span>
   );
 }
 

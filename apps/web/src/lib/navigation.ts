@@ -34,6 +34,15 @@ export const INVESTMENT_LINKS: ReadonlyArray<readonly [string, string, boolean]>
   ["/investments/securities", "Securities", false],
 ];
 
+/** The Reports tabs, on the pattern of `INVESTMENT_LINKS`. */
+export const REPORT_LINKS: ReadonlyArray<readonly [string, string, boolean]> = [
+  ["/reports", "Spending", true],
+  ["/reports/income", "Income and savings", false],
+  ["/reports/cash-flow", "Cash flow", false],
+  ["/reports/net-worth", "Net worth", false],
+  ["/reports/subscriptions", "Subscriptions", false],
+];
+
 const APP = "Meridian";
 
 /**
@@ -54,6 +63,10 @@ export function pageTitle(pathname: string): string {
     if (path.startsWith("/retirement/scenarios/")) return `Scenario · Retirement · ${APP}`;
     const sub = RETIREMENT_NAV.find(({ to }) => to === path);
     return sub ? `${sub.label} · Retirement · ${APP}` : `Retirement · ${APP}`;
+  }
+  if (path.startsWith("/reports/")) {
+    const sub = REPORT_LINKS.find(([to]) => to === path);
+    return sub ? `${sub[1]} · Reports · ${APP}` : `Reports · ${APP}`;
   }
   const link = NAV_LINKS.find(([to]) => to === path);
   return link ? `${link[1]} · ${APP}` : APP;

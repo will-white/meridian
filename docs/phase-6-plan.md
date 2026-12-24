@@ -109,6 +109,31 @@ One section per lane; each lane writes only in its own.
 
 - `UuidList` removes duplicates in any letter case before it counts to 50, and returns lower-case ids. `QueryUuidList` of the Phase 3 contracts stays as it is.
 
+**R1, one definition of actual.** `services/planScope.ts` holds the line rules and the `LedgerFilter`; the plan's loaders take a filter and are what the grid, the retirement baseline and the reports read. A split line without a category is uncategorized in the badge, its list, the register filter and the baseline. New register filters: `accountIds`, `tagIds`, `payeeId`, `buckets`, `goalTransfers`; `GET /api/tags`.
+
+- `uncategorized.count` counts transactions, so it is the length of its list; the cents are of the uncategorized lines only, and both gross sums are carried.
+- `buckets`, `goalTransfers` and `payeeId=none` are not in the design's filter list. Without them the "Transfers to goals" and payee rows would have no list that equals them.
+- `countsInPastNetWorth(asOf)` is decision 4 as a condition. The net worth report uses it; the dashboard's "a year ago" (I4) can take the same one.
+
+**R2, arithmetic and CSV.** `reports.ts` (comparison windows, changes, shares, savings rate, the Sankey, which throws when it does not balance) and `csvWrite.ts`, both pure.
+
+- "Other (n)" folds every group of the Sankey after 12 (refunds, withdrawals and reversals too), not only the four buckets; 13 categories give "Other (1)".
+- The CSV writer prefixes `'` also when the risky character follows spaces, and keeps one of the spaces.
+
+**R3, services and routes.** Five `*Report` services; `GET /api/reports/<name>` and `/<name>.csv` make the same call; the CSV is built from the JSON contract in `reportsCsv.ts`.
+
+- A row's `count` is transactions, a split one once, so it equals its list; the total's count is not the sum of the rows' when a split has lines in several rows.
+- Subscriptions: first and last charge, the price change and the year totals are within the period, and a year the period cuts is marked. `categoryIds` narrows on the server. The trend needs a first charge at least 24 months old.
+- Net worth: a period with no month end up to today has no points. `endedAccounts` is listed beside `startedAccounts`. Tags are ignored and the response says so.
+
+**R4, pages.** `/reports` with five tabs; one filter bar whose state is the URL (a preset by name, so a bookmark follows the calendar; dates when custom); the CSV link is the page's own query; every chart has its table. On a phone the cash flow page shows its table first and a button draws the Sankey, which scrolls sideways.
+
+- `DrillPanel` takes a report's query as well as a plan cell's, and adds up the rows in the direction of the figure. In a split row it shows only the lines the figure counts. In the plan's uncategorized panel a split row now shows its uncategorized part, not the whole amount.
+- The register has a tag select. The filters a report's link sets (several accounts or tags, a payee, buckets, goal transfers) appear as chips, without a control of their own to set them.
+- Income report: the savings rate is a column, not a line on a second axis. A subscription's list opens in the register, not in a panel. The cash flow table has no drill-down; the spending report has the same categories with one.
+- Labels of the Sankey: a bucket whose refunds were drawn on the left says "(net …)", the plan page's figure.
+- Checked in headless Chromium at 1280 and 390 px, light and dark, on a random ledger: no sideways overflow of the page, no script error. Every row of the spending report by category and by payee under four filter sets, and every subscription (235 figures), equalled the register's list in amount and count; `reports.test.ts` keeps that check.
+
 ### Lane O
 
 ### Lane I

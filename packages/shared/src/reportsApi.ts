@@ -80,7 +80,7 @@ export const SpendingRow = ComparedAmount.extend({
   /** The goal behind a savings category: its rows are listed by goal, transfers included. */
   goalId: z.string().uuid().nullable(),
   hidden: z.boolean(),
-  /** Ledger lines in the range (a goal's transfer legs included). */
+  /** Transactions in the range, a split one once (a goal's transfer legs included): the length of the list behind the row. */
   count: z.number().int(),
   /** Of the positive amounts; null when there is none. */
   shareBp: z.number().int().nullable(),

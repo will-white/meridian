@@ -15,6 +15,12 @@ export function amountInCategory(t: Pick<TransactionView, "amountCents" | "split
   return t.splits.filter((s) => s.categoryId === categoryId).reduce((sum, s) => sum + BigInt(s.amountCents), 0n);
 }
 
+/** The cents of `t` in the categories `counts` accepts (null: no category): the lines of a split row, else the row. */
+export function amountOfLines(t: Pick<TransactionView, "amountCents" | "categoryId" | "splits">, counts: (categoryId: string | null) => boolean): bigint {
+  const lines = t.splits.length > 0 ? t.splits : [t];
+  return lines.filter((l) => counts(l.categoryId)).reduce((sum, l) => sum + BigInt(l.amountCents), 0n);
+}
+
 /** One row of the split editor, as typed. */
 export interface SplitDraftLine {
   categoryId: string;

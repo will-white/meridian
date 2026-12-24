@@ -15,11 +15,12 @@ interface Snapshot {
 const isRegisterPages = (data: unknown): data is InfiniteData<TransactionList, unknown> =>
   typeof data === "object" && data !== null && Array.isArray((data as { pages?: unknown }).pages);
 
-/** What a change in the register refreshes: the lists, the plan and the dashboard. */
+/** What a change in the register refreshes: the lists, the plan, the dashboard and the reports. */
 export function invalidateLedger(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["transactions"] });
   void qc.invalidateQueries({ queryKey: ["plan"] });
   void qc.invalidateQueries({ queryKey: ["dashboard"] });
+  void qc.invalidateQueries({ queryKey: ["reports"] });
 }
 
 /**

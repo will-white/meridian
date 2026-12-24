@@ -5,15 +5,38 @@ import { api, query } from "../../lib/api.js";
 import { money, shortDate } from "../../lib/format.js";
 import { drillDownQuery, type DrillTarget } from "../../lib/plan.js";
 import { TRANSACTION_DRAG_TYPE, canDragToRecategorize } from "../../lib/recategorize.js";
-import { amountInCategory } from "../../lib/splits.js";
+import { amountInCategory, amountOfLines } from "../../lib/splits.js";
 import { Badge, Empty, ErrorText } from "../ui.js";
 
 /** At most this many rows in the panel; the register link shows the rest. */
 const PANEL_LIMIT = 100;
 
+/** Phase 6: the rows behind a report's figure: the register query, and which lines of a split row the figure counts. */
+export interface ReportDrill {
+  kind: "report";
+  params: Record<string, string | boolean>;
+  counts: (categoryId: string | null) => boolean;
+  /** `outflow`: the figure counts money out, and money moved into a goal, as positive. `signed`: as the register does. */
+  direction: "outflow" | "signed";
+}
+
+/** What the listed rows add up to, in the direction of the report's figure. */
+export function drillTotal(target: ReportDrill, items: readonly TransactionView[]): bigint {
+  return items.reduce((sum, t) => sum + (target.direction === "signed" || t.isTransfer ? drillAmount(target, t) : -drillAmount(target, t)), 0n);
+}
+
+const queryOf = (target: DrillTarget | ReportDrill): Record<string, string | boolean> => (target.kind === "report" ? target.params : drillDownQuery(target));
+
+/** What a listed row adds to the figure behind it. A transfer counts whole. */
+export function drillAmount(target: DrillTarget | ReportDrill, t: TransactionView): bigint {
+  if (t.isTransfer || t.splits.length === 0) return BigInt(t.amountCents);
+  if (target.kind === "report") return amountOfLines(t, target.counts);
+  return target.kind === "category" ? amountInCategory(t, target.row.categoryId) : amountOfLines(t, (c) => c === null);
+}
+
 /** Under ['transactions'], so a recategorization (which invalidates that key) refreshes the panel. */
-export function drillQueryKey(target: DrillTarget): readonly unknown[] {
-  return ["transactions", "drill", drillDownQuery(target)];
+export function drillQueryKey(target: DrillTarget | ReportDrill): readonly unknown[] {
+  return ["transactions", "drill", queryOf(target)];
 }
 
 export interface DrillCategory {
@@ -23,13 +46,14 @@ export interface DrillCategory {
 }
 
 interface Props {
-  target: DrillTarget;
+  target: DrillTarget | ReportDrill;
   /** "Groceries · Nov 2026" or "Uncategorized · Nov 2026". */
   title: string;
   /** The categories a row can move to (the grid's visible category rows). */
   categories: DrillCategory[];
   canEdit: boolean;
-  onRecategorize: (t: TransactionView, categoryId: string) => void;
+  /** Not needed without `canEdit`. */
+  onRecategorize?: (t: TransactionView, categoryId: string) => void;
   onClose: () => void;
 }
 
@@ -39,13 +63,12 @@ interface Props {
  * select (the keyboard's way); either sends the register's PATCH and offers its rule prompt.
  */
 export function DrillPanel({ target, title, categories, canEdit, onRecategorize, onClose }: Props) {
-  const params = drillDownQuery(target);
+  const params = queryOf(target);
   const list = useQuery({
     queryKey: drillQueryKey(target),
     queryFn: () => api<TransactionList>(`/transactions${query({ ...params, limit: PANEL_LIMIT })}`),
   });
   const items = list.data?.items ?? [];
-  const categoryId = target.kind === "category" ? target.row.categoryId : null;
   const registerUrl = `/transactions${query(params)}`;
 
   return (
@@ -102,7 +125,7 @@ export function DrillPanel({ target, title, categories, canEdit, onRecategorize,
                   </td>
                   <td>
                     {draggable ? (
-                      <select aria-label={`Move ${name} to`} value={t.categoryId ?? ""} onChange={(e) => e.target.value && onRecategorize(t, e.target.value)}>
+                      <select aria-label={`Move ${name} to`} value={t.categoryId ?? ""} onChange={(e) => e.target.value && onRecategorize?.(t, e.target.value)}>
                         {t.categoryId === null && <option value="">— uncategorized —</option>}
                         {t.categoryId !== null && !categories.some((c) => c.id === t.categoryId) && <option value={t.categoryId}>{t.categoryName ?? "—"}</option>}
                         {categories.map((c) => (
@@ -116,13 +139,18 @@ export function DrillPanel({ target, title, categories, canEdit, onRecategorize,
                     )}
                   </td>
                   <td className={`num nowrap ${t.amountCents.startsWith("-") ? "neg" : "pos"}`}>
-                    {categoryId && t.splits.length > 0 ? money(amountInCategory(t, categoryId).toString()) : money(t.amountCents)}
+                    {money(drillAmount(target, t).toString())}
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
+      )}
+      {target.kind === "report" && list.data && items.length > 0 && !list.data.nextCursor && (
+        <p className="small num">
+          {items.length} transaction{items.length === 1 ? "" : "s"}, <strong>{money(drillTotal(target, items).toString())}</strong> in all
+        </p>
       )}
       {list.data?.nextCursor && (
         <p className="muted small">

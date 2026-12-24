@@ -27,7 +27,12 @@ import { PricesPage } from "./pages/investments/PricesPage.js";
 import { RealizedPage } from "./pages/investments/RealizedPage.js";
 import { ReconcilePage } from "./pages/investments/ReconcilePage.js";
 import { SecuritiesPage } from "./pages/investments/SecuritiesPage.js";
-import { ReportsPage } from "./pages/reports/ReportsPage.js";
+import { CashFlowReportPage } from "./pages/reports/CashFlowReportPage.js";
+import { IncomeReportPage } from "./pages/reports/IncomeReportPage.js";
+import { NetWorthReportPage } from "./pages/reports/NetWorthReportPage.js";
+import { ReportsLayout } from "./pages/reports/ReportsLayout.js";
+import { SpendingReportPage } from "./pages/reports/SpendingReportPage.js";
+import { SubscriptionsReportPage } from "./pages/reports/SubscriptionsReportPage.js";
 import { PlannerRulesPage } from "./pages/retirement/PlannerRulesPage.js";
 import { ProfilePage } from "./pages/retirement/ProfilePage.js";
 import { ResultsPage } from "./pages/retirement/ResultsPage.js";
@@ -80,7 +85,15 @@ export function App() {
         <Route path="/subscriptions" element={<SubscriptionsPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/cashflow" element={<CashFlowPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
+        {/* Phase 6: the reports (docs/design/phase-6/polish.md §1.10); each tab keeps the filters of the URL. */}
+        <Route path="/reports" element={<ReportsLayout />}>
+          <Route index element={<SpendingReportPage />} />
+          <Route path="income" element={<IncomeReportPage />} />
+          <Route path="cash-flow" element={<CashFlowReportPage />} />
+          <Route path="net-worth" element={<NetWorthReportPage />} />
+          <Route path="subscriptions" element={<SubscriptionsReportPage />} />
+          <Route path="*" element={<Navigate to="/reports" replace />} />
+        </Route>
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
