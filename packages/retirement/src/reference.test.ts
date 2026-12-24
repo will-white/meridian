@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import { SimInput, type YearTable, addUp, deflateYearTable, selectPercentilePath } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
 import { SHEET_COLUMNS } from "../reference/independent/columns.js";
+import { type CoveredPerson, acaYear, ageFactor, povertyLine, ratingAge as sheetRatingAge } from "../reference/independent/aca.js";
+import { irmaaBounds, irmaaMonthly, irmaaTier } from "../reference/independent/irmaa.js";
 import { R5 } from "../reference/independent/scenarios.js";
+import { coloradoTax } from "../reference/independent/stateCo.js";
 import { simulatePath, simulatePreparedPath } from "./facade.js";
 import { YR, YR_REC } from "./loop.js";
 import { customParams } from "./models/parametric.js";
@@ -12,6 +15,8 @@ import { prepare } from "./prepare.js";
 import { CSV_ASSETS, type EngineCsvRow, engineCsvRows } from "./referenceKit.js";
 import { simulatePathDetail } from "./simulate.js";
 import { toYearTable } from "./results/yearTable.js";
+import { CI, CI_REC, CT, chargeOffset, irmaaYearFrom, marketplaceYearInto } from "./tax/charges/index.js";
+import { carry, charge, law as chargeLaw, record, table as chargeTable } from "./tax/charges/testKit.js";
 import {
   R3_STOCK_BP,
   R4_RETURN_MODEL,
@@ -26,7 +31,7 @@ import { dollarsToCentsBigInt } from "./units.js";
 // Build step 22b (seams §11 step 22, second half; strategies-outputs-web §7.6 to §7.9; seams §8
 // D14 to D18): the engine on the reference fixtures `reference/fixtures/r1.input.json` to
 // `r4.input.json`, against the independent calculator's expected files. The inputs of R5 (Phase 5,
-// charges on) and `r5-off` are checked here too; their engine comparison is step C2.
+// charges on) and `r5-off` are checked here too, and both run through the engine as R1 and R2 do.
 //
 // The engine runs through its public facade: `runSimulation` (inline, `threads: 0`, and once on two
 // threads) for the run and `simulatePath` for a path's year table. R1 and R2 also read the path's
@@ -44,6 +49,11 @@ import { dollarsToCentsBigInt } from "./units.js";
 // cells only where strategies-outputs-web §3.11 says it does (addUp, the growth plug); its largest
 // difference from the CSVs is 0.02 (R2 2040, pre_tax_1's ending balance, which takes the rounding
 // of the seven accounts' cents), inside the design's gate tolerance of 1.00 (§7.7 (3)).
+//
+// R5 (r5.md; Phase 5, C2): all 1,412 money cells of the plan with charges and all 1,184 of `r5-off`
+// agree to the cent, and every other cell is equal. R5 cannot tell some rules apart, so the last
+// describe of R5 runs both sides' rules on many other years and incomes; that is where two mistakes
+// of the calculator were found (r5.md §2.9, items 2 and 3). The engine needed no change.
 //
 // R3 (r3.md §5 item 1): the same 69 start years, funded counts, failing start years and failure
 // indexes; every lifetime shortfall and every ending wealth within 1.00. Measured: every ending
@@ -313,8 +323,10 @@ describe("C1 the inputs of R5 and r5-off", () => {
 // --------------------------------------------------------------------------------------------
 // R1 and R2: every cell of the expected CSVs (D15), the stored year table, the summary
 
+type DeterministicId = "r1" | "r2" | "r5" | "r5-off";
+
 interface Deterministic {
-  readonly id: "r1" | "r2";
+  readonly id: DeterministicId;
   readonly input: SimInput;
   readonly table: YearTable;
   readonly rows: EngineCsvRow[];
@@ -322,7 +334,7 @@ interface Deterministic {
   readonly expected: Array<Record<string, string>>;
 }
 
-function deterministic(id: "r1" | "r2"): Deterministic {
+function deterministic(id: DeterministicId): Deterministic {
   const input = loadInput(`${id}.input.json`);
   const run = prepare(input);
   const detail = simulatePathDetail(run, 0);
@@ -331,7 +343,20 @@ function deterministic(id: "r1" | "r2"): Deterministic {
   return { id, input, table, rows: engineCsvRows(run, detail, table), assessCalls, expected: parseCsv(fixtureText(`${id}.expected.csv`)) };
 }
 
-describe.each(["r1", "r2"] as const)("R1 and R2 (strategies-outputs-web §7.6, §7.7; D15): %s", (id) => {
+/**
+ * By scenario: money columns × years, the most `assess` calls in a year, and the largest distance in
+ * cents of a stored table cell from the CSV (measured; the design expected less than 3, §7.7 (3)).
+ * R5's columns are 74 a year and 14 for the charges; the credit's income limit exists in the four
+ * years with marketplace cover only.
+ */
+const SHAPE: Readonly<Record<DeterministicId, { moneyCells: number; assessCalls: number; tableCents: bigint }>> = {
+  r1: { moneyCells: 76 * 21, assessCalls: 5, tableCents: 2n },
+  r2: { moneyCells: 80 * 30, assessCalls: 6, tableCents: 2n },
+  r5: { moneyCells: 88 * 16 + 4, assessCalls: 11, tableCents: 1n },
+  "r5-off": { moneyCells: 74 * 16, assessCalls: 7, tableCents: 1n },
+};
+
+describe.each(["r1", "r2", "r5", "r5-off"] as const)("R1, R2 and R5 (strategies-outputs-web §7.6, §7.7; D15; phase 5 C2): %s", (id) => {
   const d = deterministic(id);
   const R = id.toUpperCase();
 
@@ -370,7 +395,11 @@ describe.each(["r1", "r2"] as const)("R1 and R2 (strategies-outputs-web §7.6, �
             break;
           case "bp":
           case "year":
+          case "count":
             expect(String(cell.value), at).toBe(want);
+            break;
+          case "none":
+            expect("", at).toBe(want);
             break;
           case "text":
             expect(cell.value, at).toBe(want);
@@ -378,13 +407,13 @@ describe.each(["r1", "r2"] as const)("R1 and R2 (strategies-outputs-web §7.6, �
         }
       }
     });
-    // 76 money columns × 21 rows (R1), 80 × 30 (R2).
-    expect(moneyCells).toBe(id === "r1" ? 76 * 21 : 80 * 30);
+    expect(moneyCells).toBe(SHAPE[id].moneyCells);
     // Measured: 0 cents (see the file's header); the tolerance is 1 cent.
     expect(largest <= CENT).toBe(true);
   });
 
-  it(`${R} the four tables of ${id}.md §4 against the engine directly: every cell within 0.01 (the sheet's side of the three-way agreement)`, () => {
+  // r5-off has no tables of its own in r5.md (§6 gives its ending figures, checked below).
+  if (id !== "r5-off") it(`${R} the tables of ${id}.md §4 against the engine directly: every cell within 0.01 (the sheet's side of the three-way agreement)`, () => {
     let checked = 0;
     for (const [tableId, columns] of Object.entries(SHEET_COLUMNS[id])) {
       const table = sheetTable(id, tableId);
@@ -401,12 +430,12 @@ describe.each(["r1", "r2"] as const)("R1 and R2 (strategies-outputs-web §7.6, �
             const diff = absBig(dollarsToCentsBigInt(cell.dollars) - sheetCents(value));
             expect(diff <= CENT, `${at}: ${cell.dollars} against ${value}`).toBe(true);
           } else if (cell.kind === "cpi") expect(cell.value, at).toBe(Number(value));
-          else expect(String(cell.value), at).toBe(value);
+          else expect(cell.kind === "none" ? "" : String(cell.value), at).toBe(value);
           checked++;
         });
       });
     }
-    expect(checked).toBeGreaterThan(id === "r1" ? 1000 : 2000);
+    expect(checked).toBeGreaterThan(id === "r2" ? 2000 : 1000);
   });
 
   it(`${R} the stored year table: totals and single cells are the rounded figures; parts add up (addUp); growth is the plug; every cell within 1.00 (largest 0.02)`, () => {
@@ -464,12 +493,11 @@ describe.each(["r1", "r2"] as const)("R1 and R2 (strategies-outputs-web §7.6, �
         BigInt(row.ending.total) - (previous + BigInt(row.surplusSaved) + BigInt(row.contributions.employee) + BigInt(row.contributions.employer) - BigInt(row.withdrawals.total)),
       );
     });
-    // Measured 0.01 (R1) and 0.02 (R2); the design expected the largest under 0.02 (§7.7 (3)).
-    expect(largest <= 2n, `${id}: the largest difference is ${largest} cents`).toBe(true);
+    expect(largest <= SHAPE[id].tableCents, `${id}: the largest difference is ${largest} cents`).toBe(true);
   });
 
-  it(`${R} the gross-up needs at most ${id === "r1" ? 5 : 6} assess calls in any year (strategies-outputs-web §7.6, §7.7)`, () => {
-    expect(Math.max(...d.assessCalls)).toBeLessThanOrEqual(id === "r1" ? 5 : 6);
+  it(`${R} the gross-up needs at most ${SHAPE[id].assessCalls} assess calls in any year (strategies-outputs-web §7.6, §7.7)`, () => {
+    expect(Math.max(...d.assessCalls)).toBeLessThanOrEqual(SHAPE[id].assessCalls);
   });
 });
 
@@ -497,6 +525,13 @@ describe("R1 and R2 summary figures through runSimulation (r1.md §5, r2.md §5)
     expect([last.year, last.failed, last.spending.shortfall, last.ending.total]).toEqual([2056, true, "5926403", "0"]);
   });
 
+  it("R5 succeeds with 1,764,070.75 in today's dollars, tax 150,902.81 and charges 60,666.14; without charges 1,861,143.45, 140,549.28 and 0 (r5.md §5, §6)", async () => {
+    const [on, off] = await Promise.all(["r5", "r5-off"].map((id) => runSimulation(loadInput(`${id}.input.json`), { threads: 0 })));
+    const figures = (o: typeof on) => [o!.paths, o!.successPaths, o!.endingRealCents[0], o!.summary.endingWealthNominal.p50, o!.lifetimeSpendingRealCents[0], o!.lifetimeTaxRealCents[0], o!.lifetimeChargesRealCents?.[0]];
+    expect(figures(on)).toEqual([1, 1, 176407075n, "261877294", 140108189n, 15090281n, 6066614n]);
+    expect(figures(off)).toEqual([1, 1, 186114345n, "276287791", 140108189n, 14054928n, 0n]);
+  });
+
   it("R2 2034, the first death (r2.md §2.12, §3): stocks 70,753.05 at basis 36,776.54 → 53,764.79; bonds 46,278.72 at 32,341.96 → 39,310.34", () => {
     const input = loadInput("r2.input.json");
     const run = prepare(input);
@@ -518,6 +553,134 @@ describe("R1 and R2 summary figures through runSimulation (r1.md §5, r2.md §5)
     // 32,341.96 + 0.5 × (46,278.72 − 32,341.96) = 39,310.34 on the printed cents.
     const csv = parseCsv(fixtureText("r2.expected.csv"))[t]!;
     expect([csv.basis_taxable_stocks, csv.basis_taxable_bonds, csv.basis_taxable]).toEqual(["36776.54", "32341.96", "69118.50"]);
+  });
+});
+
+describe("C2 the engine's charge rules against the calculator's, beyond R5's own path", () => {
+  // Fixed pseudo-random numbers (a Lehmer generator), so that a failure repeats.
+  const random = (seed: number) => {
+    let x = seed;
+    return () => (x = (x * 48271) % 2147483647) / 2147483647;
+  };
+
+  it("IRMAA from 2027 to 2066 at four inflation rates: both tables, both parts, and the tier at and a cent above every bound", () => {
+    const l = chargeLaw({ years: 40, realGrowthBp: 200 });
+    for (const inflation of [0, 0.025, 0.07, -0.01]) {
+      const tab = chargeTable(l, inflation);
+      let F = 1;
+      for (let t = 0; t < 40; t++) {
+        const off = chargeOffset(t);
+        const at = `${2027 + t} at ${inflation}`;
+        for (const [status, filing, slot] of [[0, "single", CT.THR_SINGLE], [1, "joint", CT.THR_JOINT]] as const) {
+          const bounds = irmaaBounds(2027 + t, filing, F);
+          expect(Array.from(tab.subarray(off + slot, off + slot + 5)), `${filing} ${at}`).toEqual(bounds);
+          for (const magi of bounds.flatMap((b) => [b - 0.01, b, b + 0.01])) {
+            const ci = record(CI_REC, CI, { MONTHS_B_0: 1, MONTHS_D_0: 1 });
+            irmaaYearFrom(tab, off, carry(magi, status), ci);
+            const tier = irmaaTier(bounds, magi);
+            const want = irmaaMonthly(tier, F * 1.02 ** t);
+            expect(ci[CI.IRMAA_TIER], `${filing} ${at} ${magi}`).toBe(tier);
+            expect(ci[CI.IRMAA_B_0], `${filing} ${at} ${magi}`).toBeCloseTo(want.partB, 8);
+            expect(ci[CI.IRMAA_D_0], `${filing} ${at} ${magi}`).toBeCloseTo(want.partD, 8);
+          }
+        }
+        F *= 1 + inflation;
+      }
+    }
+  });
+
+  it("the rating age: 63 on 1 January 2027 for every birth in 1963, January included, and the same premium in both", () => {
+    // Born 15 January 1963: 63 years and 351 days old on 1 January 2027 (r5.md §2.9 item 3).
+    expect(sheetRatingAge(2027, 1963)).toBe(63);
+    const quote = { benchmarkMonthly: 1250, enrolledMonthly: 1100, quotedAtAge: 63 };
+    for (const birthYear of [1963, 1964, 1965]) {
+      const l = chargeLaw({ years: 5, people: [{ birthYear, marketplace: quote }, { birthYear }] });
+      const tab = chargeTable(l, 0.025);
+      for (let t = 0; t < 5; t++) {
+        const ci = new Float64Array(CI_REC);
+        marketplaceYearInto(l, tab, chargeOffset(t), ci);
+        const factor = (1.025 ** t * ageFactor(sheetRatingAge(2027 + t, birthYear))) / ageFactor(63);
+        expect(ci[CI.BENCH_0], `${birthYear} in ${2027 + t}`).toBeCloseTo(1250 * factor, 8);
+        expect(ci[CI.ENROLLED_0], `${birthYear} in ${2027 + t}`).toBeCloseTo(1100 * factor, 8);
+      }
+    }
+  });
+
+  it("the marketplace credit in 3,000 random years, and at and a cent around every limit", () => {
+    const next = random(20270101);
+    const l = chargeLaw({ years: 6 });
+    const tab = chargeTable(l, 0.03);
+    let credits = 0;
+    for (let n = 0; n < 3000; n++) {
+      const t = Math.floor(next() * 6);
+      const people = 1 + Math.floor(next() * 5);
+      const line = povertyLine(2027 + t, people, 1.03 ** t);
+      // Every third income sits on a limit: 100%, 133%, 150%, 200%, 250%, 300% or 400% of the line.
+      const edge = [1, 1.33, 1.5, 2, 2.5, 3, 4][Math.floor(next() * 7)]! * line + [-0.01, 0, 0.01][Math.floor(next() * 3)]!;
+      const income = n % 3 === 0 ? edge : next() * 5 * line;
+      const months = [Math.floor(next() * 13), Math.floor(next() * 13)] as const;
+      const covered = months.map((m): CoveredPerson => ({ months: m, benchmark: 300 + next() * 1500, enrolled: 200 + next() * 1700 }));
+      const both = Math.min(...months);
+      const got = charge({
+        law: l, table: tab, t,
+        ci: {
+          HOUSEHOLD: people, MKT_BOTH: both, MKT_ONLY_0: months[0] - both, MKT_ONLY_1: months[1] - both,
+          BENCH_0: covered[0]!.benchmark, BENCH_1: covered[1]!.benchmark, ENROLLED_0: covered[0]!.enrolled, ENROLLED_1: covered[1]!.enrolled,
+        },
+        to: { MAGI_ACA: income },
+      });
+      const want = acaYear(covered, income, line);
+      const at = `case ${n}: ${income} of ${line}, months ${months.join(" and ")}`;
+      expect(got.PREMIUM, at).toBeCloseTo(want.premium, 6);
+      expect(got.CREDIT, at).toBeCloseTo(want.credit, 6);
+      if (want.months > 0) expect(got.APPLICABLE_RATE, at).toBeCloseTo(want.share ?? 0, 10);
+      if (want.credit > 0) credits++;
+    }
+    expect(credits).toBeGreaterThan(1000);
+  });
+
+  it("Colorado's tax in 5,000 random returns, and at and a cent above its income limits", () => {
+    const next = random(8);
+    const l = chargeLaw();
+    let uncapped = 0;
+    let capped = 0;
+    for (let n = 0; n < 5000; n++) {
+      const joint = next() < 0.6;
+      const filing = joint ? ("joint" as const) : ("single" as const);
+      const limit = [joint ? 95_000 : 75_000, 300_000][Math.floor(next() * 2)]!;
+      const agi = n % 3 === 0 ? limit + (next() < 0.5 ? 0 : 0.01) : next() ** 2 * 1_400_000;
+      const standardDeduction = joint ? 33_200 : 16_600;
+      const people = (joint ? [0, 1] : [0]).map(() => ({
+        age: 50 + Math.floor(next() * 30),
+        benefits: next() < 0.3 ? 0 : next() * 45_000,
+        retirementIncome: next() < 0.2 ? 0 : next() * 90_000,
+      }));
+      const x = {
+        filing, agi, standardDeduction, people,
+        federalTaxableIncome: Math.max(0, agi - standardDeduction),
+        taxableBenefits: 0.85 * people.reduce((sum, p) => sum + p.benefits, 0),
+      };
+      const want = coloradoTax(x);
+      const got = charge({
+        law: l,
+        ci: { STATUS: joint ? 1 : 0, ALIVE_1: joint ? 1 : 0, AGE_0: people[0]!.age, AGE_1: people[1]?.age ?? 0 },
+        to: { AGI: agi, TAXABLE_INCOME: x.federalTaxableIncome, TAXABLE_SS: x.taxableBenefits, STD_DEDUCTION: standardDeduction },
+        // A third of the retirement income as a conversion: it counts like a withdrawal (r5.md §2.7).
+        pp: people.map((p) => ({ SS_GROSS: p.benefits, TRAD_DIST: (p.retirementIncome * 2) / 3, ROTH_CONV: p.retirementIncome / 3 })),
+      });
+      const at = `case ${n}: ${JSON.stringify(x)}`;
+      expect(got.STATE_ADDITIONS, at).toBeCloseTo(want.additions, 6);
+      expect(got.STATE_SUB_SS, at).toBeCloseTo(want.socialSecuritySubtraction, 6);
+      expect(got.STATE_SUB_RETIREMENT, at).toBeCloseTo(want.retirementSubtraction, 6);
+      expect(got.STATE_TAXABLE, at).toBeCloseTo(want.taxable, 6);
+      expect(got.STATE_TAX, at).toBeCloseTo(want.tax, 6);
+      // The rule R5 never reaches: 55 to 64 with taxable benefits above the cap of 20,000.
+      if (people.some((p) => p.age >= 55 && p.age < 65 && 0.85 * p.benefits > 20_000)) {
+        if (agi <= (joint ? 95_000 : 75_000)) uncapped++;
+        else capped++;
+      }
+    }
+    expect(Math.min(uncapped, capped)).toBeGreaterThan(150);
   });
 });
 

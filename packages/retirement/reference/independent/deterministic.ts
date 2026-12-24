@@ -472,7 +472,7 @@ export function runDeterministic(s: Scenario): RunResult {
         }
         const quote = s.charges.marketplace.find((q) => q.personId === p.id);
         if (before > 0 && quote !== undefined) {
-          const scale = (ageFactor(ratingAge(year, p.birthYear, p.birthMonth)) / ageFactor(quote.quotedAtAge)) * healthPrices;
+          const scale = (ageFactor(ratingAge(year, p.birthYear)) / ageFactor(quote.quotedAtAge)) * healthPrices;
           covered.push({ months: before, benchmark: quote.benchmark * scale, enrolled: quote.enrolled * scale });
         }
       }

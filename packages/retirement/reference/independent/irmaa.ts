@@ -22,11 +22,15 @@ const PART_D_2027: readonly number[] = [15.4, 39.7, 64.0, 88.3, 96.4];
 
 const nearest = (v: number, step: number): number => Math.floor(v / step + 0.5) * step;
 
-/** The five bounds of a year: the published value times F, to the nearest 1,000. */
+/**
+ * The five bounds of a year. After 2027 the single ones are the published value times F, to the
+ * nearest 1,000; the joint ones are twice those, 1.5 times for tier 5 (r5.md §2.5, corrected in C2).
+ */
 export function irmaaBounds(year: number, filing: Filing, factor: number): number[] {
   if (year < IRMAA_LAST_YEAR) throw new RangeError(`no IRMAA table transcribed for ${year}`);
   if (year === IRMAA_LAST_YEAR) return [...BOUNDS_2027[filing]];
-  return BOUNDS_2027[filing].map((v) => nearest(v * factor, 1_000));
+  const single = BOUNDS_2027.single.map((v) => nearest(v * factor, 1_000));
+  return filing === "single" ? single : single.map((v, k) => v * (k === 4 ? 1.5 : 2));
 }
 
 /** 0 for no surcharge, 1 to 5 otherwise. "Less than or equal to" the first four bounds, "less than" the fifth. */

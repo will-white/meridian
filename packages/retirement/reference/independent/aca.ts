@@ -48,8 +48,12 @@ export function ageFactor(age: number): number {
   return v;
 }
 
-/** The age an insurer rates a calendar-year policy on: the age on 1 January, when it is issued or renewed. */
-export const ratingAge = (year: number, birthYear: number, birthMonth: number): number => year - birthYear - (birthMonth > 1 ? 1 : 0);
+/**
+ * The age an insurer rates a calendar-year policy on: the age on 1 January, when it is issued or
+ * renewed. The birthday of the year is still to come, in January too (only a birth on 1 January
+ * itself would differ, and the plan knows the month, not the day; r5.md §2.9, corrected in C2).
+ */
+export const ratingAge = (year: number, birthYear: number): number => year - birthYear - 1;
 
 export interface CoveredPerson {
   /** Months of the year on a marketplace plan, counted from January. */

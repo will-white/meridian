@@ -1,8 +1,9 @@
 /**
  * Test support for the reference scenarios (build step 22b; not exported from the package): the
- * engine's path of R1 or R2 as rows of the independent calculator's CSV columns
- * (`reference/independent/columns.ts`), so that every column of `r1.expected.csv` and
- * `r2.expected.csv` has an engine value to be compared with.
+ * engine's path of R1, R2 or R5 as rows of the independent calculator's CSV columns
+ * (`reference/independent/columns.ts`), so that every column of `r1.expected.csv`,
+ * `r2.expected.csv`, `r5.expected.csv` and `r5-off.expected.csv` has an engine value to be compared
+ * with. A run with charges (Phase 5) has their columns too, from the path's `CH` and `CI` records.
  *
  * Each money cell carries two engine values:
  * - `dollars`: the engine's own unrounded float64 figure, read from the path's `PathDetail`. Rounded
@@ -17,7 +18,8 @@
  * Nothing here is engine logic: every value is a slot the loop recorded or a sum of such slots
  * (the planned healthcare and long-term care are `plannedYear`'s, as in `toYearTable`), except the
  * taxable basis of a first-death year, which the `PathDetail` holds after the reset of seams C19 and
- * the sheets print before it; `basisBeforeReset` undoes the reset arithmetically.
+ * the sheets print before it; `basisBeforeReset` undoes the reset arithmetically. The credit's income
+ * limit is the engine's room below it plus the year's MAGI, as in `yearChargesOf`.
  */
 
 import type { PlanBucket, YearRow, YearTable } from "@meridian/shared";
@@ -25,6 +27,7 @@ import { IY, IY_REC } from "./flows.js";
 import { AC, AC_REC, type PathDetail, SP, SP_REC, YR, YR_REC } from "./loop.js";
 import type { PreparedRun } from "./prepare.js";
 import { createPlannedYear, plannedYear } from "./strategies/index.js";
+import { CH, CH_REC, CI, CI_REC, CLIFF_NONE } from "./tax/charges/index.js";
 import { SO, SO_REC, TAX_OUT, TO, TY, TY_REC } from "./tax/layout.js";
 
 /** The calculator's bucket order (`reference/independent/deterministic.ts` BUCKETS). */
@@ -34,7 +37,9 @@ export const CSV_ASSETS = ["stocks", "bonds", "bills"] as const;
 
 export type EngineCell =
   | { readonly kind: "money"; readonly dollars: number; readonly table?: bigint }
-  | { readonly kind: "bp" | "year"; readonly value: number }
+  | { readonly kind: "bp" | "year" | "count"; readonly value: number }
+  /** A figure that does not exist in that year (no marketplace cover, no credit): an empty CSV cell. */
+  | { readonly kind: "none" }
   | { readonly kind: "text"; readonly value: string }
   /** A price level: the engine's double and the table's nine-decimal string. */
   | { readonly kind: "cpi"; readonly value: number; readonly table: string };
@@ -76,8 +81,8 @@ export function basisBeforeReset(run: PreparedRun, detail: PathDetail, t: number
 }
 
 /**
- * The engine's path as CSV rows keyed like `r1.expected.csv` and `r2.expected.csv`: one per plan
- * year, with the account, person and bucket columns of the run's own input. `table` must be
+ * The engine's path as CSV rows keyed like the expected CSVs: one per plan year, with the
+ * account, person and bucket columns of the run's own input. `table` must be
  * `toYearTable(detail, run)`.
  */
 export function engineCsvRows(run: PreparedRun, detail: PathDetail, table: YearTable): EngineCsvRow[] {
@@ -220,7 +225,47 @@ export function engineCsvRows(run: PreparedRun, detail: PathDetail, table: YearT
     money("growth", yr(t, YR.END_TOTAL) - (yr(t, YR.PORTFOLIO_START) + inflow - withdrawals), row.growth);
     cells.withdrawal_rate_bp = { kind: "bp", value: row.strategy.withdrawalRateBp };
     cells.portfolio_return_bp = { kind: "bp", value: row.portfolioReturnBp };
+    if (row.charges !== undefined) chargeCells(run, detail, t, row.charges, cells, money);
     rows.push(cells);
   }
   return rows;
+}
+
+type MoneyCell = (key: string, dollars: number, tableCents?: string) => void;
+
+/** The columns of a run with charges (`chargeColumns` of the calculator), from the year's `CH` and `CI` records. */
+function chargeCells(
+  run: PreparedRun,
+  detail: PathDetail,
+  t: number,
+  charges: NonNullable<YearRow["charges"]>,
+  cells: Record<string, EngineCell>,
+  money: MoneyCell,
+): void {
+  const ch = (slot: number) => detail.charges[t * CH_REC + slot]!;
+  const ci = (slot: number) => detail.chargeIn[t * CI_REC + slot]!;
+  const people = run.input.household.people;
+  const bp = (value: number | undefined): EngineCell => (value === undefined ? { kind: "none" } : { kind: "bp", value });
+  const { aca, state } = charges;
+
+  if (charges.irmaaMagi === undefined) cells.irmaa_magi = { kind: "none" };
+  else money("irmaa_magi", detail.year[t * YR_REC + YR.IRMAA_MAGI]!, charges.irmaaMagi);
+  cells.irmaa_tier = { kind: "count", value: charges.irmaaTier };
+  people.forEach((p, i) => money(`irmaa_part_b_${p.id}`, ch(CH.IRMAA_B_0 + i), charges.irmaaPartB[i]));
+  people.forEach((p, i) => money(`irmaa_part_d_${p.id}`, ch(CH.IRMAA_D_0 + i), charges.irmaaPartD[i]));
+  cells.aca_months = { kind: "count", value: ci(CI.MKT_BOTH) + ci(CI.MKT_ONLY_0) + ci(CI.MKT_ONLY_1) };
+  money("marketplace_premium", ch(CH.PREMIUM), charges.marketplacePremium);
+  cells.aca_poverty_ratio_bp = bp(aca?.povertyRatioBp);
+  cells.aca_applicable_bp = bp(aca?.applicableBp);
+  const room = ch(CH.CLIFF_ROOM);
+  if (aca === undefined || room >= CLIFF_NONE) cells.aca_magi_limit = { kind: "none" };
+  else money("aca_magi_limit", room + detail.taxOut[t * TAX_OUT + TO.MAGI_ACA]! / detail.year[t * YR_REC + YR.YEAR_FRACTION]!, aca.magiLimit);
+  money("premium_tax_credit", ch(CH.CREDIT), charges.premiumTaxCredit);
+  money("state_base", ch(CH.STATE_BASE), state?.base);
+  money("state_additions", ch(CH.STATE_ADDITIONS), state?.additions);
+  money("state_ss_subtraction", ch(CH.STATE_SUB_SS), state?.socialSecuritySubtraction);
+  money("state_retirement_subtraction", ch(CH.STATE_SUB_RETIREMENT), state?.retirementSubtraction);
+  money("state_taxable", ch(CH.STATE_TAXABLE), state?.taxable);
+  money("state_tax", ch(CH.STATE_TAX), charges.stateTax);
+  money("charges_total", ch(CH.TOTAL), charges.total);
 }
