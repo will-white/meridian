@@ -22,7 +22,7 @@ Precedence: the spec, this document, then the two designs. Neither starts before
 9. **Conversion candidates are resolved, not patched**, so a household without a Roth account gets the resolver's synthetic one.
 10. **`today` is not part of `study_hash`.** The resolver reads it only for the age of the balances.
 11. **`shared` holds the statistics' constants** as literals; an engine test asserts they equal `WILSON_Z` and `invNorm(0.995)`.
-12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here. *It became 48 in A4, after a wider sweep: see §7, lane A.*
+12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here. *It became 48 in A4, after a wider sweep, and 100 in the fix round, for Colorado's two steps: see §7.*
 13. **`ENGINE_VERSION` becomes `2.0.0`** in A3 and `DATA_VERSION` moves in A1. Old runs open; a percentile path that was not stored answers `409 engine_changed`, as now.
 14. **Hand cases live where the code is.** `packages/retirement/src/gate.test.ts` imports the engine's and the studies' suites; `apps/api/src/plannerV2Gate.test.ts` drives real studies. (`optimizers.md` §13 item 6 put them all in the second file, which cannot import another package's tests.)
 15. **Household G1m** (a marketplace quote) is part of the gate, because no other gate household has a premium credit at stake.
@@ -206,7 +206,7 @@ Different from `charges.md`:
 **A4, the limit of the marketplace credit in the gross-up (2026-12-24).** `plan.ts` tries the last amount below the limit before it goes past it or takes everything; the hook returns whether it converged. K1 to K6 are in `src/withdrawals/cliff.test.ts`, with the design's figures. Over 2,000 random household-years with every charge on, no short year could have been paid by any of 200 amounts along the order (30,000 years once by hand, the same). Charges off: the nine run hashes, the T41 digests and R1 to R4 are the same.
 
 - *The solver did change, against §7.2.* The design expected its bracket to close on an upward jump. It did not: false position only creeps toward one (the credit's start at 100% of the guideline, Colorado's 300,000 AGI limit), and 3 of 2,000 random years ran out of calls, with a paid year but a few to a few hundred dollars too much taken. After 10 trials `solve` now halves the bracket. A year without a jump never needed as many, so nothing else moves.
-- *`ASSESS_MAX_CALLS` is 48, not 24 or 32.* 32 still left 2 of those years; the count is derived beside the constant. R5, the gate household (10,000 paths) and the benchmark report no `grossup_not_converged`; the sweep with charges off still has to stay within 24.
+- *`ASSESS_MAX_CALLS` is 48, not 24 or 32* (100 since the fix round). 32 still left 2 of those years; the count is derived beside the constant. R5, the gate household (10,000 paths) and the benchmark report no `grossup_not_converged`; the sweep with charges off still has to stay within 24.
 - *A look ahead at C2, not committed:* one run of the engine on `r5.input.json` agrees with `r5.expected.csv` in withdrawals, federal tax, surcharges, premium, credit, state tax and ending balance: 176 cells over 16 years, the largest difference half a cent.
 
 **A5, conversions by a rule (2026-12-24).** `src/conversionRule.ts` compiles the rule (window, order of the two people, ceilings), `src/conversions.ts` applies it: `level`, and `fill` to the lowest of a bracket's top, an IRMAA tier and the credit's limit. O8 to O14 and O19 are in `src/conversions.test.ts`; the properties run over 2,000 random household-years with every charge on (`withdrawals.sweep.test.ts`): no ceiling passed that the year without a conversion kept, no penalty added, no account below 0, the cash identity. 0, 1 and 3 threads give the same output. Charges off and no rule: the nine run hashes and the T41 digests are the same.
@@ -284,7 +284,7 @@ No garbage collection over 2,000 paths in any row. The times are the best round,
 The plan itself funds 8,445. Each saved scenario's run gave exactly the count its study had scored, and paired with the plan. A running study stopped 1.1 seconds after it was cancelled. The table is from the tree with A5 and before A7; with A7 merged, the worker's suite ran one study of each kind on the real engine at 2,000 paths.
 
 - *What the study hash holds, different from `optimizers.md` §6.* The question and the frozen plan; for the kinds that resolve candidates again, also the effective document and the baseline without any date, an account's included. With the dates every study would be out of date the next morning. The effective document stands for the profile and its overrides, because overrides hold nulls, which canonical JSON refuses.
-- *`study_stale` also when the profile was edited*, not only the scenario. Balances that moved do not count: every plan moves with them.
+- *`study_stale` also when the profile was edited*, not only the scenario. Balances that moved do not count: every plan moves with them. *(Since the fix round decided by content, not by revision numbers.)*
 - *`applyStudy` takes a key*: a scored candidate's, a scored retirement age's, or `SAFE_SPENDING_KEY` (`answer`). Anything else is `409 candidate_not_scored`. The new scenario's notes name the study.
 - *Route 32 does not reuse a finished run made on another day's baseline*, although its input is equal: the comparison pairs by the baseline's hash, so the two would never pair. It also names the settings that still prevent pairing.
 - *Route 31 accepts `today`*, as lane C asked.
@@ -368,3 +368,33 @@ Checked in headless Chromium at 1280 and 390 px as owner and viewer, first with 
 - *A tie* now reads "came out the same on average", not "$0 behind".
 - *Seen in Chromium at 1280 and 390 px on the built API and worker, no console errors, no sideways scrolling:* a plan funded in 94% of futures and one funded in none; the year table's charge columns, the comparison's tax parts, the rules section, the notice after the update on a version 1 profile (and that dismissing it lasts); "No retirement age up to 75 and 74" and "Even with no base spending"; a study stopped by its time limit; a stalled study (its worker paused for over two minutes) and cancelling it.
 - *Still for review:* the comparison's outcome sentences give the average difference, not the median of `optimizers.md` section 11.
+
+### Review and fix round (gate item 9, 2026-12-24)
+
+Two agents who built none of it reviewed the engine and the studies' path from API to page. They found nine things, all of low or medium severity. All nine were real and are fixed. Eight have a test that fails on the code before the fix; F7 was checked in the browser only. The engine is now 2.0.1.
+
+| Finding | What was wrong | Fix |
+| --- | --- | --- |
+| N1 | The withdrawal went past Colorado's 300,000 step though a smaller one paid the year: up to 2,126 dollars too much tax in a year, and a false failure for balances just above the step | `plan.ts` searches below every income step the amount found lies past (`charges.md` C14, §7.2, K7 to K9). `ASSESS_MAX_CALLS` is 100. The old solver fails K7 and the new sweep of 4,000 household-years |
+| N2 | An HSA owner under 65 paid a spouse's Medicare costs untaxed | They count only for an owner of 65, in the order and in the tax (`charges.md` §2.1, H2). What stays rough is `hsa_premiums` in the "not modelled" list |
+| F1, F6 | Saving a choice about someone who left the plan, or who claims already, answered 500 or a schema error | `409 choice_not_applicable` with a sentence, whether or not a stale study is accepted |
+| F2 | A note, a new name or an undone edit blocked saving a study that was still current | Stale is decided by content: the same document and settings, or the same study hash on the study's own balances |
+| F3 | After an undone edit the card stayed on the stale answer | The card shows the newest answer that still holds, else the newest |
+| F4, F5 | The question about retiring could be stuck on a person who left, and offered the profile's people for every scenario | The choice, and what it starts from, come from the scenario's own people |
+| F7 | Deleting a study asked for it again and logged a 404 | Its own key is left out of the refresh |
+
+- *What moved.* R1 to R5 keep their figures; R5 needs up to 13 `assess` calls in a year (11 before). Every gate study's digest changed except G4's, most figures by less than 0.1%. Every verdict is the same. One choice changed: G1m's, among fills that are within chance of each other (`docs/phase-5-gate.md`, notes to the table). Charges cost about 5% more run time in one unquiet measurement, and no memory.
+- *Speed.* `PERF=1` still misses: 6 of 9 checks pass; 5.49 µs per path-year against 5, and 2.7 and 2.9 s against 2.
+- *Checked live* on the built API, worker and web, in Chromium at 1280 and 390 px as owner and viewer: each finding's own case, all six studies, choices saved, two of them run with the study's own count, and every planner page. No console error, no failed request except the refused saves, no sideways scrolling, no action offered to a viewer.
+
+*Open items that were judged and stay:*
+
+- The comparison's outcome sentences give the average difference, not the median: the test behind them is on the average.
+- A study stored by a development build before `d0ace28` lacks two fields and cannot be opened. Nothing released stored one; delete and run it again.
+- A couple's top IRMAA tier after 2027 is a reading, not a published figure. It is in the owner's list, with the Colorado points.
+- `assess` at 1.35 times instead of 1.25, and the speed targets above.
+- One household of the reviewer's 200 differed by 1.22 dollars of AGI in one year. It was not traced.
+
+*Run on the merged branch, on commit 3e5f58f:* typecheck, lint and build clean. Suites: shared 1,134 passed; retirement 2,805 passed, 13 skipped (8 speed checks run on request; 5 memory checks that skip only inside `gate.test.ts` and run in their own files); db 588 passed; api 460 passed, 11 skipped (the long gate, run separately); worker 181 passed; web 891 passed. The Phase 4 gate (`apps/api/src/retirementGate.test.ts`): 8 of 8. The Phase 5 gate with `GATE=full`: 13 of 13, in 11 minutes 33 seconds. Before it, one full run with the pinned answers held aside gave the new figures; this one gave the same digests.
+
+**The Phase 5 gate passes**, on synthetic households. Not claimed: real accounts, an outside calculator, or the figures the gate document marks as not primary.

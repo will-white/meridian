@@ -22,7 +22,7 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 | 6 | Applied means the same | Each choice was saved as a scenario and run: the same number of funded futures and the same percentiles as in the study |
 | 7 | Independent calculator | R5, with IRMAA, the marketplace credit and Colorado's tax, agrees with a calculator written separately, within a cent in every cell (`packages/retirement/src/reference.test.ts`). R1 to R4 and the engine's stored digests did not change |
 | 8 | Hand cases | `packages/retirement/src/gate.test.ts` runs O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 (and K7 to K9 and H2 of the fix round) and holds them to the designs' figures |
-| 9 | Review and fixes | Follows this record; its outcome goes into `docs/phase-5-plan.md` |
+| 9 | Review and fixes | Two reviews by agents who built none of it: nine findings, all fixed, then every suite and this gate again (`docs/phase-5-plan.md` §7, last section) |
 
 ## The households
 
@@ -96,21 +96,21 @@ Without `GATE=full`, as in `pnpm test:db`, only G2 and G4 run and the others are
 
 ## Measurements
 
-A 4-processor virtual machine that other work was also using (load average 1.7 to 3.9), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 21 seconds, all 13 tests passed.
+A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed.
 
 | Study | Seconds, 3 threads | Seconds, none | Futures scored in the search |
 | --- | --- | --- | --- |
-| G1 Roth conversions | 20.6 (seed 12345: 24.1) | 44.2 | 84,000 |
-| G1 withdrawal order | 9.0 | 22.3 | 60,000 |
-| G1m Roth conversions | 28.1 | 55.3 | 88,000 |
-| G2 withdrawal order | 8.6 | 18.0 | 60,000 |
-| G3 claiming ages | 32.9 (seed 12345: 34.0; asked again: 32.0) | 69.8 | 360,000 |
-| G3 Roth conversions | 15.4 | 34.6 | 84,000 |
-| G3 safe spending | 17.8 (seed 12345: 20.1) | 39.6 | |
-| G3w earliest retirement | 6.3 | 13.5 | |
-| G4 Roth conversions | 15.8 | 38.1 | 76,000 |
+| G1 Roth conversions | 23.2 (seed 12345: 22.0) | 56.1 | 84,000 |
+| G1 withdrawal order | 9.0 | 18.6 | 60,000 |
+| G1m Roth conversions | 23.4 | 48.1 | 88,000 |
+| G2 withdrawal order | 8.4 | 17.2 | 60,000 |
+| G3 claiming ages | 33.2 (seed 12345: 36.1; asked again: 34.5) | 72.2 | 360,000 |
+| G3 Roth conversions | 18.4 | 43.6 | 84,000 |
+| G3 safe spending | 20.0 (seed 12345: 19.7) | 42.1 | |
+| G3w earliest retirement | 6.2 | 13.3 | |
+| G4 Roth conversions | 15.7 | 31.9 | 76,000 |
 
-**One study of each kind on the built API and worker** (`pnpm build`, two threads, the planner's fixture household with $75,000 a year of spending; the plan itself is funded in 8,445 of 10,000 futures):
+**One study of each kind on the built API and worker** (before the fix round, engine 2.0.0; `pnpm build`, two threads, the planner's fixture household with $75,000 a year of spending; the plan itself is funded in 8,445 of 10,000 futures):
 
 | Study | Seconds | Answer | The saved scenario's own run |
 | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ A 4-processor virtual machine that other work was also using (load average 1.7 t
 
 Each saved scenario's run gave the count its study had, asking again returned the finished study, and a running study stopped 1.1 seconds after it was cancelled.
 
-**The opt-in speed benchmark did not pass.** `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts`, run twice with other work on the machine (load 1.7 to 2.9): 5 of 9 checks passed each time. The four that failed are the times: 5.2 to 5.7 µs per path-year on one thread against a budget of 5, and 2.3 to 2.8 s on three threads against 2. The checks on calls and memory held. Phase 4's engine, run in turn with this one, took the same time (`docs/phase-5-plan.md` §7, A8), so the misses follow the machine more than the new code. The budget is a target from Phase 4's design, not part of the gate.
+**The opt-in speed benchmark did not pass.** `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts`, run twice with other work on the machine (load 1.7 to 2.9): 5 of 9 checks passed each time. The four that failed are the times: 5.2 to 5.7 µs per path-year on one thread against a budget of 5, and 2.3 to 2.8 s on three threads against 2. The checks on calls and memory held. Phase 4's engine, run in turn with this one, took the same time (`docs/phase-5-plan.md` §7, A8), so the misses follow the machine more than the new code. With engine 2.0.1 one run passed 6 of 9: 5.49 µs, and 2.7 and 2.9 s. The budget is a target from Phase 4's design, not part of the gate.
 
 ## Where the gate differs from the design
 
