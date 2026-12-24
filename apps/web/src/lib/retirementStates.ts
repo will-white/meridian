@@ -465,12 +465,15 @@ export function pendingLimitsNote(rules: Pick<RetirementRulesView, "pendingLimit
   return `Not yet published, carried at the previous year's amounts: ${pending.map((p) => `${p.year} (${p.fields.join(", ")})`).join("; ")}.`;
 }
 
+/** A rule set without law changes. Not "current law": that one ends the senior deduction after 2028, which is a change to the tables. */
+export const NO_LAW_CHANGE_TEXT = "The published tables, with no later change.";
+
 /** The rule-set picker (seams C42): each rule set by its label, an illustrative one marked. */
 export function ruleSetOptions(rules: Pick<RetirementRulesView, "ruleSets">): Array<{ value: string; label: string; description: string }> {
   return rules.ruleSets.map((r) => ({
     value: r.id,
     label: r.illustrative ? `${r.label} (illustrative)` : r.label,
-    description: r.lawChanges.length === 0 ? "The law as enacted." : r.lawChanges.map((c) => c.label).join("; "),
+    description: r.lawChanges.length === 0 ? NO_LAW_CHANGE_TEXT : r.lawChanges.map((c) => c.label).join("; "),
   }));
 }
 

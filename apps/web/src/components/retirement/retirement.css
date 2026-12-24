@@ -14,13 +14,14 @@
 .ret-step-note.bad { color: var(--bad); }
 .ret-step-note.warn { color: var(--warn); }
 
-.ret-panel { gap: 0; scroll-margin-top: 4rem; }
+.ret-panel { scroll-margin-top: 4rem; }
+.ret-panel h3 { font-size: 1rem; margin: 0.75rem 0 0.25rem; }
 .ret-panel:focus, .ret-anchor:focus { outline: none; }
 .ret-anchor:focus-visible, .ret-item:focus-visible, .ret-field:focus-visible, .ret-baseline:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 
 .ret-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: 0.9rem 1.25rem; align-items: start; margin: 0.5rem 0; }
 .ret-fields + .ret-anchor, .ret-anchor + .ret-anchor { margin-top: 0.75rem; }
-.ret-fields > .ret-anchor { margin-top: 0; }
+.ret-fields > .ret-anchor, .ret-pair > .ret-anchor { margin-top: 0; }
 .ret-when { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-start; }
 .ret-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 .ret-field > label { width: 100%; }
@@ -32,13 +33,16 @@
 .ret-check { align-items: flex-start; }
 .ret-check input { margin-top: 0.2rem; }
 .ret-add { align-self: flex-start; }
+button.link.ret-add { padding-left: 0; }
 .ret-changed, .ret-seed { display: inline-flex; flex-wrap: wrap; gap: 0.2rem 0.6rem; align-items: baseline; }
 .ret-changed { border-left: 3px solid var(--info); padding-left: 0.5rem; }
 .ret-notes { display: flex; flex-direction: column; gap: 0.2rem; margin-top: 0.25rem; }
 .ret-notes p, .ret-issue { margin: 0; }
 .ret-issues h2 { font-size: 1rem; margin: 0 0 0.5rem; }
 .ret-issues details + *, .ret-issues ul + details { margin-top: 0.75rem; }
-.ret-issue-list { margin-top: 0.4rem; }
+.ret-issues .ret-issue-list { margin-top: 0.4rem; }
+.ret-panel .small .small { font-size: inherit; }
+.ret-verified .badge { white-space: nowrap; flex: none; }
 
 .ret-items { list-style: none; margin: 0 0 0.75rem; padding: 0; }
 .ret-item { padding: 0.85rem 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.5rem; }
@@ -54,6 +58,7 @@
 .ret-live { display: flex; flex-direction: column; gap: 0.25rem; align-items: flex-start; }
 .ret-figure { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
 .ret-categories { margin-top: 0.5rem; max-width: 40rem; }
+.ret-categories .num { white-space: nowrap; }
 .ret-phase { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); gap: 0.75rem 1.25rem; align-items: start; }
 .ret-phase > button { justify-self: start; align-self: center; }
 
@@ -110,3 +115,4 @@
 @media (max-width: 800px) {
   .ret-steps ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.ret-table th.num, .ret-table td.num { text-align: right; }

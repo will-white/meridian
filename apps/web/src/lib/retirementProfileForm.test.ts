@@ -39,6 +39,7 @@ import {
   requireValue,
   serverFieldError,
   setContribution,
+  setIncomePerson,
   setSsMode,
   setValue,
   settle,
@@ -166,6 +167,13 @@ describe("items", () => {
     expect(addIncome(start, "salary").id).toBe("salary1"); // salary_p1 is taken
     expect(draftErrors(addGoal(start, 2030).state).map((e) => e.path)).toEqual(["spending.goals.goal1.name", "spending.goals.goal1.amountCents"]);
     expect(draftErrors(addConversion(start, 2030).state).map((e) => e.path)).toEqual(["rothConversions.conversion1.annualCents"]);
+  });
+
+  it("a stream given to the other person takes along the ages that followed the first", () => {
+    const s = addIncome(couple(), "part_time").state; // from p1's retirement to p1's age 70
+    expect(setIncomePerson(s, "incomes.part_time1", "p2").doc.incomes["part_time1"]).toMatchObject({ personId: "p2", start: { at: "retirement", personId: "p2" }, end: { at: "age", personId: "p2", age: 70 } });
+    const mixed = setValue(s, "incomes.part_time1.start.personId", "p2");
+    expect(setIncomePerson(setValue(mixed, "incomes.part_time1.end", undefined), "incomes.part_time1", "p2").doc.incomes["part_time1"]).not.toHaveProperty("end");
   });
 
   it("phases: one more five years on, at most four, and a removal keeps what is typed in the others", () => {

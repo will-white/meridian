@@ -10,7 +10,7 @@ import { useForm } from "./formContext.js";
 
 const MODES: ReadonlyArray<{ value: SocialSecurityInput["mode"]; label: string }> = [
   { value: "none", label: "None entered" },
-  { value: "estimate", label: "Not claimed yet: estimate from a statement" },
+  { value: "estimate", label: "Estimate from a statement" },
   { value: "receiving", label: "Already receiving" },
 ];
 
@@ -87,7 +87,7 @@ function BenefitPreview() {
           <div key={request.ids[i]} className="ret-ss">
             <h3>{p.name}</h3>
             <div className="scroll">
-              <table className="table small">
+              <table className="table small ret-table">
                 <thead>
                   <tr>
                     <th>Claim at</th>
@@ -112,7 +112,7 @@ function BenefitPreview() {
               </table>
             </div>
             <p className="muted small">
-              Full retirement age {p.fullRetirementAge}.{names.length > 1 && ` A survivor's benefit on this record is at most ${p.survivorAtFullAge} a month.`}
+              Full retirement age {p.fullRetirementAge}.{names.length > 1 && ` After ${names[1 - i]}'s death: ${p.survivorAtFullAge} a month on ${names[1 - i]}'s record from full retirement age, when that is more than the own benefit.`}
             </p>
           </div>
         ))}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Cola, DollarBasis, IncomeStream, PersonId, When } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { valueAt } from "../../lib/retirementForms.js";
-import { addIncome, INCOME_KIND_LABELS, peopleOptions } from "../../lib/retirementProfileForm.js";
+import { addIncome, INCOME_KIND_LABELS, peopleOptions, setIncomePerson } from "../../lib/retirementProfileForm.js";
 import { Card } from "../ui.js";
 import { IssueAnchor, MoneyField, PercentField, ProfileMark, SelectField, TextField, WholeField } from "./fields.js";
 import { useForm } from "./formContext.js";
@@ -12,10 +12,10 @@ export const DOLLAR_OPTIONS: ReadonlyArray<{ value: DollarBasis; label: string }
   { value: "nominal", label: "Dollars of that year, as quoted" },
 ];
 
-export function PersonField({ path, label = "Whose" }: { path: string; label?: string }) {
+export function PersonField({ path, label = "Whose", onSelect }: { path: string; label?: string; onSelect?: (id: PersonId) => void }) {
   const form = useForm();
   const people = peopleOptions(form.doc);
-  return people.length < 2 ? null : <SelectField<PersonId> path={path} label={label} options={people} />;
+  return people.length < 2 ? null : <SelectField<PersonId> path={path} label={label} options={people} {...(onSelect ? { onSelect } : {})} />;
 }
 
 /** When a stream starts or ends: the plan's start, a year, a person's age or their retirement. */
@@ -65,11 +65,12 @@ function ColaFields({ path }: { path: string }) {
 }
 
 function StreamFields({ at, stream }: { at: string; stream: IncomeStream }) {
+  const form = useForm();
   switch (stream.kind) {
     case "salary":
       return (
         <>
-          <PersonField path={`${at}.personId`} />
+          <PersonField path={`${at}.personId`} onSelect={(id) => form.update((s) => setIncomePerson(s, at, id))} />
           <MoneyField path={`${at}.annualGrossCents`} label="Gross salary a year" unit="$" hint="From a pay stub: gross pay per paycheck times paychecks a year." />
           <PercentField path={`${at}.realRaiseBp`} label="Raises above inflation" minBp={-500} maxBp={1000} hint="Paid until retirement." />
         </>
@@ -77,7 +78,7 @@ function StreamFields({ at, stream }: { at: string; stream: IncomeStream }) {
     case "part_time":
       return (
         <>
-          <PersonField path={`${at}.personId`} />
+          <PersonField path={`${at}.personId`} onSelect={(id) => form.update((s) => setIncomePerson(s, at, id))} />
           <MoneyField path={`${at}.annualCents`} label="Pay a year" unit="$" hint="Today's dollars." />
           <PercentField path={`${at}.realGrowthBp`} label="Growth above inflation" minBp={-500} maxBp={500} />
           <WhenField path={`${at}.start`} label="Starts" />
@@ -89,7 +90,7 @@ function StreamFields({ at, stream }: { at: string; stream: IncomeStream }) {
       return (
         <>
           <TextField path={`${at}.name`} label="Name" max={60} message="Enter a name" />
-          <PersonField path={`${at}.personId`} />
+          <PersonField path={`${at}.personId`} onSelect={(id) => form.update((s) => setIncomePerson(s, at, id))} />
           <MoneyField path={`${at}.monthlyCents`} label="Amount a month" unit="$" />
           <SelectField path={`${at}.dollars`} label="The amount is in" options={DOLLAR_OPTIONS} />
           <WhenField path={`${at}.start`} label="Starts" />

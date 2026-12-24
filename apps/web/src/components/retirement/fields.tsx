@@ -77,8 +77,9 @@ function FieldFrame({ path, label, hint, unit, mark, readText, issues, children 
       <label>
         {label}
         <span className="row ret-control">
+          {unit === "$" && <span className="muted">$</span>}
           {children}
-          {unit && <span className="muted">{unit}</span>}
+          {unit && unit !== "$" && <span className="muted">{unit}</span>}
         </span>
       </label>
       {hint && <span className="muted small">{hint}</span>}

@@ -365,7 +365,7 @@ describe("the Social Security preview and the rules page (seams C42)", () => {
         ],
       }),
     ).toEqual([
-      { value: "current_law", label: "Current law", description: "The law as enacted." },
+      { value: "current_law", label: "Current law", description: "The published tables, with no later change." },
       { value: "tcja_sunset", label: "Higher rates from 2030 (illustrative)", description: "2017 brackets return" },
     ]);
   });

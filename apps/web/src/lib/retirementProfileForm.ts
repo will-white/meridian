@@ -292,6 +292,15 @@ export function addIncome(state: ProfileFormState, kind: IncomeStream["kind"], p
   return { state: requireValue(setValue(state, at, stream), `${at}.${amount}`, "Enter the amount"), id };
 }
 
+/** Gives a stream to the other person; a start or an end that followed the first owner's age or retirement follows the new one. */
+export function setIncomePerson(state: ProfileFormState, at: string, id: PersonId): ProfileFormState {
+  const before = valueAt(state.doc, `${at}.personId`);
+  return (["start", "end"] as const).reduce(
+    (s, key) => (valueAt(s.doc, `${at}.${key}.personId`) === before ? setValue(s, `${at}.${key}.personId`, id) : s),
+    setValue(state, `${at}.personId`, id),
+  );
+}
+
 export function addGoal(state: ProfileFormState, year: number): { state: ProfileFormState; id: string } {
   const id = nextItemId("goal", state.doc.spending.goals);
   const at = `spending.goals.${id}`;

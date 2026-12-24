@@ -140,7 +140,7 @@ function GlidePreview({ glide, name, birthYear }: { glide: GlidePath; name: stri
       </figcaption>
       {table ? (
         <div className="scroll ret-glide-table">
-          <table className="table small">
+          <table className="table small ret-table">
             <thead>
               <tr>
                 <th>Year</th>

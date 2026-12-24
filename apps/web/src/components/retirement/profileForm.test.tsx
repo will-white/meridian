@@ -139,10 +139,12 @@ describe("Income and Social Security", () => {
     const qc = signedIn();
     const body = JSON.stringify(ssPreviewRequest(doc(), 2026)!.body);
     const person = { fraMonths: 804, survivorFraMonths: 804, piaAtStartCents: "280000", survivorMonthlyAtFraCents: "280000", byClaimAge: [{ claimAgeMonths: 744, factorBp: 7000, monthlyCents: "196000", spousalMonthlyCents: "0" }, { claimAgeMonths: 804, factorBp: 10000, monthlyCents: "280000", spousalMonthlyCents: "0" }] };
-    qc.setQueryData(retirementKey("social-security-preview", { body }), { people: [person, { ...person }] });
+    qc.setQueryData(retirementKey("social-security-preview", { body }), { people: [{ ...person, survivorMonthlyAtFraCents: "190000" }, person] });
     const t = text(render("social_security", { qc }));
     expect(t).toContain("62 70% $1,960.00");
     expect(t).toContain("67 (full retirement age) 100% $2,800.00");
+    // The answer's survivor figure is what the person receives on the other's record (Alex on Sam's $1,900).
+    expect(t).toContain("After Sam's death: $1,900.00 a month on Sam's record");
     expect(t).toContain("in dollars of 2026");
   });
 });

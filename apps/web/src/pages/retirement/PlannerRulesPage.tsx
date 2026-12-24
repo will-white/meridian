@@ -3,7 +3,7 @@ import { ASSET_CLASSES, assetClassLabel } from "../../lib/investments.js";
 import { shortDate } from "../../lib/format.js";
 import { percentInputValue } from "../../lib/retirementFormat.js";
 import { bracketRows, flatRows, indexingRows, statusRows, VERIFICATION_TEXT } from "../../lib/retirementRules.js";
-import { pendingLimitsNote, staleTablesNote } from "../../lib/retirementStates.js";
+import { NO_LAW_CHANGE_TEXT, pendingLimitsNote, staleTablesNote } from "../../lib/retirementStates.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
 import { useRetirementRules } from "../../components/retirement/queries.js";
 import { Badge, Card, ErrorText } from "../../components/ui.js";
@@ -49,7 +49,7 @@ export function PlannerRulesPage() {
         >
           <div className="grid2">
             <div className="scroll">
-              <table className="table small">
+              <table className="table small ret-table">
                 <caption className="ret-caption">Income tax rate on taxable income above</caption>
                 <thead>
                   <tr>
@@ -70,7 +70,7 @@ export function PlannerRulesPage() {
               </table>
             </div>
             <div className="scroll">
-              <table className="table small">
+              <table className="table small ret-table">
                 <caption className="ret-caption">Limits and rates</caption>
                 <tbody>
                   {flatRows(year).map((f) => (
@@ -87,7 +87,7 @@ export function PlannerRulesPage() {
             </div>
           </div>
           <div className="scroll">
-            <table className="table small ret-wrap-table">
+            <table className="table small ret-table ret-wrap-table">
               <caption className="ret-caption">Deductions and thresholds</caption>
               <thead>
                 <tr>
@@ -114,9 +114,11 @@ export function PlannerRulesPage() {
         <ul className="ret-items">
           {r.ruleSets.map((s) => (
             <li key={s.id} className="ret-item">
-              <strong>{s.label}</strong> {s.illustrative && <Badge tone="info">illustrative</Badge>}
+              <div>
+                <strong>{s.label}</strong> {s.illustrative && <Badge tone="info">illustrative</Badge>}
+              </div>
               {s.lawChanges.length === 0 ? (
-                <p className="small">The law as enacted.</p>
+                <p className="small">{NO_LAW_CHANGE_TEXT}</p>
               ) : (
                 <ul className="small ret-law">
                   {s.lawChanges.map((c) => (
@@ -135,7 +137,7 @@ export function PlannerRulesPage() {
         <details className="ret-details">
           <summary>{r.indexing.length} figures that grow</summary>
           <div className="scroll">
-            <table className="table small">
+            <table className="table small ret-table">
               <thead>
                 <tr>
                   <th>Figure</th>
@@ -158,7 +160,7 @@ export function PlannerRulesPage() {
       </Card>
       <Card title="Taxable accounts: yearly income by asset class">
         <div className="scroll">
-          <table className="table small">
+          <table className="table small ret-table">
             <thead>
               <tr>
                 <th>Class</th>
@@ -191,7 +193,7 @@ export function PlannerRulesPage() {
       <Card title="Social Security rules">
         <ul className="ret-plain">
           {r.socialSecurityRules.map((s) => (
-            <li key={s.id} className="row space">
+            <li key={s.id} className="row space ret-verified">
               <span>{s.label}</span>
               <Badge tone={VERIFICATION_TEXT[s.status].tone}>{VERIFICATION_TEXT[s.status].label}</Badge>
             </li>

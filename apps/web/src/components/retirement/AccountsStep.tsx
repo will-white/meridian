@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { ASSUMED_ALLOCATION, type BaselineAccount, type ClassWeights, type OwnerId } from "@meridian/shared";
 import { accountTypeLabel, money, shortDate } from "../../lib/format.js";
+import { provenanceLabel } from "../../lib/retirementForms.js";
 import { bucketLabel, BUCKETS } from "../../lib/retirementFormat.js";
 import { allocationProvenance, basisProvenance, effectiveAccount, expenseRatioInput, ownerLabel, parseExpenseRatio, peopleOptions } from "../../lib/retirementProfileForm.js";
 import { accountGroups, issueFieldId } from "../../lib/retirementStates.js";
@@ -52,8 +53,9 @@ function AccountCard({ account, basisText, allocationText }: { account: Baseline
       {included && effective?.allocation && effective.allocationSource && bucket !== "cash" && (
         <div className="ret-field">
           <MixBar weights={effective.allocation} />
-          <SeedHintText provenance={allocationProvenance(effective.allocationSource, form.changed(`${at}.allocation`))} valueCents="0" />
-          {allocationText && <span className="muted small">Mix: {allocationText}</span>}
+          <span className="muted small">
+            {mixSource(allocationText, provenanceLabel(allocationProvenance(effective.allocationSource, form.changed(`${at}.allocation`))))}
+          </span>
         </div>
       )}
       {included && bucket === "taxable" && effective?.basisCents !== undefined && (
@@ -112,6 +114,12 @@ function AccountCard({ account, basisText, allocationText }: { account: Baseline
       )}
     </li>
   );
+}
+
+/** "Mix: from the holdings (from live data)"; "Mix: typed" once; an assumed mix says so itself. */
+function mixSource(source: string | undefined, provenance: string): string {
+  if (source?.endsWith("(assumed)")) return `Mix: ${source}`;
+  return source === undefined || source === provenance ? `Mix: ${provenance}` : `Mix: ${source} (${provenance})`;
 }
 
 /** Step 2 (§5.2 "Accounts step"): the live accounts by tax bucket, what the plan makes of each, the mix of unclassified accounts and the household glide path. */

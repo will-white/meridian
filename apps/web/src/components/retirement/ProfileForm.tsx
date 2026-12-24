@@ -78,7 +78,7 @@ export function ProfileForm({ form, footer, settingsHref, initialStep = "people"
           })}
         </ol>
       </nav>
-      <div className="stack ret-panel" ref={panel} tabIndex={-1} role="group" aria-label={PROFILE_STEPS[index]!.label}>
+      <div className="ret-panel" ref={panel} tabIndex={-1} role="group" aria-label={PROFILE_STEPS[index]!.label}>
         <Step />
         <div className="row space">
           <button type="button" className="secondary" disabled={index === 0} onClick={() => go(PROFILE_STEPS[index - 1]!.id)}>
