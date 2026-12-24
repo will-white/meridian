@@ -50,6 +50,8 @@ All fixed; the details are in the "Final check" sections of b8 and b9.
 - An investment account's page was 90 px too wide on a phone.
 - Settings had two main headings.
 
+Checks on the merged tree (with the Phase 4 gate): `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. Tests passed: shared 1,061, web 782, retirement 2,258 (13 skipped: the performance budgets, which run with `PERF=1`), db 551, api 456 and worker 159; the gate suites of Phases 1 to 3 are among them. The production bundles ran on a fresh database: the page and every file it refers to answered 200 without a cookie; an owner was created with an authenticator, signed out and signed in; 188 page visits, with the database empty and seeded, in both colour schemes, at 1280 and 390 px, gave no console, page or request error and no page wider than the screen.
+
 ## Open items
 
 | Item | Reason |
