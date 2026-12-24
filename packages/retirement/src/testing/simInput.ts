@@ -62,6 +62,8 @@ export interface SimInputOptions {
   withdrawalOrder?: WithdrawalOrderConfig;
   /** Default: the run settings' default. */
   heirTaxBp?: number;
+  /** Default: the schedule (`rothConversions`). */
+  conversions?: RunSettingsInput["conversions"];
   /** Default absent. */
   returnShift?: RunSettingsInput["returnShift"];
   returnModel?: ReturnModelConfigInput;
@@ -217,6 +219,7 @@ export function buildSimInput(o: SimInputOptions = {}): SimInput {
       strategy: o.strategy ?? settings.strategy,
       withdrawalOrder: o.withdrawalOrder ?? { kind: "default", cashReserveCents: o.cashReserveCents ?? "0" },
       ...(o.heirTaxBp === undefined ? {} : { wealth: { heirTaxBp: o.heirTaxBp } }),
+      ...(o.conversions === undefined ? {} : { conversions: o.conversions }),
       ...(o.returnShift === undefined ? {} : { returnShift: o.returnShift }),
     } satisfies RunSettingsInput,
   };

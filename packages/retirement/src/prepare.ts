@@ -58,6 +58,7 @@ import { type CompiledMortality, compileMortality } from "./mortality.js";
 import { type RngKey, seedKey } from "./rng.js";
 import { type StrategyTables, prepareStrategies } from "./strategies/prepare.js";
 import { type ChargePlan, compileCharges } from "./chargeYear.js";
+import { CONVERSION_RULE, type ConversionRuleTables, compileConversionRule } from "./conversionRule.js";
 import { type CompiledTaxLaw, type CompileWarning, type FillOptions, compileTaxLaw } from "./tax/compile.js";
 import { birthMonthIndex, isEmployerPlan } from "./tax/penalties.js";
 import { type RmdTables, defaultRmdTables, rmdStartAge } from "./tax/rmd.js";
@@ -147,7 +148,9 @@ export interface PreparedRun {
   // Flows.
   readonly incomes: IncomeTables;
   readonly contributions: ContributionTables;
+  /** The profile's schedule; empty when the settings convert by a rule. */
   readonly conversions: ConversionTables;
+  readonly conversionRule: ConversionRuleTables;
 
   // Tax, RMD and Social Security (C12).
   readonly taxData: TaxData;
@@ -463,6 +466,7 @@ export function prepare(input: SimInput): PreparedRun {
   const incomes = compileIncomes(input, clock);
   const contributions = compileContributions(input, clock, incomes, accountIndex, owner0);
   const conversions = compileConversions(input, clock, rothTarget);
+  const conversionRule = compileConversionRule(input, clock, rothTarget, rmdAge, drawdownStart);
 
   // Tax, tax drag, Social Security (C12).
   const taxData = loadTaxData();
@@ -510,7 +514,9 @@ export function prepare(input: SimInput): PreparedRun {
       message: `Holdings classed as other (${Math.round((classStart[5]! / totalStart) * 100)}% of the portfolio) are modelled as stocks; the asset map in the run settings can model them otherwise.`,
     });
   }
-  if (f < 1 && (input.spending.goals.some((g) => g.year === startYear) || input.rothConversions.some((c) => c.year === startYear))) {
+  const convertsLump =
+    conversionRule.kind === CONVERSION_RULE.schedule ? input.rothConversions.some((c) => c.year === startYear) : conversionRule.kind === CONVERSION_RULE.level && conversionRule.anyInWindow[0] === 1;
+  if (f < 1 && (convertsLump || input.spending.goals.some((g) => g.year === startYear))) {
     warnings.push({
       code: "first_year_lump",
       message: "A conversion or one-off goal dated in the rest of this year is taxed as if it repeated at that pace, which overstates its tax.",
@@ -557,6 +563,7 @@ export function prepare(input: SimInput): PreparedRun {
     incomes,
     contributions,
     conversions,
+    conversionRule,
     taxData,
     law,
     fillOptions: { chainedCpiWedge: settings.tax.chainedCpiWedgeBp / BP, realWageGrowth: settings.tax.realWageGrowthBp / BP },

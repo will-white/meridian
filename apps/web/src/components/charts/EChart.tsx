@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts/core";
-import { LineChart, type LineSeriesOption } from "echarts/charts";
-import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from "echarts/components";
+import { BarChart, LineChart, type BarSeriesOption, type LineSeriesOption } from "echarts/charts";
+import { GridComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import type { ComposeOption } from "echarts/core";
 
 /**
- * Thin React wrapper over a tree-shaken ECharts bundle: line series, grid,
- * tooltip, mark lines and mark points on the canvas renderer. The page builds
+ * Thin React wrapper over a tree-shaken ECharts bundle: line and bar series, grid,
+ * tooltip, mark lines, areas and points on the canvas renderer. The page builds
  * the option (see chartOptions.ts); this component owns the instance, resizes
  * with its container and re-applies the option when it changes.
  */
 
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkPointComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, CanvasRenderer]);
 
-export type EChartOption = ComposeOption<LineSeriesOption | GridComponentOption | TooltipComponentOption>;
+export type EChartOption = ComposeOption<BarSeriesOption | LineSeriesOption | GridComponentOption | TooltipComponentOption>;
 
 type Instance = ReturnType<typeof echarts.init>;
 

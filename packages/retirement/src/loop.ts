@@ -12,7 +12,8 @@
  * | 2 | contributions (`contributionsYearInto`), capped by the tax area's limits (C26); payroll tax on gross wages (C27) |
  * | 2a | the year's charge inputs (`yearCharges`): months on Medicare and with marketplace cover, premiums, and IRMAA from the income of two years before |
  * | 3 | `decideSpending` fills the `SpendDecision`; `fillNeeds` |
- * | 3b | the RMD of each pre-tax account (C36); scheduled conversions pro rata to `value − rmd` (C39); `available`; the penalty shares and `rothFree` for the view (C33, C34) |
+ * | 3b | the RMD of each pre-tax account (C36); scheduled conversions, or those of a level rule, pro rata to `value − rmd` (C39); `available`; the penalty shares and `rothFree` for the view (C33, C34) |
+ * | 3c | a rule that fills to a ceiling chooses the year's conversion (`fillConversions`), solving 4 and 5 for each amount it tries |
  * | 4, 5 | `planWithdrawals(view, decision, assess, w)`; the loop's own record call of `assess` |
  * | 5b | conversion years counted, for the scores |
  * | 6 | the trades applied (flow and rebalance in one list); the yields' basis; the Roth records; the surplus deposited (C24) |
@@ -38,6 +39,8 @@ import { EngineInvariantError } from "./errors.js";
 import { CONTRIB, INCOME, IY, IY_REC, LIMIT, contributionsPreStartInto, contributionsYearInto, conversionsYearInto, incomePreStartInto, incomeYearInto } from "./flows.js";
 import { BILLS, BONDS, STOCKS } from "./models/index.js";
 import { type PreparedRun, TREATMENT } from "./prepare.js";
+import { CONVERSION_RULE } from "./conversionRule.js";
+import { fillConversions, handOutConversion, yearAvailable } from "./conversions.js";
 import { CARRY, PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessInto, prepareAssessYear } from "./assess.js";
 import { CM_REC, chargeYearInto } from "./chargeYear.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
@@ -52,7 +55,6 @@ import { depositAtWeightsFrom, planTradesFrom } from "./trades.js";
 
 const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
-const ROTH = TREATMENT.roth;
 const CASH = TREATMENT.cash;
 const HSA = TREATMENT.hsa;
 const GROUPS = 4;
@@ -332,6 +334,7 @@ function runYear(ps: PathState, t: number, detail: PathDetail | null): void {
   forcedFlows(ps, t);
   yearAvailable(ps, t);
   prepareAssessYear(ps);
+  fillConversions(ps, t);
   yearWithdrawals(ps, t);
   noteConversion(ps, t);
   applyTrades(ps, t);
@@ -569,7 +572,7 @@ function yearSpending(ps: PathState, t: number): void {
   view.bracketTop = ps.taxTable[taxOffset(t, ps.status) + TR.THR0 + ps.run.strategies.orderBracket + 1]! * f;
 }
 
-/** Step 3b: RMDs on the prior year-end balance (× f in year 0 inside the function, C36), then the scheduled conversions (C39). */
+/** Step 3b: RMDs on the prior year-end balance (× f in year 0 inside the function, C36), then the scheduled conversions (C39) or a level rule's. */
 function forcedFlows(ps: PathState, t: number): void {
   const run = ps.run;
   const tax = ps.tax;
@@ -612,35 +615,17 @@ function forcedFlows(ps: PathState, t: number): void {
     convTake[i] = take;
     convTotal += take;
   }
+  ps.convTotal = convTotal;
+  // A level rule: the year's amount of today's dollars, over the household (conversions.ts); never beside a schedule.
+  const rule = run.conversionRule;
+  if (rule.kind === CONVERSION_RULE.level) {
+    ps.fill.c = rule.annual * ps.cpi[t]!;
+    handOutConversion(ps, t);
+  }
   // Each person's conversion enters the Roth record every year (0 adds nothing and starts no
   // clock): called every year the function is compiled with the loop, called only in the years of
   // a conversion it would run unoptimized (boxing its doubles) for most of a run.
   for (let i = 0; i < P; i++) addRothConversionFrom(ps.roth, i * RB_REC, convTake, i, ps.year);
-  ps.convTotal = convTotal;
-}
-
-/** Step 3b continued: `available`, the penalty shares and `rothFree` for the view (C33, C34). */
-function yearAvailable(ps: PathState, t: number): void {
-  const run = ps.run;
-  const A = run.accountCount;
-  const treatment = run.treatment;
-  const owner = ps.owner;
-  const available = ps.available;
-  let availableTotal = 0;
-  for (let a = 0; a < A; a++) {
-    const left = ps.value[a]! - ps.rmd[a]! - ps.convOut[a]!;
-    available[a] = left > 0 ? left : 0;
-    availableTotal += available[a]!;
-    if (treatment[a] === PRE_TAX) ps.preTaxShare[a] = ps.preTaxShareTable[(owner[a]! * run.years + t) * 2 + run.employerPlan[a]!]!;
-  }
-  ps.availableTotal = availableTotal;
-  for (let i = 0; i < run.personCount; i++) {
-    let roth = 0;
-    for (let a = 0; a < A; a++) if (treatment[a] === ROTH && owner[a] === i) roth += available[a]!;
-    // The person's Roth balance in, what leaves free of tax and penalty out, in the same slot.
-    ps.rothFree[i] = roth;
-    ps.tax.rothFreeAmount(ps.roth, i * RB_REC, ps.rothFree, ps.early, i, ps.year, ps.rothFree);
-  }
 }
 
 /** Steps 4 and 5: the withdrawal hook, its contract checks, the record call and the settlement of the year's spending. */

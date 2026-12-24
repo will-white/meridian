@@ -15,8 +15,8 @@
 
 import { WN, WN_REC } from "./layout.js";
 
-/** The run-warning code of each path-warning slot (slots 4 to 7 are reserved). */
-export const PATH_WARNING_CODES = ["ss_earnings_test", "early_withdrawal_penalty", "roth_basis_unknown", "contribution_capped"] as const;
+/** The run-warning code of each path-warning slot (slots 5 to 7 are reserved). */
+export const PATH_WARNING_CODES = ["ss_earnings_test", "early_withdrawal_penalty", "roth_basis_unknown", "contribution_capped", "conversion_fill_short"] as const;
 export type PathWarningCode = (typeof PATH_WARNING_CODES)[number];
 
 /** A path's warning amounts back to 0, before the path starts. */
@@ -94,6 +94,8 @@ const PATH_MESSAGES: Record<PathWarningCode, (amount: string, paths: string) => 
     `Roth withdrawals of up to ${a} in a year are taxed as earnings ${p} because the Roth contribution basis was not entered; enter it on the account to be exact.`,
   contribution_capped: (a, p) =>
     `Planned contributions exceed the legal limits by up to ${a} in a year ${p}; an employee's excess is saved after tax in the surplus account and an employer's excess is dropped.`,
+  conversion_fill_short: (a, p) =>
+    `The conversion rule stopped its search early in some years ${p}, up to ${a} below the largest amount its limits allow; it converted a smaller amount that keeps them.`,
 };
 
 /**
@@ -115,4 +117,4 @@ export function warningMessages(
 }
 
 /** The slots of `WN` in the order of `PATH_WARNING_CODES` (a compile-time check of the two lists). */
-export const PATH_WARNING_SLOTS = [WN.SS_EARNINGS_TEST, WN.EARLY_PENALTY, WN.ROTH_BASIS_UNKNOWN, WN.CONTRIBUTION_CAPPED] as const;
+export const PATH_WARNING_SLOTS = [WN.SS_EARNINGS_TEST, WN.EARLY_PENALTY, WN.ROTH_BASIS_UNKNOWN, WN.CONTRIBUTION_CAPPED, WN.CONVERSION_FILL_SHORT] as const;

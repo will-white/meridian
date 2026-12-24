@@ -209,6 +209,16 @@ Different from `charges.md`:
 - *`ASSESS_MAX_CALLS` is 48, not 24 or 32.* 32 still left 2 of those years; the count is derived beside the constant. R5, the gate household (10,000 paths) and the benchmark report no `grossup_not_converged`; the sweep with charges off still has to stay within 24.
 - *A look ahead at C2, not committed:* one run of the engine on `r5.input.json` agrees with `r5.expected.csv` in withdrawals, federal tax, surcharges, premium, credit, state tax and ending balance: 176 cells over 16 years, the largest difference half a cent.
 
+**A5, conversions by a rule (2026-12-24).** `src/conversionRule.ts` compiles the rule (window, order of the two people, ceilings), `src/conversions.ts` applies it: `level`, and `fill` to the lowest of a bracket's top, an IRMAA tier and the credit's limit. O8 to O14 and O19 are in `src/conversions.test.ts`; the properties run over 2,000 random household-years with every charge on (`withdrawals.sweep.test.ts`): no ceiling passed that the year without a conversion kept, no penalty added, no account below 0, the cash identity. 0, 1 and 3 threads give the same output. Charges off and no rule: the nine run hashes and the T41 digests are the same.
+
+- *Cost of a fill.* In that sweep the rule looked for an amount in 965 years, with 3.6 solved years each on average and never more than 8 (6 amounts, the year without, the best again). 36 paths stopped before the tolerance and carry the new warning `conversion_fill_short`, which names the dollars left.
+- *The first amount tried* is half the tolerance (50 dollars) under the design's, so that the common year ends on it instead of on or just past the ceiling. A fill ends 0 to 100 dollars below its ceiling, as designed.
+- *A year that cannot pay its spending without a conversion converts nothing.* The design does not say; the tax would come out of the same missing money.
+- *A survivor without a Roth account of their own* converts into the one they inherited.
+- `plan.ts` passed a double to a helper, which allocated once per solved year as soon as the hook had two callers. A fill now runs 2,000 benchmark paths without a garbage collection.
+
+**Answer to lane B (tier alone):** as you asked, a year in which no named ceiling applies converts nothing. With a bracket beside the tier the bracket alone decides such a year.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.
@@ -259,3 +269,12 @@ Different from `charges.md`:
 - A choice listed whole (order, strategy, return model) whose kind did not change is worded by the field that did.
 - "Run all on the same balances" is offered when a new run removes a reason, or a run is older than its plan; for a different seed, return model or number of futures the notice points to the run settings instead.
 - Coinciding median lines are named in the legend, since the later one hides the earlier.
+
+**C5, the Decisions and Study pages (2026-12-24).** `/retirement/decisions` with a card per question, `/retirement/decisions/:id` for one study, both with the states of `optimizers.md` §12. Words are in `lib/retirementStudies.ts`, tables and the grid in `lib/retirementStudyViews.ts`, the solver curve and the sensitivity bars in `charts/retirementOptions.ts`.
+
+- *Grid cells and the table's gain* use the paired difference from the plan or the naive choice, since finalists are scored on more paths than the rest. The income of a study that ranked success has no paired difference stored, so its cells are plain averages, and the page says so.
+- *Marketplace and state tax are one line* in the taxes: `StudyScore` holds IRMAA and the total only. A charge that is switched off reads 0 there, with a note, because a study's result does not say which charges it counted.
+- *When the naive plan wins*, the taxes compare it with the closest other choice, so the reason can be read.
+- *The gain at other heirs' rates* comes from the stored free and deferred means and includes the plan's own rate.
+- *The solver's curve* joins the amounts tried on the full count; amounts of the rough first look appear only outside them, and all are in the table.
+- *Not in the design:* a finished study can be deleted from its page, a card lists the earlier answers still kept, and any scored choice can be saved, not only the winner.

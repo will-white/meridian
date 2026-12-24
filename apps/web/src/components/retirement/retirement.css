@@ -220,3 +220,66 @@ section.card.ret-warn > :first-child { margin-top: 0; }
   .ret-compare-wide { display: none; }
   .ret-compare-narrow { display: block; }
 }
+
+/* Decisions and studies */
+.ret-decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; align-items: stretch; margin-top: 1rem; }
+.ret-decision { display: flex; flex-direction: column; gap: 0.6rem; margin: 0; min-width: 0; scroll-margin-top: 4rem; overflow-wrap: anywhere; }
+.ret-decision h3, .ret-decision p { margin: 0; }
+.ret-decision-answer { display: flex; flex-direction: column; gap: 0.25rem; align-items: flex-start; }
+.ret-decision-run { display: flex; flex-direction: column; gap: 0.6rem; margin-top: auto; }
+.ret-decision-run label { display: flex; flex-direction: column; gap: 0.25rem; }
+.ret-decision-run select { width: 100%; min-width: 0; }
+.ret-stale { border-left: 3px solid var(--warn); padding-left: 0.5rem; }
+.ret-study-progress p { margin: 0.25rem 0 0; }
+.ret-verdict { border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.ret-verdict.ok { border-left-color: var(--ok); }
+.ret-verdict.warn { border-left-color: var(--warn); }
+.ret-verdict p { margin: 0.4rem 0 0; }
+.ret-verdict .ret-verdict-main { font-size: 1.25rem; line-height: 1.4; margin-top: 0; }
+.notice.ret-warn > p { margin: 0 0 0.5rem; }
+.ret-study-save { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 0.75rem; align-items: end; }
+.ret-study-save > label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.ret-study-save select, .ret-study-save input { width: 100%; min-width: 0; box-sizing: border-box; }
+.ret-study-save > button { justify-self: start; }
+.ret-study-save + .notice, .ret-study-save + .error { margin-top: 0.75rem; }
+.ret-table tbody th[scope="row"] { font: inherit; color: inherit; text-align: left; text-transform: none; letter-spacing: normal; }
+.ret-table.small tbody th[scope="row"] { font-size: 0.85em; }
+.ret-table tbody tr.ret-row-strong th[scope="row"] { font-weight: 600; }
+.ret-table.ret-stacked thead th, .ret-choices-table thead th { text-transform: none; letter-spacing: normal; }
+.ret-heirs { max-width: 28rem; }
+.ret-narrow, .ret-narrow-row { display: none; }
+.ret-more { margin: 0; }
+.ret-more > div { display: flex; justify-content: space-between; gap: 1rem; }
+.ret-more dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.ret-grid th[scope="colgroup"] { text-align: center; text-transform: none; letter-spacing: normal; }
+.ret-grid thead th { text-transform: none; letter-spacing: normal; }
+.ret-grid td.ret-cell { background: color-mix(in srgb, var(--accent) var(--level), var(--panel)); border: 2px solid var(--panel); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 3.6rem; }
+.ret-grid td.ret-cell.current { outline: 2px dashed var(--ink); outline-offset: -3px; }
+.ret-grid td.ret-cell.best { outline: 3px solid var(--ink); outline-offset: -3px; font-weight: 700; }
+.ret-grid td.ret-cell.best.current { outline-style: double; outline-width: 5px; }
+.ret-cell-key { display: inline-block; width: 0.9rem; height: 0.7rem; vertical-align: -0.05rem; border: 2px solid var(--ink); }
+.ret-cell-key.current { border-style: dashed; border-width: 1.5px; }
+.ret-short-list { margin-bottom: 0.75rem; }
+
+.ret-line-key { display: inline-block; width: 0.9rem; height: 0; border-top: 2px solid var(--ink); vertical-align: 0.25rem; }
+.ret-line-key.plan { border-top: 2px dashed var(--muted); }
+.ret-line-key.range { border-top: 2px dotted var(--muted); }
+.ret-line-key.band { height: 0.7rem; border: 0; background: color-mix(in srgb, #2a78d6 25%, transparent); vertical-align: -0.05rem; }
+
+@media (max-width: 800px) {
+  .ret-wide, .ret-wide-block { display: none; }
+  .ret-narrow { display: block; }
+  ul.ret-narrow { display: flex; }
+  .ret-narrow-row { display: table-row; }
+  /* A row becomes a small block of labelled figures. */
+  .ret-stacked thead { display: none; }
+  .ret-stacked, .ret-stacked tbody, .ret-stacked tr, .ret-stacked th, .ret-stacked td { display: block; }
+  .ret-stacked tr { border-bottom: 1px solid var(--line); padding: 0.4rem 0; }
+  .ret-table.ret-stacked tbody th[scope="row"], .ret-table.ret-stacked tbody td { border: 0; padding: 0.15rem 0; }
+  .ret-table.ret-stacked tbody th[scope="row"] { font-weight: 600; }
+  .ret-stacked td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
+  .ret-stacked td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; font-weight: 400; }
+}
+/* Words for a screen reader where the eye has an outline. */
+.ret-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

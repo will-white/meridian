@@ -48,6 +48,7 @@ export function pageTitle(pathname: string): string {
   }
   if (path === "/retirement" || path.startsWith("/retirement/")) {
     if (path.startsWith("/retirement/runs/")) return `Run · Retirement · ${APP}`;
+    if (path.startsWith("/retirement/decisions/")) return `Study · Retirement · ${APP}`;
     if (path === "/retirement/compare") return `Compare · Retirement · ${APP}`;
     if (path.startsWith("/retirement/scenarios/")) return `Scenario · Retirement · ${APP}`;
     const sub = RETIREMENT_NAV.find(({ to }) => to === path);

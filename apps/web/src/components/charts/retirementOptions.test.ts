@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { money } from "../../lib/format.js";
 import { R1_YEAR_TABLE } from "../../lib/retirementFixtures.js";
 import type { ChartTheme } from "./EChart.js";
-import { fanChartInput, fanChartOption, medianLinesOption, sameLineAs, yearAreaOption, type FanChartInput } from "./retirementOptions.js";
+import { changeBarsOption, fanChartInput, fanChartOption, medianLinesOption, sameLineAs, solverCurveOption, yearAreaOption, type FanChartInput } from "./retirementOptions.js";
 
 const theme: ChartTheme = { ink: "#000", muted: "#666", line: "#ddd", accent: "#06a", bad: "#b00", warn: "#b50", panel: "#fff", dark: false };
 
@@ -263,5 +263,30 @@ describe("medianLinesOption (the comparison's lines)", () => {
     const f = (medianLinesOption(lines, theme).tooltip as { formatter: (p: unknown) => string }).formatter;
     expect(f([{ dataIndex: 1 }])).toMatch(/^2027<br\/>.*Base: \$2\.00<br\/>.*&lt;b&gt;Later&lt;\/b&gt;: \$3\.00$/);
     expect(f([{ dataIndex: 0 }])).not.toContain("Later");
+  });
+});
+
+describe("study charts", () => {
+  const point = (x: number, successPct: number) => ({ x, label: `$${x}`, successPct, success: `${successPct}%` });
+
+  it("the curve holds the plan, the answer and the band inside its axis", () => {
+    const o = solverCurveOption({ points: [point(80, 95), point(100, 88)], targetPct: 90, axis: "dollars", answer: 90, plan: 150, band: [88, 92], theme }) as unknown as { xAxis: { min: number; max: number }; series: Array<{ data: unknown; markLine: { data: Array<{ xAxis?: number; yAxis?: number }> }; markArea: { data: unknown } }> };
+    expect([o.xAxis.min, o.xAxis.max]).toEqual([80 - 2.8, 150 + 2.8]);
+    expect(o.series[0]!.markLine.data.map((d) => d.xAxis ?? d.yAxis)).toEqual([90, 150, 90]);
+    expect(o.series[0]!.markArea.data).toEqual([[{ xAxis: 88 }, { xAxis: 92 }]]);
+  });
+
+  it("ages sit in places, with their ranges; an answer is found by its place", () => {
+    const o = solverCurveOption({ points: [{ ...point(4, 85), ci: [84, 86] }, { ...point(7, 91), ci: [90, 92] }], targetPct: 90, axis: "labels", answer: 7, theme }) as unknown as { series: Array<{ data: unknown; markLine?: { data: Array<{ xAxis?: number }> } }> };
+    expect(o.series.map((s) => s.data)).toEqual([[84, 90], [86, 92], [85, 91]]);
+    expect(o.series[2]!.markLine!.data[1]!.xAxis).toBe(1);
+  });
+
+  it("bars: the largest at the top, room for a label on both sides, names escaped", () => {
+    const o = changeBarsOption([{ label: "Returns <lower>", points: -12, change: "−12 points", success: "78%" }, { label: "Up", points: 6, change: "+6 points", success: "96%" }], theme) as unknown as { xAxis: { min: number; max: number }; yAxis: { data: string[] }; tooltip: { formatter: (p: unknown) => string }; series: Array<{ data: Array<{ value: number; label: { formatter: () => string } }> }> };
+    expect(o.yAxis.data).toEqual(["Up", "Returns <lower>"]);
+    expect([o.xAxis.min, o.xAxis.max]).toEqual([-15.6, 9.6]);
+    expect(o.series[0]!.data.map((d) => [d.value, d.label.formatter()])).toEqual([[6, "+6"], [-12, "−12"]]);
+    expect(o.tooltip.formatter([{ dataIndex: 1 }])).toBe("Returns &lt;lower&gt;<br/><strong>78%</strong> funded (−12 points)");
   });
 });

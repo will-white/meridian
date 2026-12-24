@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import type { RunRequestResponse, SimRunView } from "@meridian/shared";
@@ -37,8 +37,24 @@ export function useStartRun(scenarioId: string, today: string) {
   });
 }
 
+/** Once the run or study being watched ends, every list, the scenario and the dashboard's card are read again. */
+export function useRefreshWhenDone(work: { id: string; active: boolean } | undefined): void {
+  const qc = useQueryClient();
+  const watched = useRef<string | null>(null);
+  const id = work?.id;
+  const active = work?.active;
+  useEffect(() => {
+    if (id === undefined) return;
+    if (active) watched.current = id;
+    else if (watched.current === id) {
+      watched.current = null;
+      invalidateRetirement(qc);
+    }
+  }, [id, active, qc]);
+}
+
 /** Now, read again every second while `on`. */
-function useNow(on: boolean): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;

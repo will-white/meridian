@@ -57,8 +57,8 @@ describe("noteWarning and the path record", () => {
   });
 
   it("the codes follow the WN slots", () => {
-    expect(PATH_WARNING_SLOTS).toEqual([0, 1, 2, 3]);
-    expect(PATH_WARNING_CODES).toEqual(["ss_earnings_test", "early_withdrawal_penalty", "roth_basis_unknown", "contribution_capped"]);
+    expect(PATH_WARNING_SLOTS).toEqual([0, 1, 2, 3, 4]);
+    expect(PATH_WARNING_CODES).toEqual(["ss_earnings_test", "early_withdrawal_penalty", "roth_basis_unknown", "contribution_capped", "conversion_fill_short"]);
   });
 });
 

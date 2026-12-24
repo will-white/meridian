@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { pathStory, type ScenarioSummary, type SimRunDetail } from "@meridian/shared";
+import { pathStory } from "@meridian/shared";
 import { pickScenario } from "../../lib/retirementScenario.js";
 import { parseResultsQuery, resultsPageState, resultsSearch, runButtonState, staleTablesNote, type ResultsQuery } from "../../lib/retirementStates.js";
 import { pathStoryText, runHeaderText, runStaleText } from "../../lib/retirementSummary.js";
@@ -10,9 +9,10 @@ import { useIsViewer } from "../../components/investments/queries.js";
 import { AssumptionsPanel } from "../../components/retirement/AssumptionsPanel.js";
 import { FanChart } from "../../components/retirement/FanChart.js";
 import { PercentilePicker } from "../../components/retirement/PercentilePicker.js";
-import { invalidateRetirement, isActiveRun, useRetirementMeta, useRetirementRules, useRun, useRunInput, useRunPath, useScenario, useScenarioRuns, useScenarios } from "../../components/retirement/queries.js";
-import { runNoticeOf, RunProgress, useStartRun } from "../../components/retirement/runActions.js";
+import { isActiveRun, useRetirementMeta, useRetirementRules, useRun, useRunInput, useRunPath, useScenario, useScenarioRuns, useScenarios } from "../../components/retirement/queries.js";
+import { runNoticeOf, RunProgress, useRefreshWhenDone, useStartRun } from "../../components/retirement/runActions.js";
 import { RunSummaryStrip } from "../../components/retirement/RunSummaryStrip.js";
+import { ScenarioPicker } from "../../components/retirement/ScenarioPicker.js";
 import { Seg } from "../../components/retirement/Seg.js";
 import { YearTable } from "../../components/retirement/YearTable.js";
 import { Card, Empty, ErrorText, LoadErrors } from "../../components/ui.js";
@@ -43,7 +43,7 @@ export function ResultsPage() {
   const run = id === undefined ? newest.data : byId.data;
   const none = id === undefined && (scenarios.data?.items.length === 0 || runs.data?.items.length === 0);
   const previous = run === undefined || run.status === "done" ? undefined : runs.data?.items.find((r) => r.status === "done" && r.id !== run.id);
-  useRefreshWhenFinished(run);
+  useRefreshWhenDone(run && { id: run.id, active: isActiveRun(run) });
 
   const error = (scenarios.data ? null : scenarios.error) ?? (run === undefined && !none ? (byId.error ?? runs.error ?? newest.error) : null);
   const page = resultsPageState({ isViewer, profileExists: scenarios.data && scenarios.data.items.length > 0, scenarioId: chosen, run: none ? null : run, previousDone: previous, error, nowMs: 0 });
@@ -110,34 +110,6 @@ export function ResultsPage() {
       )}
       {shownId !== undefined && <RunResults key={shownId} runId={shownId} q={q} setQ={setQ} today={today} previous={page.kind !== "ready"} running={page.kind === "active"} />}
     </>
-  );
-}
-
-/** Once an active run ends, every list, the scenario and the dashboard's card are read again. */
-function useRefreshWhenFinished(run: SimRunDetail | undefined): void {
-  const qc = useQueryClient();
-  const active = useRef<string | null>(null);
-  useEffect(() => {
-    if (run === undefined) return;
-    if (isActiveRun(run)) active.current = run.id;
-    else if (active.current === run.id) {
-      active.current = null;
-      invalidateRetirement(qc);
-    }
-  }, [run, qc]);
-}
-
-function ScenarioPicker({ items, selected, onSelect }: { items: readonly ScenarioSummary[]; selected: string | undefined; onSelect: (id: string) => void }) {
-  const shown = items.filter((s) => !s.archived || s.id === selected);
-  if (shown.length < 2) return null;
-  return (
-    <select aria-label="Scenario" value={selected ?? ""} onChange={(e) => onSelect(e.target.value)}>
-      {shown.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.name}
-        </option>
-      ))}
-    </select>
   );
 }
 

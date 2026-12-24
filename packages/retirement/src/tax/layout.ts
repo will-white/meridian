@@ -418,7 +418,9 @@ export const WN = {
   ROTH_BASIS_UNKNOWN: 2,
   /** The largest amount cut by a contribution limit in one year. */
   CONTRIBUTION_CAPPED: 3,
-  /** 4 to 7 reserved (4 was CASH_SERIES_MISSING, dropped by seams C17.6). */
-  RESERVED0: 4,
+  /** The most that a conversion rule left unconverted in one year when its search stopped early (conversions.ts). */
+  CONVERSION_FILL_SHORT: 4,
+  /** 5 to 7 reserved. */
+  RESERVED0: 5,
 } as const;
 export const WN_REC = 8;
