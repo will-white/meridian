@@ -2,7 +2,6 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import {
   accountFidelities,
-  defaultAsOf,
   earliestDataDate,
   firstDataDates,
   getAccountChanges,
@@ -16,6 +15,7 @@ import {
   investmentAccountIds,
   loadPriceSeries,
   periodBounds,
+  resolveDefaultAsOf,
   runInvestmentIncomeFeed,
   uncategorizedRowsInWindow,
   type GetPerformanceQuery,
@@ -51,7 +51,8 @@ import { priceProviderConfigured } from "./securities.js";
  * Allocation, Holdings, Performance (the GET presentation of the engine's `readOnly` POST in
  * `routes/performance.ts`; a test asserts the two agree), Income, "why did it change", and the
  * owner's on-demand income-feed run. `asOf` is the date parameter on every GET (default: the
- * latest close the feed can have, never after today); every view is sent with
+ * latest close the feed can have, or the first data date of an account that begins after it, never
+ * after today); every view is sent with
  * `Cache-Control: no-store` and writes nothing. The per-account feed setting lives on
  * `PATCH /api/accounts/:id`, the per-security allocation on `routes/securities.ts`.
  */
@@ -118,7 +119,7 @@ export async function investmentViewRoutes(app: FastifyInstance): Promise<void> 
     const q = request.query;
     const today = await resolveToday(app, q.today);
     const now = app.now();
-    let asOf = q.asOf ?? defaultAsOf(today, now);
+    let asOf = q.asOf ?? (await resolveDefaultAsOf(app.db, today, now));
     if (q.period === "custom" && q.to !== undefined) asOf = q.to;
     if (asOf > today) throw badRequest(`asOf ${asOf} is after today ${today}`, "validation");
 

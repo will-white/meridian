@@ -121,7 +121,7 @@ export function HoldingsPage() {
       {h && !noAccounts && h.rows.length === 0 && (
         <Card>
           <Empty>
-            Holdings need positions. Connect a brokerage whose SimpleFIN feed includes holdings, <Link to="/import">import a positions CSV</Link>, or enter positions by hand on an account's
+            {asOf ? `No positions are known on ${shortDate(asOf)}. ` : ""}Holdings need positions. Connect a brokerage whose SimpleFIN feed includes holdings, <Link to="/import">import a positions CSV</Link>, or enter positions by hand on an account's
             investments page.
           </Empty>
           {h.excludedAccounts.length > 0 && <p className="muted small">Not shown: {h.excludedAccounts.map((e) => `${e.accountName} (${e.fidelity === "balance_only" ? "balance only" : e.fidelity})`).join(", ")}</p>}

@@ -46,7 +46,7 @@ import { accountFidelities, type AccountFidelityRecord } from "./accountFidelity
 import { getAllocationTargets, type AllocationTargetRecord } from "./allocationTargets.js";
 import { PlanError } from "./audit.js";
 import { HOLDING_SOURCE_RANK } from "./securities.js";
-import { defaultAsOf, loadIncomeRows, periodBounds, type IncomeRowRecord, type PeriodBounds } from "./investmentIncome.js";
+import { loadIncomeRows, periodBounds, resolveDefaultAsOf, type IncomeRowRecord, type PeriodBounds } from "./investmentIncome.js";
 import { computeHoldings, type HoldingResult } from "./lots.js";
 import { loadExternalFlows } from "./performance.js";
 import { priceFeedHealth } from "./prices.js";
@@ -256,7 +256,7 @@ export interface InvestmentContext {
 export interface InvestmentContextQuery {
   today: IsoDate;
   now: Date;
-  /** Default: the latest close the feed can have, never after today. */
+  /** Default (`resolveDefaultAsOf`): the latest close the feed can have, or a newer account's first data date, never after today. */
   asOf?: IsoDate;
   accountIds?: readonly string[];
   includeClosed?: boolean;
@@ -290,7 +290,7 @@ function accountRef(a: InvestmentAccountRecord, f: AccountFidelityRecord | undef
  * snapshot set and reported balance per account, the targets and the household settings.
  */
 export async function investmentContext(db: DbOrTx, q: InvestmentContextQuery): Promise<InvestmentContext> {
-  const asOf = q.asOf ?? defaultAsOf(q.today, q.now);
+  const asOf = q.asOf ?? (await resolveDefaultAsOf(db, q.today, q.now));
   if (asOf > q.today) throw new PlanError(400, "validation", `asOf ${asOf} is after today ${q.today}`);
   const accounts = await listInvestmentAccounts(db, { ...(q.accountIds ? { accountIds: q.accountIds } : {}), ...(q.includeClosed ? { includeClosed: true } : {}) });
   const ids = accounts.map((a) => a.id);
@@ -298,6 +298,10 @@ export async function investmentContext(db: DbOrTx, q: InvestmentContextQuery): 
   const from = q.from !== undefined && q.from < asOf ? q.from : asOf;
   const input = await loadValuationInput(db, { accountIds: ids, from, to: asOf, now: q.now, fidelities, ...(q.priceFeed === false ? { priceFeed: false } : {}) });
   const valuations = new Map(ids.map((id) => [id, valueAccountOn(input, id, asOf)]));
+
+  // An account without a value on `asOf` may begin later: the warning then names that date instead of asking for data.
+  const unvalued = ids.filter((id) => valuations.get(id)?.basis === "none");
+  const begins = await firstDataDates(db, unvalued, fidelities);
 
   // The latest snapshot set on or before asOf (its date, highest-ranked source and reported cost basis) per account.
   const snapshots = new Map<string, { date: IsoDate; source: HoldingSource }>();
@@ -422,7 +426,8 @@ export async function investmentContext(db: DbOrTx, q: InvestmentContextQuery): 
     const warnings: AccountWarningRecord[] = [];
     const warn = (kind: AccountWarningKind, message: string) => warnings.push({ accountId: a.id, accountName: a.name, kind, message });
     for (const w of v.warnings) if (w.code === "negative_residual") warn("negative_residual", w.message);
-    if (v.basis === "none") warn("no_value", `${a.name} has no value: sync it or import a statement`);
+    const first = begins.get(a.id) ?? null;
+    if (v.basis === "none") warn("no_value", first === null ? `${a.name} has no value: sync it or import a statement` : `${a.name} has no value on ${shortDate(asOf)}: its first is dated ${shortDate(first)}`);
     else if (valuationStale && valuationDate !== null) warn("valuation_stale", `${a.name} has no value newer than ${shortDate(valuationDate)}`);
     if (positionsStale && positionsDate !== null) warn("positions_stale", `Positions are ${dayDiff(positionsDate, asOf)} days old; import a statement`);
     if (v.priceStatus === "stale" && v.stalest) {
@@ -627,7 +632,7 @@ export function allocationOf(ctx: InvestmentContext): AllocationRecord {
 
   const warnings: string[] = [];
   for (const a of unclassified) warnings.push(`${a.name} (${formatDollars(a.valuation.valueCents!)}, ${a.valuation.basis === "balance" ? "balance only" : a.ref.fidelity.replace("_", " ")}) is not in these percentages`);
-  for (const a of ctx.accounts) if (a.valuation.basis === "none") warnings.push(`${a.name} has no value and is not shown`);
+  for (const a of ctx.accounts) if (a.valuation.basis === "none") warnings.push(`${a.warnings.find((w) => w.kind === "no_value")?.message ?? `${a.name} has no value`}; it is not shown`);
 
   const rebalance = targetsSet ? suggestRebalance(rebalanceInputOf(ctx, lines)) : null;
   return {
@@ -1422,7 +1427,7 @@ export interface PortfolioQueryInput {
 /** `GET /api/investments/portfolio`: the chain's values, day and period change, the value series. */
 export async function getPortfolio(db: DbOrTx, q: PortfolioQueryInput): Promise<PortfolioRecord> {
   const period = q.period ?? "1y";
-  let asOf = q.asOf ?? defaultAsOf(q.today, q.now);
+  let asOf = q.asOf ?? (await resolveDefaultAsOf(db, q.today, q.now));
   if (period === "custom" && q.to) asOf = q.to;
   if (asOf > q.today) throw new PlanError(400, "validation", `asOf ${asOf} is after today ${q.today}`);
   if (period === "custom") {

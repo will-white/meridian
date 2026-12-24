@@ -7,6 +7,7 @@ import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { INV_SEED_NOW, INV_SEED_TODAY, seedInvestmentFixture, seedInvestmentLots, type InvestmentSeed } from "../test/investmentSeed.js";
 import { setAllocationTargets } from "./allocationTargets.js";
 import { getDashboard } from "./dashboard.js";
+import { resolveDefaultAsOf } from "./investmentIncome.js";
 import { deleteInvestmentTxn } from "./investmentTxns.js";
 import { rebuildLotsForAccounts } from "./lots.js";
 import {
@@ -24,6 +25,7 @@ import {
   type RebalanceInput,
 } from "./investmentViews.js";
 import { commitReconciliation } from "./reconcile.js";
+import { computeBaseline } from "./retirementBaseline.js";
 import { updateHouseholdSetting } from "./settings.js";
 
 const f8 = parseFixed8;
@@ -652,5 +654,60 @@ describe.skipIf(!TEST_DATABASE_URL)("investment views on the INV seed (views tes
     expect(kp.dayChangeCents).toBe(2500n);
     expect(p.fidelityCounts).toEqual({ balance_only: 0, positions: 2, full_history: 1 });
     await t.db.delete(account).where(eq(account.id, K2));
+  });
+});
+
+// Gate findings F1 and owner-02. TODAY is Wednesday 2026-10-14 before the close is in, so the last
+// close is 2026-10-13 while everything entered today is dated 2026-10-14.
+describe.skipIf(!TEST_DATABASE_URL)("an account whose first value is newer than the last close", () => {
+  let t: TestDb;
+  const q = { today: TODAY, now: NOW };
+  let K401: string;
+
+  beforeAll(async () => {
+    t = await createTestDb();
+    const [a] = await t.db.insert(account).values({ name: "Work 401k", type: "401k", taxTreatment: "pre_tax", onBudget: false }).returning({ id: account.id });
+    K401 = a!.id;
+    await t.db.insert(balanceSnapshot).values({ accountId: K401, date: TODAY, balanceCents: 18500000n, source: "manual" });
+    const [b] = await t.db.insert(account).values({ name: "New Brokerage", type: "brokerage", taxTreatment: "taxable", onBudget: false }).returning({ id: account.id });
+    const [vti] = await t.db.insert(security).values({ ticker: "VTI", name: "Vanguard Total Stock Market", type: "etf", assetClass: "us_stock", priceMode: "provider" }).returning({ id: security.id });
+    await t.db.insert(holdingSnapshot).values({ accountId: b!.id, securityId: vti!.id, date: TODAY, quantity: "10", price: "300", valueCents: 300000n, source: "simplefin" });
+    await t.db.insert(balanceSnapshot).values({ accountId: b!.id, date: TODAY, balanceCents: 300000n, source: "simplefin" });
+  });
+  afterAll(async () => {
+    await t?.cleanup();
+  });
+
+  it("is valued at once: portfolio, holdings and allocation move on to its first date", async () => {
+    expect(await resolveDefaultAsOf(t.db, TODAY, NOW)).toBe(TODAY);
+    for (const period of ["1y", "all"] as const) {
+      // 185,000.00 + 10 × 300.00 = 188,000.00
+      const p = await getPortfolio(t.db, { ...q, period });
+      expect(p).toMatchObject({ asOf: TODAY, totalCents: 18800000n });
+      expect(p.accounts.flatMap((a) => a.warnings)).toEqual([]);
+    }
+    expect((await getHoldings(t.db, q)).rows.map((r) => r.ticker)).toEqual(["VTI"]);
+    expect(await getAllocation(t.db, q)).toMatchObject({ asOf: TODAY, totalCents: 18800000n });
+  });
+
+  it("counts in the retirement plan's starting balances", async () => {
+    const base = await computeBaseline(t.db, q);
+    expect(base.asOf).toBe(TODAY);
+    expect(base.accounts.find((a) => a.accountId === K401)).toMatchObject({ valueCents: "18500000" });
+  });
+
+  it("on an earlier date says when its values begin, and period all does not fail", async () => {
+    const p = await getPortfolio(t.db, { ...q, asOf: "2026-10-13", period: "all" });
+    expect(p).toMatchObject({ asOf: "2026-10-13", totalCents: 0n, period: null });
+    expect(p.accounts[0]!.warnings.map((w) => w.message)).toEqual(["New Brokerage has no value on 10/13/26: its first is dated 10/14/26"]);
+  });
+
+  it("returns to the close once a close covers every account", async () => {
+    // 2026-10-15 18:00Z is 14:00 in New York: the last close is the 14th.
+    expect(await resolveDefaultAsOf(t.db, "2026-10-15", new Date("2026-10-15T18:00:00Z"))).toBe("2026-10-14");
+    // A feed row dated after today never moves the view into the future.
+    const [late] = await t.db.insert(account).values({ name: "Late", type: "roth", taxTreatment: "roth", onBudget: false }).returning({ id: account.id });
+    await t.db.insert(balanceSnapshot).values({ accountId: late!.id, date: "2026-10-16", balanceCents: 1n, source: "simplefin" });
+    expect(await resolveDefaultAsOf(t.db, "2026-10-15", new Date("2026-10-15T18:00:00Z"))).toBe("2026-10-14");
   });
 });

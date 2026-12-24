@@ -60,9 +60,27 @@ export function defaultAsOf(today: IsoDate, now: Date): IsoDate {
 }
 
 /**
+ * `defaultAsOf`, moved on to the first data date of an open investment account that begins after
+ * that close (never past today). An account connected or entered today has its first value today:
+ * at yesterday's close it is worth nothing, while net worth already counts it (gate findings F1
+ * and owner-02). The accounts that began earlier are valued by the same chain on the later date,
+ * and once the next close is in, the default is that close again.
+ */
+export async function resolveDefaultAsOf(db: DbOrTx, today: IsoDate, now: Date): Promise<IsoDate> {
+  const close = defaultAsOf(today, now);
+  if (close >= today) return close;
+  const ids = (await listInvestmentAccounts(db, {})).map((a) => a.id);
+  if (ids.length === 0) return close;
+  const firsts = await firstDataDates(db, ids, await accountFidelities(db, ids));
+  let asOf = close;
+  for (const first of firsts.values()) if (first !== null && first > asOf && first <= today) asOf = first;
+  return asOf;
+}
+
+/**
  * `from`/`to` of a period preset ending at `asOf` (one `periodStart`); `custom` takes the given
  * `from` (and `to`, default `asOf`) and must satisfy `from < to ≤ today` (400 `validation`).
- * Null when `all` has no data or `custom` has no `from`. `partial` marks a start before the
+ * Null when `all` has no data on or before `to`, or `custom` has no `from`. `partial` marks a start before the
  * earliest data date.
  */
 export function periodBounds(kind: InvestmentPeriod, asOf: IsoDate, earliest: IsoDate | null, custom: { from?: IsoDate | null; to?: IsoDate | null; today?: IsoDate } = {}): PeriodBounds | null {
@@ -74,7 +92,7 @@ export function periodBounds(kind: InvestmentPeriod, asOf: IsoDate, earliest: Is
     if (custom.from >= to) throw new PlanError(400, "validation", `from ${custom.from} must be before to ${to}`);
   }
   const from = periodStart(kind, to, { earliest, from: custom.from ?? null });
-  if (from === null) return null;
+  if (from === null || from > to) return null;
   const partial = earliest !== null && from < earliest;
   return { kind, from, to, days: dayDiff(from, to), partial, note: partial ? `Values begin ${earliest}; the period is shorter than requested` : null };
 }
@@ -327,7 +345,7 @@ export async function feedCategory(db: DbOrTx): Promise<{ id: string | null; nam
 
 /** `GET /api/investments/income`: writes nothing. */
 export async function getInvestmentIncome(db: DbOrTx, q: IncomeQueryInput): Promise<IncomeRecord> {
-  const asOf = q.asOf ?? defaultAsOf(q.today, q.now);
+  const asOf = q.asOf ?? (await resolveDefaultAsOf(db, q.today, q.now));
   if (asOf > q.today) throw new PlanError(400, "validation", `asOf ${asOf} is after today ${q.today}`);
   const accounts = await listInvestmentAccounts(db, { ...(q.accountId ? { accountIds: [q.accountId] } : {}), ...(q.includeClosed ? { includeClosed: true } : {}) });
   const ids = accounts.map((a) => a.id);

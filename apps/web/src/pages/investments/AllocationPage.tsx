@@ -45,7 +45,7 @@ export function AllocationPage() {
   const a = allocation.data;
 
   const classified = a ? a.byAccount.length > 0 : false;
-  const noAccounts = a ? a.byAccount.length === 0 && a.unclassifiedAccounts.length === 0 : false;
+  const noAccounts = a ? a.byAccount.length === 0 && a.unclassifiedAccounts.length === 0 && a.warnings.length === 0 : false;
   const editorOpen = editing ?? (a ? !a.targetsSet : false);
   const blendedTickers = useMemo(() => {
     const set = new Set<string>();
@@ -76,6 +76,11 @@ export function AllocationPage() {
             Allocation needs positions. Connect a brokerage whose SimpleFIN feed includes holdings, <Link to="/import">import a positions CSV</Link>, or enter positions by hand on an account's
             investments page.
           </Empty>
+          {a.warnings.map((w) => (
+            <p key={w} className="muted small">
+              {w}
+            </p>
+          ))}
           <UnclassifiedCard a={a} />
         </Card>
       )}
