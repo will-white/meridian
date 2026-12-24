@@ -75,13 +75,13 @@ export function fixedWithdrawalHooks(byYear: Readonly<Record<number, readonly nu
     planWithdrawals(view, decision, assess, w) {
       const row = byYear[view.t];
       if (row === undefined) {
-        solver(view, decision, assess, w);
-        return;
+        return solver(view, decision, assess, w);
       }
       for (let a = 0; a < view.accountCount; a++) {
         const x = row[a] ?? 0;
         w[a] = x < view.available[a]! ? x : view.available[a]!;
       }
+      return false; // a surplus left in such a year is flagged, as by a hook that did not converge
     },
   };
 }

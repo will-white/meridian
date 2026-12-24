@@ -15,15 +15,20 @@
  *     else:   hi = x, hhi = hx (and hlo / 2 when the high end moved twice running)
  *     hi − lo ≤ TOL / 2: return hi
  *     x = lo + (hi − lo) × (−hlo) / (hhi − hlo), or the midpoint when that leaves (lo, hi)
+ *         or 10 trials are spent
  * return hi                                       not converged
  * ```
  *
  * `net` is continuous, piecewise linear and increasing while the marginal tax plus penalty rate
  * stays below 100%; false position is exact once both ends lie on the root's linear piece, and the
- * Illinois halving keeps one end from sticking. The contract that Phase 5's cliffs (IRMAA, ACA)
- * rely on is only this (F4): the result is the smallest amount found with `net ≥ 0` (`hi` always
- * is one: it starts at an end with `net > CASH_TOL` and moves only to such points), or an amount
- * with `|net| ≤ CASH_TOL`. Nothing asserts that `net` is monotone.
+ * Illinois halving keeps one end from sticking. Where `net` jumps from below 0 to above it (the
+ * marketplace credit starts at 100% of the poverty guideline, a state deduction ends at an income),
+ * false position only creeps toward the jump, so after `FALSE_POSITION_TRIALS` trials the bracket is
+ * halved until it closes on it. No year without a jump has been seen to need as many. The contract that Phase 5's jumps (the start
+ * and the end of the marketplace credit; plan.ts tries the amounts below the end first) rely on is
+ * only this (F4): the result is the smallest amount found with `net ≥ 0` (`hi` always is one: it
+ * starts at an end with `net > CASH_TOL` and moves only to such points), or an amount with
+ * `|net| ≤ CASH_TOL`. Nothing asserts that `net` is monotone.
  *
  * The state is a record and `net` a function of the record (it reads `s.x` and writes `s.hx`), so no
  * double crosses a call (engine-and-returns §4.3).
@@ -31,6 +36,9 @@
 
 import { CASH_TOL } from "../constants.js";
 import { type NumberKey, doubleFields } from "../doubleFields.js";
+
+/** Trials of `solve` before it halves the bracket: with the hook's two calls, the 12 that a year without a jump needed at most. */
+const FALSE_POSITION_TRIALS = 10;
 
 /** The solver's record: the bracket, the trial point and its net, and the year's evaluation count. */
 export interface SolveState {
@@ -78,11 +86,13 @@ export function solve<S extends SolveState>(s: S, net: (s: S) => void): void {
   x = inside ? x : midpoint;
   let side = 0;
   let closed = false;
+  let trials = 0;
   s.converged = 1;
   while (s.calls < s.limit) {
     s.x = x;
     net(s);
     const hx = s.hx;
+    trials += 1;
     const withinLow = hx >= -CASH_TOL;
     const withinHigh = hx <= CASH_TOL;
     if (withinLow && withinHigh) {
@@ -109,7 +119,7 @@ export function solve<S extends SolveState>(s: S, net: (s: S) => void): void {
     }
     const next = lo + (width * -hlo) / (hhi - hlo);
     const mid = (lo + hi) / 2;
-    const nextInside = next > lo && next < hi;
+    const nextInside = next > lo && next < hi && trials < FALSE_POSITION_TRIALS;
     x = nextInside ? next : mid;
   }
   // The bracket closed under TOL / 2 (converged), or out of calls (not converged): the high end.

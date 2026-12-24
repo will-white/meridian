@@ -131,8 +131,9 @@ function counts(run: PreparedRun, paths: number): Counts {
     planWithdrawals: (view, decision, assess, w) => {
       current = assess;
       yearCalls = 0;
-      inner.planWithdrawals(view, decision, counting, w);
+      const converged = inner.planWithdrawals(view, decision, counting, w);
       if (yearCalls > maxCalls) maxCalls = yearCalls;
+      return converged;
     },
   };
   const tax: TaxFunctions = {
