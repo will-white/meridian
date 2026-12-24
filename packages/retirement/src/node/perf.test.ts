@@ -56,6 +56,10 @@ describe.skipIf(!PERF)("T47 with PERF=1: the budget rows of §3.15 (bench/run.ts
     const args = ["--import", "tsx", "bench/run.ts", "--json", "--threads", "3", "--out", dir];
     const out = execFileSync(process.execPath, args, { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 600_000 });
     workload = (JSON.parse(out.trim().split("\n").at(-1)!) as { workload: Record<string, ModelReport> }).workload;
+    // The figures of a run that passes are wanted too (docs/phase-6-gate.md).
+    for (const [model, w] of Object.entries(workload)) {
+      console.log(`T47 ${model}: ${w.oneThread.usPerPathYear.toFixed(2)} µs per path-year, ${w.wallBundled.ms.toFixed(0)} ms wall on ${w.wallBundled.usedThreads} threads, ${w.gc.gcCount} collections, at most ${w.counts.maxAssessCallsInAYear} assess calls`);
+    }
   }, 620_000);
 
   afterAll(() => {
