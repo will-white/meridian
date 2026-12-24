@@ -8,6 +8,7 @@
     "test": "vitest run --passWithNoTests",
     "generate": "NODE_OPTIONS=--import=tsx drizzle-kit generate",
     "migrate": "tsx src/migrate-cli.ts",
+    "bench": "tsx bench/run.ts",
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
