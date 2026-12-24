@@ -102,7 +102,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 4 gate: the household's plan through 
   async function storedSeries(runId: string) {
     const rows = await db.select().from(simRunSeries).where(eq(simRunSeries.runId, runId));
     const data = (kind: string) => rows.find((r) => r.kind === kind)!.data;
-    expect(rows.map((r) => r.kind).sort()).toEqual(["depletion_year", "ending_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
+    expect(rows.map((r) => r.kind).sort()).toEqual(["depletion_year", "ending_deferred_real_cents", "ending_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
     return {
       endingRealCents: decodeI64le(data("ending_real_cents")),
       depletionYear: decodeI16le(data("depletion_year")),
