@@ -102,12 +102,14 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 4 gate: the household's plan through 
   async function storedSeries(runId: string) {
     const rows = await db.select().from(simRunSeries).where(eq(simRunSeries.runId, runId));
     const data = (kind: string) => rows.find((r) => r.kind === kind)!.data;
-    expect(rows.map((r) => r.kind).sort()).toEqual(["depletion_year", "ending_deferred_real_cents", "ending_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
+    expect(rows.map((r) => r.kind).sort()).toEqual(["depletion_year", "ending_deferred_real_cents", "ending_real_cents", "lifetime_charges_real_cents", "lifetime_spending_real_cents", "lifetime_tax_real_cents"]);
     return {
       endingRealCents: decodeI64le(data("ending_real_cents")),
       depletionYear: decodeI16le(data("depletion_year")),
       lifetimeTaxRealCents: decodeI64le(data("lifetime_tax_real_cents")),
       lifetimeSpendingRealCents: decodeI64le(data("lifetime_spending_real_cents")),
+      endingDeferredRealCents: decodeI64le(data("ending_deferred_real_cents")),
+      lifetimeChargesRealCents: decodeI64le(data("lifetime_charges_real_cents")),
     };
   }
 
@@ -125,10 +127,10 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 4 gate: the household's plan through 
     expect(run.successBp).toBe(Math.floor((direct.successPaths * 10_000) / direct.paths));
 
     const series = await storedSeries(runId);
-    for (const key of ["endingRealCents", "depletionYear", "lifetimeTaxRealCents", "lifetimeSpendingRealCents"] as const) {
+    for (const key of ["endingRealCents", "depletionYear", "lifetimeTaxRealCents", "lifetimeSpendingRealCents", "endingDeferredRealCents", "lifetimeChargesRealCents"] as const) {
       expect(series[key].length, key).toBe(direct.paths);
       expect((series[key] as ArrayLike<number | bigint>)[0], key).toBe((direct[key] as ArrayLike<number | bigint>)[0]);
-      const differs = Array.from({ length: direct.paths }, (_, i) => i).filter((i) => series[key][i] !== direct[key][i]);
+      const differs = Array.from({ length: direct.paths }, (_, i) => i).filter((i) => series[key][i] !== direct[key]![i]);
       expect(differs, key).toEqual([]);
     }
 

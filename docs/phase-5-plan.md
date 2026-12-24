@@ -260,13 +260,14 @@ Different from `charges.md`:
 | Earliest retirement | 19.9 | 80,000 | 62 | 9,242 |
 | Sensitivity | 17.4 | 70,000 | Seven rows | nothing to save |
 
-The plan itself funds 8,445. Each saved scenario's run gave exactly the count its study had scored, and paired with the plan. A running study stopped 1.1 seconds after it was cancelled.
+The plan itself funds 8,445. Each saved scenario's run gave exactly the count its study had scored, and paired with the plan. A running study stopped 1.1 seconds after it was cancelled. The table is from the tree with A5 and before A7; with A7 merged, the worker's suite ran one study of each kind on the real engine at 2,000 paths.
 
 - *What the study hash holds, different from `optimizers.md` §6.* The question and the frozen plan; for the kinds that resolve candidates again, also the effective document and the baseline without any date, an account's included. With the dates every study would be out of date the next morning. The effective document stands for the profile and its overrides, because overrides hold nulls, which canonical JSON refuses.
 - *`study_stale` also when the profile was edited*, not only the scenario. Balances that moved do not count: every plan moves with them.
 - *`applyStudy` takes a key*: a scored candidate's, a scored retirement age's, or `SAFE_SPENDING_KEY` (`answer`). Anything else is `409 candidate_not_scored`. The new scenario's notes name the study.
 - *Route 32 does not reuse a finished run made on another day's baseline*, although its input is equal: the comparison pairs by the baseline's hash, so the two would never pair. It also names the settings that still prevent pairing.
 - *Route 31 accepts `today`*, as lane C asked.
+- *A run now stores six series*: with A7 the engine returns `lifetime_charges_real_cents`. The two tests that list the stored series name it, and the gate test compares it and `ending_deferred_real_cents` with the engine path by path.
 - *The API and the worker use the engine's `realPlannerEnv`*; the API's own copy is gone.
 - *While a study runs, other jobs wait*, a bank sync included, as with a run. The worker does one job at a time.
 
