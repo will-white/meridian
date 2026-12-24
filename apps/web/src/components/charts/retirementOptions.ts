@@ -357,3 +357,72 @@ export function yearAreaOption(request: YearAreaRequest): EChartOption {
     series,
   };
 }
+
+export interface MedianLine {
+  name: string;
+  /** Position among the compared scenarios: a scenario keeps its colour when another has no run. */
+  slot: number;
+  /** The stored fan; its medians in today's dollars are drawn. */
+  fan: Pick<FanSeries, "years" | "real">;
+}
+
+/** The calendar years any of the lines covers, ascending. */
+export const medianYears = (lines: readonly MedianLine[]): number[] => [...new Set(lines.flatMap((l) => l.fan.years))].sort((a, b) => a - b);
+
+/** A line's median in a year, or undefined where its fan has none. */
+export function medianAt(line: MedianLine, year: number): string | undefined {
+  const i = line.fan.years.indexOf(year);
+  return i < 0 ? undefined : line.fan.real.p50[i];
+}
+
+/** The first earlier line with the same medians in the same years: one of the two then hides the other. */
+export function sameLineAs(lines: readonly MedianLine[], at: number): MedianLine | undefined {
+  const text = (l: MedianLine) => JSON.stringify([l.fan.years, l.fan.real.p50]);
+  const own = text(lines[at]!);
+  return lines.slice(0, at).find((l) => text(l) === own);
+}
+
+/**
+ * The compared scenarios' median portfolios over the calendar years (optimizers.md §12), one line
+ * each in the fixed categorical order, today's dollars. No bands: four fans on top of each other
+ * would hide the medians, and each scenario's own page has its fan.
+ */
+export function medianLinesOption(lines: readonly MedianLine[], theme: ChartTheme): EChartOption {
+  const years = medianYears(lines);
+  return {
+    animation: false,
+    textStyle: { color: theme.ink },
+    grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: theme.panel,
+      borderColor: theme.line,
+      textStyle: { color: theme.ink },
+      axisPointer: { type: "line", lineStyle: { color: theme.muted } },
+      formatter: (params: unknown): string => {
+        const i = (Array.isArray(params) ? params : [params]).find(isTooltipParam)?.dataIndex;
+        const year = i === undefined ? undefined : years[i];
+        if (year === undefined) return "";
+        const rows = lines.flatMap((l) => {
+          const cents = medianAt(l, year);
+          return cents === undefined ? [] : [`<span style="color:${seriesColor(l.slot, theme)}">●</span> ${escapeHtml(l.name)}: ${money(cents)}`];
+        });
+        return [String(year), ...rows].join("<br/>");
+      },
+    },
+    xAxis: { type: "category", data: years.map(String), boundaryGap: false, axisLine: { lineStyle: { color: theme.line } }, axisTick: { show: false }, axisLabel: { color: theme.muted, hideOverlap: true } },
+    yAxis: { type: "value", min: 0, axisLabel: { color: theme.muted, formatter: (value: number) => axisMoney(value) }, splitLine: { lineStyle: { color: theme.line } } },
+    series: lines.map((l) => ({
+      name: chartText(l.name),
+      type: "line" as const,
+      data: years.map((y) => {
+        const cents = medianAt(l, y);
+        return cents === undefined ? null : centsToDollars(cents);
+      }),
+      showSymbol: false,
+      lineStyle: { width: 2, color: seriesColor(l.slot, theme) },
+      itemStyle: { color: seriesColor(l.slot, theme) },
+      emphasis: { disabled: true },
+    })),
+  };
+}

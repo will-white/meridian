@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { money } from "../../lib/format.js";
 import { R1_YEAR_TABLE } from "../../lib/retirementFixtures.js";
 import type { ChartTheme } from "./EChart.js";
-import { fanChartInput, fanChartOption, yearAreaOption, type FanChartInput } from "./retirementOptions.js";
+import { fanChartInput, fanChartOption, medianLinesOption, sameLineAs, yearAreaOption, type FanChartInput } from "./retirementOptions.js";
 
 const theme: ChartTheme = { ink: "#000", muted: "#666", line: "#ddd", accent: "#06a", bad: "#b00", warn: "#b50", panel: "#fff", dark: false };
 
@@ -241,5 +241,27 @@ describe("yearAreaOption: the year table's stacked areas by bucket", () => {
     expect((taxable.data as number[])[0]).toBe(Number(real.rows[0]!.withdrawals.byBucket.taxable) / 100);
     const lines = (option.tooltip as { formatter: Formatter }).formatter([{ dataIndex: 0 }]).split("<br/>");
     expect(lines.at(-1)).toMatch(/^Withdrawn: \$/);
+  });
+});
+
+describe("medianLinesOption (the comparison's lines)", () => {
+  const theme = { dark: false, ink: "#111", muted: "#777", line: "#ddd", accent: "#05a", panel: "#fff" } as Parameters<typeof medianLinesOption>[1];
+  const line = (name: string, slot: number, years: number[], p50: string[]) => ({ name, slot, fan: { years, real: { p10: p50, p25: p50, p50, p75: p50, p90: p50 } } });
+  const lines = [line("Base", 0, [2026, 2027], ["100", "200"]), line("<b>Later</b>", 2, [2027, 2028], ["300", "400"])];
+  it("one line per scenario over all years, a gap where a fan has none, the colour by position", () => {
+    const o = medianLinesOption(lines, theme);
+    expect((o.xAxis as { data: string[] }).data).toEqual(["2026", "2027", "2028"]);
+    const series = o.series as Array<{ data: unknown[]; lineStyle: { color: string } }>;
+    expect(series.map((s) => s.data)).toEqual([[1, 2, null], [null, 3, 4]]);
+    expect(series.map((s) => s.lineStyle.color)).toEqual(["#2a78d6", "#1baf7a"]);
+  });
+  it("a line that covers an earlier one is named", () => {
+    const twin = { ...lines[0]!, name: "Twin", slot: 1 };
+    expect([0, 1, 2].map((i) => sameLineAs([lines[0]!, twin, lines[1]!], i)?.name)).toEqual([undefined, "Base", undefined]);
+  });
+  it("the tooltip lists the year's medians and escapes names", () => {
+    const f = (medianLinesOption(lines, theme).tooltip as { formatter: (p: unknown) => string }).formatter;
+    expect(f([{ dataIndex: 1 }])).toMatch(/^2027<br\/>.*Base: \$2\.00<br\/>.*&lt;b&gt;Later&lt;\/b&gt;: \$3\.00$/);
+    expect(f([{ dataIndex: 0 }])).not.toContain("Later");
   });
 });
