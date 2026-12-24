@@ -22,6 +22,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/test/index.ts"
+    "./testing": "./src/test/index.ts",
+    "./testing/ten-years": "./bench/seedTenYears.ts"
   }
 }

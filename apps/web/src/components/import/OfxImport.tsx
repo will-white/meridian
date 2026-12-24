@@ -246,7 +246,7 @@ function BankPreview({ bank, card, choices, setsBalance, patch }: { bank: NonNul
     <>
       {bank.suspectCount > 0 && (
         <div className="imp-bar imp-bar-warn">
-          {bank.suspectCount} row{bank.suspectCount === 1 ? " is" : "s are"} probably in the ledger already, under another id. {bank.suspectCount === 1 ? "It is" : "They are"} left out.
+          {bank.suspectCount} row{bank.suspectCount === 1 ? " is" : "s are"} probably in the ledger already, under another bank id or another day. {bank.suspectCount === 1 ? "It is" : "They are"} left out.
           <ul>
             {bank.suspects.slice(0, 20).map((x) => (
               <li key={x.rowIndex}>

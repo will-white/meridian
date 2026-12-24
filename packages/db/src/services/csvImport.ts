@@ -52,6 +52,11 @@ export async function importCsvRows(db: DbOrTx, options: { accountId: string; ro
  * `importCsvRows`, read only.
  */
 export async function csvDuplicateIds(db: DbOrTx, accountId: string, rows: readonly MappedRow[]): Promise<Set<string>> {
+  return (await csvDuplicates(db, accountId, rows)).externalIds;
+}
+
+/** `csvDuplicateIds`, with the ledger rows (their ids) that the duplicates are. */
+export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonly MappedRow[]): Promise<{ externalIds: Set<string>; rowIds: Set<string> }> {
   const out = new Set<string>();
   const named = new Set<string>();
   const ids = [...new Set(rows.map((r) => r.externalId))];
@@ -76,8 +81,11 @@ export async function csvDuplicateIds(db: DbOrTx, accountId: string, rows: reado
   }
   const unknown = rows.filter((r) => !out.has(r.externalId));
   const same = await findSameTransactions(db, accountId, "csv", unknown.map(toIncoming), { exclude: named });
-  for (const id of same.keys()) out.add(id);
-  return out;
+  for (const [id, row] of same) {
+    out.add(id);
+    named.add(row.id);
+  }
+  return { externalIds: out, rowIds: named };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

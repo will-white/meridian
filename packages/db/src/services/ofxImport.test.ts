@@ -137,6 +137,34 @@ describe.skipIf(!TEST_DATABASE_URL)("OFX bank and card statements", () => {
     expect((await importRows(id, rows)).result.created).toBe(0);
   });
 
+  it("a CSV that dates a row by another day: probably there, one to one, and only within the days the statement covers", async () => {
+    const id = await newAccount();
+    const mapping: CsvMappingInput = { hasHeader: true, date: { column: "Date", format: "YYYY-MM-DD" }, description: { column: "Description" }, amount: { mode: "single", column: "Amount" } };
+    // The CSV has the purchase days; the statement the posting days. The coffee of 30 September is before the statement.
+    const csv = await mapCsvRows([["Date", "Description", "Amount"], ["2026-09-30", "COFFEE", "-4.50"], ["2026-10-02", "COFFEE", "-4.50"], ["2026-10-04", "ACME PAYROLL", "1500.00"], ["2026-10-04", "BOOKS", "-20.00"]], mapping);
+    await importCsvRows(t.db, { accountId: id, rows: csv.rows, importLogId: await newLog(id, "csv") });
+    const before = await ledger(id);
+    const rows: Row[] = [
+      ["1", "20261001", "-4.50", "COFFEE"], // a day from both; the first is outside the statement, the second is row 2's
+      ["2", "20261002", "-4.50", "COFFEE"],
+      ["3", "20261006", "1500.00", "ACME PAYROLL"], // two days later
+      ["4", "20261010", "-20.00", "BOOKS"], // six days later: another purchase
+      ["", "20261005", "-20.00", "BOOKS"], // no bank id, one day later
+    ];
+    const seen = await preview(id, rows);
+    expect([...seen.duplicates]).toEqual(["ofx:2"]);
+    expect([...seen.suspects].map(([ext, row]) => [ext.slice(0, 5), row.date]).sort()).toEqual([["ofx0:", "2026-10-04"], ["ofx:3", "2026-10-04"]]);
+    const { result, importLogId } = await importRows(id, rows);
+    expect(result).toMatchObject({ created: 2, duplicates: 1, suspects: 2 });
+    expect((await ledger(id)).filter((r) => String(r[0]).startsWith("ofx")).map((r) => [r[0], r[1]])).toEqual([["ofx:1", "2026-10-01"], ["ofx:4", "2026-10-10"]]);
+    // The file again: everything is known by its id now. Undone, the ledger is what it was.
+    expect((await importRows(id, rows)).result).toMatchObject({ created: 0, suspects: 0, duplicates: 3 });
+    await undoImport(t.db, importLogId, AUDIT);
+    expect(await ledger(id)).toEqual(before);
+    // Asked to, it imports them.
+    expect((await importRows(id, rows, { importSuspects: true })).result).toMatchObject({ suspects: 0 });
+  });
+
   it("a correction names the ledger's row and changes nothing", async () => {
     const id = await newAccount();
     await importRows(id, [["F1", "20261002", "-40.00", "HARDWARE STORE"]]);
