@@ -4,10 +4,6 @@
 {$SITE_ADDRESS} {
 	tls internal
 	encode gzip zstd
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "same-origin"
-	}
+	# The app sets the security headers itself (apps/api/src/app.ts); set here too, each would be sent twice.
 	reverse_proxy web:3000
 }

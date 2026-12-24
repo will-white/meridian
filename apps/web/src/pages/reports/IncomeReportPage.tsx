@@ -5,7 +5,7 @@ import { incomeSpendingOption } from "../../components/charts/reportOptions.js";
 import { EChart, useChartTheme } from "../../components/charts/EChart.js";
 import { ReportFilters, reportParams, useReport, useReportFilters } from "../../components/reports/ReportFilters.js";
 import { ReportNotes, Stats } from "../../components/reports/ReportNotes.js";
-import { Badge, Card, LoadErrors } from "../../components/ui.js";
+import { Badge, Card, Empty, LoadErrors } from "../../components/ui.js";
 import { query } from "../../lib/api.js";
 import { money } from "../../lib/format.js";
 import { monthLabel } from "../../lib/plan.js";
@@ -37,7 +37,11 @@ export function IncomeReportPage() {
               { label: "Savings rate", value: percentText(r.total.rateBp), note: "of take-home income" },
             ]}
           />
-          <EChart option={option} height={300} label="Income, bills and spending by month; the table below has the figures" />
+          {r.months.every((m) => m.incomeCents === "0" && m.billsCents === "0" && m.spendingCents === "0") ? (
+            <Empty>No income or spending in this period.</Empty>
+          ) : (
+            <EChart option={option} height={300} label="Income, bills and spending by month; the table below has the figures" />
+          )}
           <div className="scroll">
             <table className="table small report-table">
               <thead>

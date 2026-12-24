@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Layout } from "./components/Layout.js";
-import { useAuthStatus } from "./lib/auth.js";
+import { statusUnanswered, useAuthStatus } from "./lib/auth.js";
 import { AccountsPage } from "./pages/AccountsPage.js";
 import { AlertsPage } from "./pages/AlertsPage.js";
 import { LoginPage, SetupPage, TotpEnrollPage, TotpVerifyPage } from "./pages/AuthPages.js";
@@ -55,7 +55,7 @@ export function App() {
   const status = useAuthStatus();
   if (!status.data) {
     // A repeated attempt (the button, or lib/recovery.ts) clears the error while it runs; the message stays until one is answered.
-    if (status.errorUpdateCount === 0) return <main className="auth-frame muted">Loading…</main>;
+    if (!statusUnanswered(status)) return <main className="auth-frame muted">Loading…</main>;
     return (
       <main className="auth-frame">
         <div className="auth-card" role="alert">

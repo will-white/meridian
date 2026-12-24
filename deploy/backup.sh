@@ -26,7 +26,8 @@
 #   scp -i /backup-config/id_ed25519 -o UserKnownHostsFile=/backup-config/known_hosts "$1" me@nas:meridian-backups/$2/
 # A file whose copy failed is tried again after the next backup; until then the healthcheck fails.
 # Without BACKUP_COPY_CMD nothing leaves the server: the healthcheck ignores an earlier failed
-# copy and says no copy is made, and the next backup records the off-site state as "off".
+# copy and says no copy is made, and a failure recorded before becomes "off" when --nightly
+# starts (every backup without the command records "off" too).
 #
 # Restore check: the first night of a month (UTC) whose backup succeeded also runs
 # restore-check.sh; one that failed is repeated every night until one passes, and a container
@@ -306,6 +307,9 @@ case "$mode" in
     done
     record started "nightly mode" || exit 1
     note_restore_check_since || { warn "could not record under $STATUS"; exit 1; }
+    # BACKUP_COPY_CMD was removed after a copy failed: the app, which reads only the status, must not
+    # go on reporting the failure until the next backup.
+    if [ -z "${BACKUP_COPY_CMD:-}" ] && [ -f "$STATUS/offsite" ] && [ "$(cut -d' ' -f2 < "$STATUS/offsite")" = "failed" ]; then offsite_copy; fi
     log "nightly mode: daily at ${hour}:00 UTC, keeping ${DAILY_KEEP} daily and ${MONTHLY_KEEP} monthly"
     while true; do
       now=$(now_epoch)

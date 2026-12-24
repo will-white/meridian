@@ -147,6 +147,7 @@ export function cashFlowChartOption(input: { dates: string[]; series: CashFlowCh
     yAxis: {
       type: "value",
       scale: true,
+      minInterval: 1,
       axisLabel: { color: theme.muted, formatter: (value: number) => axisMoney(value) },
       splitLine: { lineStyle: { color: theme.line } },
     },

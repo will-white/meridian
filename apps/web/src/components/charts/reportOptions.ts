@@ -68,7 +68,7 @@ function barsOption(input: { labels: string[]; series: Series[]; theme: ChartThe
       axisTick: { show: false },
       axisLabel: { color: theme.muted, hideOverlap: true },
     },
-    yAxis: { type: "value", axisLabel: { color: theme.muted, formatter: (value: number) => axisMoney(value) }, splitLine: { lineStyle: { color: theme.line } } },
+    yAxis: { type: "value", minInterval: 1, axisLabel: { color: theme.muted, formatter: (value: number) => axisMoney(value) }, splitLine: { lineStyle: { color: theme.line } } },
     series: series.map((s) =>
       s.line
         ? { name: s.name, type: "line" as const, data: s.cents.map(centsToDollars), symbolSize: 6, showSymbol: labels.length <= 24, lineStyle: { width: 3, color: s.color }, itemStyle: { color: s.color }, z: 3 }

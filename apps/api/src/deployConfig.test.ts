@@ -70,6 +70,8 @@ describe("deploy files: where the API listens and which proxy it trusts", () => 
     expect(worker["API_HOST"]).toBeUndefined();
     expect(worker["TRUST_PROXY"]).toBeUndefined();
     expect(repo("deploy/Caddyfile")).toMatch(/reverse_proxy web:3000/);
+    // The app sets the security headers (guardCoverage.test.ts); set here too, each would be sent twice (Phase 6 review, deploy-04).
+    expect(repo("deploy/Caddyfile")).not.toMatch(/^\s*(header|\S*(Strict-Transport-Security|X-Content-Type-Options|Referrer-Policy))\b/im);
   });
 
   it("the image sets API_HOST=0.0.0.0; .env.example leaves the API on loopback with no trusted proxy", () => {

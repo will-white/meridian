@@ -69,7 +69,10 @@ export async function buildApp({ db, config, logger, now, authNow, planner }: Bu
   app.decorate("planner", planner ?? defaultPlanner());
   registerErrorHandler(app);
 
+  // The only place these headers are set: the proxy adds none, so that each is sent once (deploy/Caddyfile).
   await app.register(helmet, {
+    strictTransportSecurity: { maxAge: 31_536_000, includeSubDomains: false },
+    referrerPolicy: { policy: "same-origin" },
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],

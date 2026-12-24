@@ -110,6 +110,12 @@ describe.skipIf(!TEST_DATABASE_URL)("the request guards cover every registered r
     expect(checked).toBeGreaterThan(150);
   });
 
+  it("sends the security headers itself, one value each: Caddy adds none (Phase 6 review, deploy-04)", async () => {
+    for (const url of ["/api/health", "/api/nope", "/"]) {
+      expect((await t.call({ method: "GET", url })).headers, url).toMatchObject({ "strict-transport-security": "max-age=31536000", "referrer-policy": "same-origin", "x-content-type-options": "nosniff" });
+    }
+  });
+
   it("sends Cache-Control: no-store with every answer under /api, and only there (Phase 6 decision 8)", async () => {
     const wrong: string[] = [];
     let answered = 0;

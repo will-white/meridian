@@ -43,7 +43,21 @@ export interface ApiOptions {
   signal?: AbortSignal;
   /** A request that only reads although it is not a GET (a preview's POST): it is repeated like one, and its errors say so. */
   read?: boolean;
+  /**
+   * Give the request up as a network failure after this long. A GET has `GET_TIMEOUT_MS` unless it
+   * says otherwise; a request with a body has none, because a change may still be at work.
+   */
+  timeoutMs?: number;
 }
+
+/**
+ * How long a GET may take. Where packets are dropped instead of refused, as for a home address on
+ * a foreign network, a browser waits over two minutes before it reports a failure.
+ */
+export const GET_TIMEOUT_MS = 30_000;
+
+/** `ApiError.code` of a request given up after its time limit; its status is `NETWORK_ERROR_STATUS`. */
+export const TIMEOUT_CODE = "timeout";
 
 /** Nothing can be answered for now: no connection, a proxy that could not reach the API, or an API without its database. */
 export function isUnreachable(error: unknown): boolean {
@@ -57,15 +71,36 @@ export function isTransient(error: unknown): boolean {
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
+  const limit = options.timeoutMs ?? (method === "GET" ? GET_TIMEOUT_MS : undefined);
+  if (limit === undefined) return send(path, options, method, options.signal ?? null, () => false);
+  // Both ends of the request, the caller's cancellation and the limit, in one signal (AbortSignal.any is missing in older Safari).
+  const controller = new AbortController();
+  let timedOut = false;
+  const cancel = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) cancel();
+  options.signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, limit);
+  try {
+    return await send<T>(path, options, method, controller.signal, () => timedOut);
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", cancel);
+  }
+}
+
+async function send<T>(path: string, options: ApiOptions, method: Method, signal: AbortSignal | null, timedOut: () => boolean): Promise<T> {
   const read = options.read ?? method === "GET";
-  const init: RequestInit = { method, credentials: "same-origin", signal: options.signal ?? null };
+  const init: RequestInit = { method, credentials: "same-origin", signal };
   if (options.body !== undefined) {
     init.headers = { "content-type": "application/json" };
     init.body = JSON.stringify(options.body);
   }
   // A cancelled request stays a cancellation, which TanStack Query tells apart from a failure.
-  const cancelled = (error: unknown) => options.signal?.aborted || (error instanceof DOMException && error.name === "AbortError");
-  const unreachable = () => new ApiError(NETWORK_ERROR_STATUS, read ? NETWORK_ERROR_MESSAGE : NETWORK_CHANGE_MESSAGE, "network");
+  const cancelled = (error: unknown) => !timedOut() && (signal?.aborted || (error instanceof DOMException && error.name === "AbortError"));
+  const unreachable = () => new ApiError(NETWORK_ERROR_STATUS, read ? NETWORK_ERROR_MESSAGE : NETWORK_CHANGE_MESSAGE, timedOut() ? TIMEOUT_CODE : "network");
   let res: Response;
   try {
     res = await fetch(`/api${path}`, init);

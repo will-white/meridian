@@ -194,6 +194,12 @@ decrypt_stream | psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "$staging
 if [ -n "$(problems)" ]; then
   tail -n 5 "$work/psql.out" >&2
   psql_admin -c "DROP DATABASE IF EXISTS \"$staging\"" > /dev/null 2>&1
+  # When psql stops early, gzip and openssl find the pipe closed and fail too. Step 1 read the file
+  # to its end, so Postgres's own first error is the cause, and the only one reported.
+  refused=$(grep -m 1 -E '(ERROR|FATAL|PANIC): ' "$work/psql.out" | sed -e 's/^.*\(ERROR\|FATAL\|PANIC\): */\1: /' | cut -c1-300)
+  if [ -n "$refused" ] && grep -q '^psql exited' "$work/errors"; then
+    die "the restore did not complete: Postgres stopped it with \"$refused\" (the backup file itself reads back to its end) - the new database was dropped and nothing else was changed"
+  fi
   die "the restore did not complete: $(problems)- the new database was dropped and nothing else was changed"
 fi
 contents=$(psql -X -Atq -F ' ' -d "$staging" -c "select

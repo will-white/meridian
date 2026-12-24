@@ -88,6 +88,7 @@ export function valueOverTimeOption(input: { dates: string[]; series: ValueSerie
     yAxis: {
       type: "value",
       scale: true,
+      minInterval: 1,
       axisLabel: { color: theme.muted, formatter: (value: number) => axisMoney(value) },
       splitLine: { lineStyle: { color: theme.line } },
     },

@@ -39,7 +39,7 @@ export function NetWorthReportPage() {
                   ...(r.changeCents === null ? [] : [{ label: "Change", value: money(r.changeCents), note: `since ${shortDate(first.date)}` }]),
                 ]}
               />
-              <EChart option={option} height={340} label="Net worth by month end, stacked by kind of account; the table below has the figures" />
+              {bands.length === 0 ? <Empty>No account has a balance in this period.</Empty> : <EChart option={option} height={340} label="Net worth by month end, stacked by kind of account; the table below has the figures" />}
               <div className="scroll">
                 <table className="table small report-table">
                   <thead>

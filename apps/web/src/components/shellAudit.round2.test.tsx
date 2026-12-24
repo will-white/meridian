@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthStatus, RecurringView } from "@meridian/shared";
 import { App } from "../App.js";
 import { api, ApiError, shouldRetry } from "../lib/api.js";
-import { AUTH_KEY, authStatusQuery } from "../lib/auth.js";
+import { AUTH_KEY, authStatusQuery, statusUnanswered } from "../lib/auth.js";
 import { createQueryClient } from "../lib/queryClient.js";
 import { ruleAccountOptions, ruleCategoryOptions } from "../lib/rulesForm.js";
 import { DrillPanel } from "./plan/DrillPanel.js";
@@ -227,6 +227,58 @@ describe("b8-web-layout-13, second round: every way a request can fail has a rea
       expect((await failure(response, { method: "POST", body: {}, read: true })).message).toMatch(/tries again on its own/);
       expect((await failure(response)).message).toMatch(/tries again on its own/);
     }
+  });
+
+  describe("a server that does not answer at all, as on a foreign network (Phase 6 review, deploy-01)", () => {
+    /** A connection that is never refused and never answered: it ends only when the request is given up. */
+    const silent = (_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", silent);
+    });
+    const settled = async (p: Promise<unknown>, ms: number) => {
+      let out: unknown = "waiting";
+      p.then((v) => (out = v), (e: unknown) => (out = e));
+      await vi.advanceTimersByTimeAsync(ms);
+      return out;
+    };
+
+    it("a read is given up as a network failure after its limit; a change is left to the browser", async () => {
+      expect(await settled(api("/x", { timeoutMs: 8_000 }), 7_900)).toBe("waiting");
+      expect(await settled(api("/x", { timeoutMs: 8_000 }), 8_000)).toMatchObject({ status: 0, code: "timeout", message: expect.stringContaining("Can't reach Meridian") });
+      expect(await settled(api("/x"), 30_000)).toMatchObject({ status: 0, code: "timeout" });
+      expect(await settled(api("/x", { method: "POST", body: {} }), 300_000)).toBe("waiting");
+      expect(await settled(api("/x", { method: "POST", body: {}, read: true }), 300_000)).toBe("waiting");
+    });
+
+    it("the limit covers the body too, and an answer in time leaves no timer behind", async () => {
+      vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => new Response(new ReadableStream({ start: (c) => init!.signal!.addEventListener("abort", () => c.error(init!.signal!.reason)) })));
+      expect(await settled(api("/x", { timeoutMs: 100 }), 100)).toMatchObject({ code: "timeout" });
+      vi.stubGlobal("fetch", async () => Response.json(1));
+      expect(await settled(api("/x"), 0)).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("a cancelled request is still a cancellation", async () => {
+      const c = new AbortController();
+      const p = settled(api("/x", { signal: c.signal }), 10);
+      c.abort();
+      expect(await p).toMatchObject({ name: "AbortError" });
+    });
+
+    it("the app says so after the first attempt, 8 seconds in, and not after three", async () => {
+      const qc = createQueryClient();
+      const o = new QueryObserver(qc, authStatusQuery());
+      const stop = o.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(7_900);
+      // What App asks before it shows the message (a page rendered without a browser has no attempt of its own to look at).
+      expect(statusUnanswered(o.getCurrentResult())).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(o.getCurrentResult().fetchStatus).toBe("fetching"); // the retries go on
+      expect(statusUnanswered(o.getCurrentResult())).toBe(true);
+      stop();
+      qc.clear();
+    });
   });
 
   it("requests are sent, and fail visibly, when the browser says it is offline", () => {

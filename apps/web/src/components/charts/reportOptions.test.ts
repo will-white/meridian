@@ -31,6 +31,14 @@ describe("bars", () => {
   });
 });
 
+describe("the axis of small amounts (Phase 6 review, REP-1)", () => {
+  it("has no step under a dollar, so that no label comes twice", () => {
+    // Without it a chart of 0 to 1 has ticks at 0, 0.2, 0.4, 0.6, 0.8 and 1: $0, $0, $0, $1, $1, $1.
+    const o = monthlyAmountOption({ months: ["2026-01"], cents: ["100"], name: "x", color: "#123456", theme }) as unknown as { yAxis: { minInterval: number } };
+    expect(o.yAxis.minInterval).toBe(1);
+  });
+});
+
 describe("net worth", () => {
   it("leaves out a band that is zero throughout and keeps the others' colours", () => {
     // Cash 100.00, retirement 300.00, credit -50.00: 350.00.

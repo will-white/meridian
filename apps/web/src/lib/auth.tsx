@@ -1,9 +1,11 @@
-import { useMutation, useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type { AuthStatus } from "@meridian/shared";
-import { api, ApiError, shouldRetry } from "./api.js";
+import { api, ApiError, shouldRetry, TIMEOUT_CODE } from "./api.js";
 import { isSignedOutError } from "./security.js";
 
 export const AUTH_KEY = ["auth", "status"] as const;
+/** The status is a small answer of a server in the house: later than this it is not coming. */
+export const STATUS_TIMEOUT_MS = 8_000;
 /** A message for the sign-in screen about why the browser is back there (e.g. too many wrong codes). */
 export const SIGN_IN_NOTICE_KEY = ["auth", "notice"] as const;
 
@@ -11,14 +13,23 @@ export const SIGN_IN_NOTICE_KEY = ["auth", "notice"] as const;
  * The auth status query. A failed refetch keeps the last status (TanStack Query keeps data on
  * error), so App keeps the signed-in shell on screen; a network error or a 5xx is retried like
  * any query, so one dropped request or a proxy restart does not leave the status in error
- * (audit b8-web-layout-01).
+ * (audit b8-web-layout-01). It is given up after a few seconds, because the first screen waits for it.
  */
 export function authStatusQuery() {
-  return { queryKey: AUTH_KEY, queryFn: () => api<AuthStatus>("/auth/status"), staleTime: 30_000, retry: shouldRetry };
+  return { queryKey: AUTH_KEY, queryFn: () => api<AuthStatus>("/auth/status", { timeoutMs: STATUS_TIMEOUT_MS }), staleTime: 30_000, retry: shouldRetry };
 }
 
 export function useAuthStatus() {
   return useQuery(authStatusQuery());
+}
+
+/**
+ * Whether a first load has waited long enough for the status to say that Meridian cannot be
+ * reached: every attempt failed, or one ran out of time (its two retries would hold the message
+ * back by twice as long again).
+ */
+export function statusUnanswered(result: Pick<UseQueryResult<AuthStatus, unknown>, "errorUpdateCount" | "failureReason">): boolean {
+  return result.errorUpdateCount > 0 || (result.failureReason instanceof ApiError && result.failureReason.code === TIMEOUT_CODE);
 }
 
 export function useAuthMutation<TBody>(path: string) {

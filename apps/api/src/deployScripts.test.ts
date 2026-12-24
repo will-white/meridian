@@ -537,6 +537,20 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(await userCount(source.databaseName)).toBe(1);
   });
 
+  it("a restore that Postgres refuses is reported with Postgres's own error, not as a damaged file (Phase 6 review, deploy-02)", () => {
+    const root = newDir("refused");
+    mkdirSync(path.join(root, "daily"), { recursive: true });
+    const file = path.join(root, "daily", "meridian-20261013T020000Z.sql.gz.enc");
+    // The second statement fails; over 64 KB after it, so that gzip and openssl find the pipe closed and fail too.
+    encrypt(`create table account (x int);\ncreate table account (x int);\n${"-- padding padding padding padding padding\n".repeat(20_000)}${MARKER}\n`, file);
+    const result = run(RESTORE_CHECK, [], baseEnv(root));
+    expect(result.status).toBe(1);
+    const status = readFileSync(path.join(root, "status", "restore-check"), "utf8");
+    expect(status).toContain('ERROR: relation "account" already exists');
+    expect(status).toMatch(/Postgres/);
+    expect(status).not.toMatch(/damaged|PASSPHRASE|gunzip|decrypt/);
+  });
+
   describe("the monthly restore check (Phase 6, I1)", () => {
     const DAY = 86_400;
     const epoch = (iso: string) => Date.parse(iso) / 1000;
@@ -647,6 +661,17 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
       expect(overdue.status).toBe(1);
       expect(overdue.stdout).toContain("no restore check has succeeded for over 40 days");
       expect(healthAt(root, day(41), { BACKUP_RESTORE_CHECK_MAX_AGE_DAYS: "45" }).status).toBe(0);
+    });
+
+    it("a container started without BACKUP_COPY_CMD forgets that a copy failed, before the next backup (Phase 6 review, deploy-03)", () => {
+      const root = newDir("offsite-removed");
+      putStatus(root, "offsite", epoch("2026-10-12T02:00:00Z"), "failed 2 file(s) not copied; BACKUP_COPY_CMD failed");
+      nightly(root, "2026-10-12T12:00:00Z", 1);
+      expect(statusOf(root, "offsite")).toMatch(/^\d+ off /);
+      // A state that is no failure is not rewritten.
+      putStatus(root, "offsite", 5, "ok");
+      nightly(root, "2026-10-12T13:00:00Z", 1);
+      expect(statusOf(root, "offsite")).toBe("5 ok");
     });
 
     it("the healthcheck fails on a failed check, on one too long ago, and on a status it cannot read", () => {
