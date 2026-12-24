@@ -3,6 +3,7 @@
  * Phase 1: SimpleFIN claim and sync jobs (every SYNC_INTERVAL_HOURS), rules re-runs.
  * Phases 2 and 3: recurring detection, the month close, price fetch and valuations.
  * Phase 4: retirement simulations (`retirement.simulate`, queued by the API only).
+ * Phase 5: studies of a retirement plan (`retirement.study`, likewise).
  */
 import { createDb, errorMessageOf, verifySecretsKey } from "@meridian/db";
 import { describeRetirementConfig, loadConfig, retirementConfigOf } from "./env.js";

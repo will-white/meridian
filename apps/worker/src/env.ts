@@ -143,11 +143,13 @@ export interface PriceConfig {
 export const RETIREMENT_DEFAULTS = {
   /** `RETIREMENT_RUN_MAX_MS`: a run is stopped after 15 minutes, below the runner's 30-minute stale sweep. */
   runMaxMs: 900_000,
+  /** `RETIREMENT_STUDY_MAX_MS`: the same for a study, all its runs together. */
+  studyMaxMs: 900_000,
   /** `RETIREMENT_KEEP_RUNS`: finished unpinned runs kept per scenario (decision 28). */
   keepRuns: 20,
 } as const;
 
-/** The longest run `RETIREMENT_RUN_MAX_MS` accepts: the runner's stale sweep requeues a job running 30 minutes. */
+/** The longest time `RETIREMENT_RUN_MAX_MS` and `RETIREMENT_STUDY_MAX_MS` accept: the runner's stale sweep requeues a job running 30 minutes. */
 export const RETIREMENT_RUN_MAX_MS_LIMIT = 1_800_000;
 /** The most finished runs per scenario `RETIREMENT_KEEP_RUNS` accepts. */
 export const RETIREMENT_KEEP_RUNS_LIMIT = 1000;
@@ -166,6 +168,7 @@ export interface RetirementConfig {
   /** The bundled thread entry; null when the simulations run inline. */
   threadEntry: URL | null;
   runMaxMs: number;
+  studyMaxMs: number;
   keepRuns: number;
 }
 
@@ -212,9 +215,10 @@ export function loadRetirementConfig(
   const entryExists = entry.protocol === "file:" && existsSync(fileURLToPath(entry));
   if (threads.threads > 0 && !entryExists) notes.push(`the simulation thread entry ${entry.href} does not exist (run from source); simulations run inline`);
   const runMaxMs = boundedInt("RETIREMENT_RUN_MAX_MS", env["RETIREMENT_RUN_MAX_MS"], 1000, RETIREMENT_RUN_MAX_MS_LIMIT, RETIREMENT_DEFAULTS.runMaxMs, notes);
+  const studyMaxMs = boundedInt("RETIREMENT_STUDY_MAX_MS", env["RETIREMENT_STUDY_MAX_MS"], 1000, RETIREMENT_RUN_MAX_MS_LIMIT, RETIREMENT_DEFAULTS.studyMaxMs, notes);
   const keepRuns = boundedInt("RETIREMENT_KEEP_RUNS", env["RETIREMENT_KEEP_RUNS"], 1, RETIREMENT_KEEP_RUNS_LIMIT, RETIREMENT_DEFAULTS.keepRuns, notes);
   const inline = threads.threads === 0 || !entryExists;
-  return { config: { threads: inline ? 0 : threads.threads, threadEntry: inline ? null : entry, runMaxMs, keepRuns }, notes };
+  return { config: { threads: inline ? 0 : threads.threads, threadEntry: inline ? null : entry, runMaxMs, studyMaxMs, keepRuns }, notes };
 }
 
 /** The resolved retirement settings of a config: a hand-built config without them runs inline with the defaults. */
@@ -225,6 +229,7 @@ export function retirementConfigOf(config: Pick<WorkerConfig, "retirement">): Re
     threads: threadEntry === null ? 0 : (r?.threads ?? 0),
     threadEntry,
     runMaxMs: r?.runMaxMs ?? RETIREMENT_DEFAULTS.runMaxMs,
+    studyMaxMs: r?.studyMaxMs ?? RETIREMENT_DEFAULTS.studyMaxMs,
     keepRuns: r?.keepRuns ?? RETIREMENT_DEFAULTS.keepRuns,
   };
 }
@@ -232,7 +237,7 @@ export function retirementConfigOf(config: Pick<WorkerConfig, "retirement">): Re
 /** The boot log's line on the simulations: which mode runs them, and their limits. */
 export function describeRetirementConfig(r: RetirementConfig): string {
   const mode = r.threads === 0 || r.threadEntry === null ? "run inline on the job's thread" : `run on ${r.threads} thread${r.threads === 1 ? "" : "s"} from ${r.threadEntry.href}`;
-  return `retirement simulations ${mode}, stop after ${r.runMaxMs} ms, keep ${r.keepRuns} finished runs per scenario`;
+  return `retirement simulations ${mode}, stop after ${r.runMaxMs} ms (a study after ${r.studyMaxMs} ms), keep ${r.keepRuns} finished runs per scenario`;
 }
 
 export interface WorkerConfig {
@@ -267,7 +272,8 @@ export interface WorkerConfig {
   /** `WORKER_HEARTBEAT_FILE`: touched after every pass over the queue, for the container's healthcheck (unset: none). */
   heartbeatFile?: string;
   /**
-   * Phase 4 simulations (`RETIREMENT_THREADS`, `RETIREMENT_RUN_MAX_MS`, `RETIREMENT_KEEP_RUNS`).
+   * Simulations and studies (`RETIREMENT_THREADS`, `RETIREMENT_RUN_MAX_MS`, `RETIREMENT_STUDY_MAX_MS`,
+   * `RETIREMENT_KEEP_RUNS`).
    * loadConfig always sets it; a hand-built config without it runs inline with the defaults (see
    * `retirementConfigOf`).
    */

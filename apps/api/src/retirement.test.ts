@@ -3,18 +3,8 @@ import { count, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance, LightMyRequestResponse, RouteOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { auditLog, failSimRun, job, planProfile, scenario, simRun, simRunPath, simRunSeries, computeBaseline } from "@meridian/db";
-import {
-  drainFakeRuns,
-  FAKE_REFUSED_SEED,
-  fakePlannerEngine,
-  RETIREMENT_SEED_NOW,
-  RETIREMENT_SEED_TODAY,
-  retirementFixtureDoc,
-  seedRetirementFixture,
-  type FakePlannerEngine,
-  type RetirementSeed,
-} from "@meridian/db/testing";
+import { auditLog, failSimRun, job, planProfile, scenario, simRun, simRunPath, simRunSeries, computeBaseline, planStudy } from "@meridian/db";
+import { drainFakeRuns, FAKE_REFUSED_SEED, fakePlannerEngine, RETIREMENT_SEED_NOW, RETIREMENT_SEED_TODAY, retirementFixtureDoc, seedRetirementFixture, type FakePlannerEngine, type RetirementSeed, fakeStudyResult, finishFakeStudy } from "@meridian/db/testing";
 import {
   DashboardView,
   defaultRunSettings,
@@ -29,12 +19,18 @@ import {
   SimRunDetail,
   type RetirementProfileDocInput,
   type RetirementRoute,
+  StudyDetail,
+  StudyListResponse,
+  StudyRequestResponse,
+  StudyView,
+  ComparisonResponse,
+  CompareRunsResponse,
 } from "@meridian/shared";
 import { createTestApp, fakePlanner, signInOwner, TEST_DATABASE_URL, viewerCookies, type CookieJar, type FakePlanner, type TestApp } from "./test/helpers.js";
 
 /**
  * The planner's API (docs/design/phase-4/inputs-and-data.md §7, cases 32 to 37; seams C42): the
- * route table, the viewer matrix over routes 1 to 24, the profile round trip, a run end to end,
+ * route table, the viewer matrix over routes 1 to 32, the profile round trip, a run end to end,
  * the error codes of the §4.8 table and the dashboard's card. On the planner fixture (§7.0,
  * `seedRetirementFixture`, the server clock at 2026-10-14) with the fake planner (`fakePlanner`:
  * packages/db's fake engine, whose runs `drainFakeRuns` completes as the ten-path result of §3.8).
@@ -88,7 +84,7 @@ async function putProfile(p: PlannerApp, doc: RetirementProfileDocInput = p.doc,
 
 async function tableCounts(p: PlannerApp): Promise<Record<string, number>> {
   const db = p.t.db.db;
-  const n = async (table: typeof planProfile | typeof scenario | typeof simRun | typeof simRunSeries | typeof simRunPath | typeof job | typeof auditLog) =>
+  const n = async (table: typeof planProfile | typeof scenario | typeof simRun | typeof simRunSeries | typeof simRunPath | typeof job | typeof auditLog | typeof planStudy) =>
     (await db.select({ n: count() }).from(table))[0]!.n;
   return {
     plan_profile: await n(planProfile),
@@ -98,6 +94,7 @@ async function tableCounts(p: PlannerApp): Promise<Record<string, number>> {
     sim_run_path: await n(simRunPath),
     job: await n(job),
     audit_log: await n(auditLog),
+    plan_study: await n(planStudy),
   };
 }
 
@@ -128,7 +125,7 @@ describe.skipIf(!TEST_DATABASE_URL)("case 32: the app builds with the planner's 
   const methodOf = (route: RouteOptions) => (Array.isArray(route.method) ? route.method.join(",") : route.method);
   const registered = (entry: RetirementRoute) => routes.filter((r) => r.url === `${R}${entry.path}` && methodOf(r) === entry.method);
 
-  it("each of the 24 routes is registered once, with the contract's schemas, and nothing else under the prefix", () => {
+  it("each of the 32 routes is registered once, with the contract's schemas, and nothing else under the prefix", () => {
     for (const entry of RETIREMENT_ROUTES) {
       const found = registered(entry);
       expect(found, `${entry.n} ${entry.method} ${entry.path}`).toHaveLength(1);
@@ -151,12 +148,13 @@ describe.skipIf(!TEST_DATABASE_URL)("case 32: the app builds with the planner's 
   });
 });
 
-describe.skipIf(!TEST_DATABASE_URL)("case 33: the viewer matrix over routes 1 to 24", () => {
+describe.skipIf(!TEST_DATABASE_URL)("case 33: the viewer matrix over routes 1 to 32", () => {
   let p: PlannerApp;
   let viewer: CookieJar;
   let base: string;
   let second: string;
   let runId: string;
+  let studyId: string;
   let auditId: string;
 
   beforeAll(async () => {
@@ -166,6 +164,8 @@ describe.skipIf(!TEST_DATABASE_URL)("case 33: the viewer matrix over routes 1 to
     second = parsed(ScenarioView, await p.t.call({ method: "POST", url: `${R}/scenarios`, payload: { name: "Second" } })).id;
     runId = parsed(RunRequestResponse, await p.t.call({ method: "POST", url: `${R}/scenarios/${base}/runs`, payload: {} })).run.id;
     expect(await drainFakeRuns(p.t.db.db)).toEqual([{ runId, outcome: "done" }]);
+    studyId = parsed(StudyRequestResponse, await p.t.call({ method: "POST", url: `${R}/scenarios/${base}/studies`, payload: { kind: "claiming", params: {} } })).study.id;
+    expect(await finishFakeStudy(p.t.db.db, studyId, fakeStudyResult("claiming"))).toBe(true);
     const [row] = await p.t.db.db.select({ id: auditLog.id }).from(auditLog).where(eq(auditLog.entity, "scenario")).limit(1);
     auditId = row!.id;
     viewer = await viewerCookies(p.t);
@@ -201,9 +201,17 @@ describe.skipIf(!TEST_DATABASE_URL)("case 33: the viewer matrix over routes 1 to
       { n: 22, method: "GET", url: `${R}/rules` },
       { n: 23, method: "POST", url: `${R}/tax-preview`, payload: TAX_PREVIEW },
       { n: 24, method: "POST", url: `${R}/social-security-preview`, payload: SS_PREVIEW },
+      { n: 25, method: "POST", url: `${R}/scenarios/${base}/studies`, payload: { kind: "sensitivity", params: {} } },
+      { n: 26, method: "GET", url: `${R}/studies?scenarioId=${base}&kind=claiming&limit=5` },
+      { n: 27, method: "GET", url: `${R}/studies/${studyId}` },
+      { n: 28, method: "POST", url: `${R}/studies/${studyId}/cancel` },
+      { n: 29, method: "DELETE", url: `${R}/studies/${studyId}` },
+      { n: 30, method: "POST", url: `${R}/studies/${studyId}/apply`, payload: { candidateKey: "late", name: "Claim late" } },
+      { n: 31, method: "GET", url: `${R}/compare?scenarios=${base},${second}` },
+      { n: 32, method: "POST", url: `${R}/compare/runs`, payload: { scenarioIds: [base, second] } },
     ] as const;
 
-  it("a viewer gets 200 on routes 1, 2, 5, 7, 9, 13, 15 to 18 and 22 to 24, each answer its contract, and 403 viewer on the rest; nothing is written", async () => {
+  it("a viewer gets 200 on routes 1, 2, 5, 7, 9, 13, 15 to 18, 22 to 24, 26, 27 and 31, each answer its contract, and 403 viewer on the rest; nothing is written", async () => {
     const before = await tableCounts(p);
     const [profileBefore] = await p.t.db.db.select().from(planProfile);
     const open: number[] = [];
@@ -219,8 +227,8 @@ describe.skipIf(!TEST_DATABASE_URL)("case 33: the viewer matrix over routes 1 to
         refused.push(request.n);
       }
     }
-    expect(open).toEqual([1, 2, 5, 7, 9, 13, 15, 16, 17, 18, 22, 23, 24]);
-    expect(refused).toEqual([3, 4, 6, 8, 10, 11, 12, 14, 19, 20, 21]);
+    expect(open).toEqual([1, 2, 5, 7, 9, 13, 15, 16, 17, 18, 22, 23, 24, 26, 27, 31]);
+    expect(refused).toEqual([3, 4, 6, 8, 10, 11, 12, 14, 19, 20, 21, 25, 28, 29, 30, 32]);
     // The matrix is the contract's roles.
     expect(refused).toEqual(RETIREMENT_ROUTES.filter((r) => r.role === "owner").map((r) => r.n));
     // A re-simulated percentile writes nothing either.
@@ -606,5 +614,64 @@ describe.skipIf(!TEST_DATABASE_URL)("the real planner on the fixture (app.planne
     // One path of it through the planner's simulatePath, on this thread (G11): the fixture's 47 years.
     const path = t.app.planner.simulatePath(input, 0);
     expect(path.table.rows).toHaveLength(47);
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)("studies and comparison over HTTP (Phase 5 optimizers.md §8, routes 25 to 32)", () => {
+  let p: PlannerApp;
+  let base: string;
+  beforeAll(async () => {
+    p = await plannerApp();
+    base = (await putProfile(p)).defaultScenarioId!;
+  });
+  afterAll(async () => {
+    await p?.t.cleanup();
+  });
+  const post = (path: string, payload?: Record<string, unknown>) => p.t.call({ method: "POST", url: `${R}${path}`, ...(payload && { payload }) });
+  const get = (path: string) => p.t.call({ method: "GET", url: `${R}${path}` });
+
+  it("asked, reused, refused, cancelled, finished, read, saved as a scenario and deleted", async () => {
+    const question = { kind: "claiming", params: { objective: "success" } };
+    const asked = await post(`/scenarios/${base}/studies`, question);
+    expect(asked.statusCode, asked.body).toBe(202);
+    const first = parsed(StudyRequestResponse, asked).study.id;
+    const again = await post(`/scenarios/${base}/studies`, question);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ reused: true, study: { id: first } });
+    expectError(await post(`/scenarios/${base}/studies`, { kind: "sensitivity", params: {} }), 409, "study_in_progress");
+    expectError(await p.t.call({ method: "DELETE", url: `${R}/studies/${first}` }), 409, "study_active");
+    expectError(await post(`/studies/${first}/apply`, { candidateKey: "late", name: "Late" }), 409, "study_not_done");
+    expect(parsed(StudyView, await post(`/studies/${first}/cancel`)).status).toBe("cancelled");
+    expectError(await post(`/studies/${first}/cancel`), 409, "study_not_active");
+    // Its job stays queued; the worker would claim it and skip.
+    await p.t.db.db.delete(job);
+
+    const id = parsed(StudyRequestResponse, await post(`/scenarios/${base}/studies`, question)).study.id;
+    expect(await finishFakeStudy(p.t.db.db, id, fakeStudyResult("claiming"), { engineVersion: p.planner.env.engineVersion })).toBe(true);
+    expect(parsed(StudyDetail, await get(`/studies/${id}`))).toMatchObject({ status: "done", current: true, verdict: "beats_naive", result: { winnerKey: "late" } });
+    const { items } = parsed(StudyListResponse, await get(`/studies?scenarioId=${base}`));
+    expect(items.map((i) => i.id)).toEqual([id, first]);
+    expect(items[0]).not.toHaveProperty("result");
+    expect(parsed(StudyListResponse, await get("/studies?kind=sensitivity")).items).toEqual([]);
+
+    expectError(await post(`/studies/${id}/apply`, { candidateKey: "refused", name: "Late" }), 409, "candidate_not_scored");
+    const saved = await post(`/studies/${id}/apply`, { candidateKey: "late", name: "Late" });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(parsed(ScenarioView, saved)).toMatchObject({ name: "Late", revision: 1 });
+    expect((await p.t.call({ method: "DELETE", url: `${R}/studies/${id}` })).json()).toEqual({ ok: true });
+    expectError(await get(`/studies/${id}`), 404, "not_found");
+  });
+
+  it("two scenarios run together and compared; a list of one, or of the same twice, is refused", async () => {
+    const other = parsed(ScenarioView, await post("/scenarios", { name: "Other" })).id;
+    const runs = await post("/compare/runs", { scenarioIds: [base, other] });
+    expect(runs.statusCode, runs.body).toBe(202);
+    expect(parsed(CompareRunsResponse, runs)).toMatchObject({ runs: [{ scenarioId: base, status: "queued" }, { scenarioId: other, status: "queued" }], warnings: [] });
+    expect((await drainFakeRuns(p.t.db.db)).map((r) => r.outcome)).toEqual(["done", "done"]);
+    const compared = parsed(ComparisonResponse, await get(`/compare?scenarios=${base},${other}`));
+    expect(compared.pairing).toEqual({ paired: true, reasons: [] });
+    expect(compared.pairs).toHaveLength(1);
+    expect((await get(`/compare?scenarios=${base}`)).statusCode).toBe(400);
+    expectError(await get(`/compare?scenarios=${base},${base}`), 400, "validation");
   });
 });

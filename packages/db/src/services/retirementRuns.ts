@@ -27,7 +27,7 @@ import {
   type SimRunView,
 } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
-import { job, simRun, simRunPath, simRunSeries } from "../schema/index.js";
+import { job, planStudy, simRun, simRunPath, simRunSeries } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { enqueueJob, STALE_JOB_MESSAGE, type StaleJobsOutcome } from "./jobs.js";
 import { decodeCursor, encodeCursor } from "./queryText.js";
@@ -430,25 +430,27 @@ export async function releaseSimRun(db: DbOrTx, runId: string, options: { keep?:
 }
 
 /**
- * Simulation jobs whose worker died (review p4core-02). A live job writes its run's progress every
+ * Simulation and study jobs whose worker died (review p4core-02). A live job writes its progress every
  * second, so 120 seconds of silence (`RUN_STALL_SECONDS`, on the database clock) says so long before
  * `requeueStaleJobs`' 30 minutes. The crash counts as an attempt: a job with one left is due at
- * once (two attempts in all, so it cannot loop), any other fails, and `failOrphanedSimRuns` then
- * finishes its run.
+ * once (two attempts in all, so it cannot loop), any other fails, and `failOrphanedSimRuns` or
+ * `failOrphanedStudies` then finishes its run or study.
  */
 export async function requeueStalledSimJobs(db: DbOrTx): Promise<StaleJobsOutcome> {
   const silent = sql.raw(`interval '${RUN_STALL_SECONDS} seconds'`);
+  const silentWork = (work: typeof simRun | typeof planStudy) =>
+    and(inArray(work.status, ACTIVE), sql`(${work.progressAt} is null or ${work.progressAt} < now() - ${silent})`);
   const stalled = await db
     .select({ id: job.id, attempts: job.attempts, maxAttempts: job.maxAttempts, lockedBy: job.lockedBy })
     .from(job)
-    .innerJoin(simRun, eq(simRun.jobId, job.id))
+    .leftJoin(simRun, eq(simRun.jobId, job.id))
+    .leftJoin(planStudy, eq(planStudy.jobId, job.id))
     .where(
       and(
-        eq(job.type, "retirement.simulate"),
+        inArray(job.type, ["retirement.simulate", "retirement.study"]),
         eq(job.status, "running"),
         sql`${job.startedAt} < now() - ${silent}`,
-        inArray(simRun.status, ACTIVE),
-        sql`(${simRun.progressAt} is null or ${simRun.progressAt} < now() - ${silent})`,
+        or(silentWork(simRun), silentWork(planStudy)),
       ),
     );
   const outcome: StaleJobsOutcome = { requeued: 0, failed: 0 };

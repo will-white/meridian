@@ -9,6 +9,7 @@ import { runRecurringDetectJob } from "./recurringDetect.js";
 import { runReprocessHoldingsJob } from "./reprocessHoldings.js";
 import { runReprocessTransactionsJob } from "./reprocessTransactions.js";
 import { runRetirementSimulateJob } from "./retirementSimulate.js";
+import { runRetirementStudyJob } from "./retirementStudy.js";
 import { runSyncJob } from "./sync.js";
 
 export async function dispatchJob(ctx: JobContext, job: JobRow): Promise<unknown> {
@@ -36,6 +37,8 @@ export async function dispatchJob(ctx: JobContext, job: JobRow): Promise<unknown
       return runInvestmentIncomeFeedJob(ctx, job);
     case "retirement.simulate":
       return runRetirementSimulateJob(ctx, job);
+    case "retirement.study":
+      return runRetirementStudyJob(ctx, job);
     default:
       throw new Error(`unknown job type ${String(job.type)}`);
   }
@@ -50,4 +53,5 @@ export {
   runReprocessHoldingsJob,
   runReprocessTransactionsJob,
   runRetirementSimulateJob,
+  runRetirementStudyJob,
 };

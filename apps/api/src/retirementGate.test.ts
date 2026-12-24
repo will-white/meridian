@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { auditLog, job, MAX_YEAR_TABLE_BYTES, planProfile, scenario, simRun, simRunPath, simRunSeries, type Db } from "@meridian/db";
+import { auditLog, job, MAX_YEAR_TABLE_BYTES, planProfile, scenario, simRun, simRunPath, simRunSeries, type Db, planStudy } from "@meridian/db";
 import { RETIREMENT_SEED_NOW, retirementFixtureDoc, seedRetirementFixture, type RetirementSeed } from "@meridian/db/testing";
 import { DATA_VERSION, ENGINE_VERSION, simulatePath } from "@meridian/retirement";
 import { runSimulation, type SimOutput } from "@meridian/retirement/node";
@@ -292,6 +292,11 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 4 gate: the household's plan through 
       19: undefined,
       20: { pinned: true },
       21: undefined,
+      25: { kind: "claiming", params: {} },
+      28: undefined,
+      29: undefined,
+      30: { candidateKey: "answer", name: "By a viewer" },
+      32: { scenarioIds: [baseId, earlyId] },
     };
     const state = async () => ({
       profile: await db.select().from(planProfile),
@@ -300,6 +305,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 4 gate: the household's plan through 
       paths: await db.$count(simRunPath),
       series: await db.$count(simRunSeries),
       jobs: await db.$count(job),
+      studies: await db.$count(planStudy),
       audit: await db.$count(auditLog),
     });
     const before = await state();

@@ -110,9 +110,10 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 | --- | --- | --- |
 | `RETIREMENT_THREADS` | `auto` | Threads for one run. `auto` is one less than the processors, at most 8. A number from 1 to 64 is used as given; `inline` uses the job's own thread. Results do not depend on it. |
 | `RETIREMENT_RUN_MAX_MS` | `900000` | A run is stopped after this many milliseconds (15 minutes); at most 1800000. |
+| `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
 
-Other jobs, such as a bank sync, wait while a run goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB.
+Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB.
 
 ## Commands
 

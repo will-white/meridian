@@ -109,6 +109,18 @@ function pairingReasons(first: ComparedRun, other: ComparedRun, scenarioId: stri
   return out;
 }
 
+/**
+ * What in the run settings keeps two plans about to run from being compared path by path. The path
+ * count counts only where the settings decide it (the historical model runs every start year).
+ */
+export function settingsPairingReasons(first: RunSettings, other: RunSettings, scenarioId: string): PairingReason[] {
+  const out: PairingReason[] = [];
+  if (first.seed !== other.seed) out.push({ code: "seed_differs", scenarioId, first: String(first.seed), other: String(other.seed) });
+  if (!jsonEqual(first.returnModel, other.returnModel)) out.push({ code: "return_model_differs", scenarioId, first: first.returnModel.kind, other: other.returnModel.kind });
+  else if (first.returnModel.kind !== "historical" && first.paths !== other.paths) out.push({ code: "paths_differ", scenarioId, first: String(first.paths), other: String(other.paths) });
+  return out;
+}
+
 /** True when a run's futures are drawn at random: a sampled market, or lifetimes from a mortality table. */
 export function isSampledPlan(input: SimInput): boolean {
   const { kind } = input.settings.returnModel;

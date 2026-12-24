@@ -7,9 +7,10 @@ import {
   conservativePresetParams,
   customParams,
   historicalPresetParams,
+  realPlannerEnv,
 } from "@meridian/retirement";
 import { defaultRunSettings, ParametricParams, RetirementMeta, STORED_PERCENTILES } from "@meridian/shared";
-import { createPlanner, PRESET_LABELS, realPlannerEnv, returnModelsMeta } from "./planner.js";
+import { createPlanner, PRESET_LABELS, returnModelsMeta } from "./planner.js";
 import { toRetirementMeta } from "./views/retirement.js";
 
 /**
