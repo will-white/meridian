@@ -1,6 +1,6 @@
 # Phase 5 gate: retirement planner v2
 
-Spec, "Build phases", item 5: "optimizer results are reproducible under a fixed seed and beat the naive strategy on the test scenarios (or explain why not)." Checked on 2026-12-24 at engine 2.0.1 and data 2026.12.0, after the review and its fixes.
+Spec, "Build phases", item 5: "optimizer results are reproducible under a fixed seed and beat the naive strategy on the test scenarios (or explain why not)." Checked on 2026-12-24 at engine 2.0.2 and data 2026.12.0, after the review, the last check before the handover, and the fixes of both.
 
 **Result.** Met on the four synthetic households of the plan. Every study gave the same document twice, and on every household the study's choice beat the naive one, also on 10,000 futures the search had not used. Because nothing lost, the "explain why not" half was run separately, on a plan that already has the best claiming ages.
 
@@ -21,7 +21,7 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 | 5 | Solvers | The safe spending and the retirement ages meet the target, and one step further does not, by plain runs of the engine |
 | 6 | Applied means the same | Each choice was saved as a scenario and run: the same number of funded futures and the same percentiles as in the study |
 | 7 | Independent calculator | R5, with IRMAA, the marketplace credit and Colorado's tax, agrees with a calculator written separately, within a cent in every cell (`packages/retirement/src/reference.test.ts`). R1 to R4 and the engine's stored digests did not change |
-| 8 | Hand cases | `packages/retirement/src/gate.test.ts` runs O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 (and K7 to K9 and H2 of the fix round) and holds them to the designs' figures |
+| 8 | Hand cases | `packages/retirement/src/gate.test.ts` runs O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 (and K7 to K9 and H2 of the fix round, K10 and K11 of the last check) and holds them to the designs' figures |
 | 9 | Review and fixes | Two reviews by agents who built none of it: nine findings, all fixed, then every suite and this gate again (`docs/phase-5-plan.md` §7, last section) |
 
 ## The households
@@ -48,7 +48,7 @@ No household, threshold or number of futures was changed after a result was seen
 | G1 Roth conversions | none | 75% of the room under the 24% bracket, below the first IRMAA tier | beats naive | $1,316,198 ± 11,388; median 1,016,090; better in 99.9% | 10,000 and 10,000 |
 | G1, seed 12345 | none | the same | beats naive | $1,307,338 ± 11,363; median 1,003,360 | 9,999 and 9,999 |
 | G1m Roth conversions | none | all the room below the first IRMAA tier | beats naive | $955,851 ± 9,149; median 712,296; better in 96.3% | 10,000 and 10,000 |
-| G2 withdrawal order | taxable first | fill the 12% bracket from the IRA first | beats naive | $30,599 ± 334; median 22,016; better in 88.7% | 9,948 and 9,960 (12 won, 0 lost) |
+| G2 withdrawal order | taxable first | fill the 12% bracket from the IRA first | beats naive | $30,929 ± 337; median 22,319; better in 88.7% | 9,948 and 9,960 (12 won, 0 lost) |
 | G3 claiming ages | 62 and 62 | 69 and 62 | beats naive | 425 more futures funded (452 won, 27 lost) | 8,568 and 8,993 |
 | G3, seed 12345 | 62 and 62 | 70 and 62 | beats naive | 432 more futures funded (474 won, 42 lost) | 8,550 and 8,982 |
 | G3 Roth conversions | none | $34,000 a year | beats naive | $154,474 ± 2,998; median 71,008 | 8,568 and 8,561 (31 won, 38 lost: chance) |
@@ -58,8 +58,9 @@ Notes to the table:
 
 - **G1.** The choice wins at any rate the heirs might pay. Nothing else in its list is level with it. Of the 31 level amounts, $120,000 a year is best and gains $1,260,317 on 2,000 futures. The study's choice gains $1,347,495 there, $87,177 more (± 2,080).
 - **G1m.** The marketplace credit changes both the choice and the gain. The same fill to age 77, and filling the 12% bracket within the credit's limit, are within chance of the winner; of equals the study takes the first in its list. The charges do not eat the gain here, so that reason does not appear.
-- **G1m's choice moved with engine 2.0.1.** Before, it was the 12% bracket within the credit's limit, to age 77. The study refines the two best rules of a first look at 2,000 futures; the second place there was within chance and changed hands, so that variant was not tried this time. Under the old engine it had gained $970,097 on the search's 10,000 futures; the present choice gains $961,113. The refinement can miss about 1% of the gain in this way.
-- **G2.** The gain holds while heirs pay less than 42.4%.
+- **G1m's choice moved with engine 2.0.1.** Before, it was the 12% bracket within the credit's limit, to age 77. The study refines the two best rules of a first look at 2,000 futures; the second place there was within chance and changed hands, so that variant was not tried this time. Under the old engine it had gained $970,097 on the search's 10,000 futures; the present choice gains $961,108. The refinement can miss about 1% of the gain in this way.
+- **What engine 2.0.2 moved.** Three digests: both withdrawal-order studies, whose bracket orders now end at the bracket's top, and G1m, where the poverty line is a step of the withdrawal search. Every choice and verdict is the same. Of the figures in this document only G2's gain (from $30,599) with its median, the rate up to which it holds (from 42.4%) and G1m's gain on the search futures (from $961,113) changed.
+- **G2.** The gain holds while heirs pay less than 42.3%.
 - **G3 claiming.** The gain is in futures funded. On average this household leaves $29,460 *less* after tax by waiting, because it draws on savings until the benefits start. Ages from 69 and 62 to 70 and 66 are within chance of each other, so the two seeds do not disagree.
 - **G3 Roth conversions.** Filling the 12% bracket or more, and every fill up to an IRMAA tier, leaves distinguishably more futures without enough, so the study refuses them. What it recommends does not. Filling the 10% bracket gains almost as much ($155,426 against $157,982 on the search futures) and funds 65 more futures there; the study ranks by money, and says how both counts stand.
 - **G1 withdrawal order,** beside the design's table: taking from all accounts in proportion beats taxable first by $14,041 ± 1,010 on fresh futures, while each of the four bracket orders trails it.
@@ -96,7 +97,7 @@ Without `GATE=full`, as in `pnpm test:db`, only G2 and G4 run and the others are
 
 ## Measurements
 
-A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed.
+A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed. (At engine 2.0.1; at 2.0.2, on a busier machine, it took 15 minutes 27 seconds.)
 
 | Study | Seconds, 3 threads | Seconds, none | Futures scored in the search |
 | --- | --- | --- | --- |

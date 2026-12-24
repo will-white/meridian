@@ -105,8 +105,10 @@ export const CH = {
    */
   STATE_SS_ROOM: 17,
   STATE_ADDBACK_ROOM: 18,
-  /** 19 to 23 reserved. */
-  RESERVED0: 19,
+  /** Annual MAGI above the poverty guideline, negative below it, where the credit is lost; `CLIFF_NONE` in a year without cover. */
+  POVERTY_ROOM: 19,
+  /** 20 to 23 reserved. */
+  RESERVED0: 20,
 } as const;
 export const CH_REC = 24;
 

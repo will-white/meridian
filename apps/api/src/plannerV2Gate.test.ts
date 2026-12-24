@@ -197,13 +197,13 @@ const figures: Record<string, unknown> = {};
  * say in docs/phase-5-gate.md what moved and why, and write them here. Under the same versions a
  * changed digest is a defect.
  */
-const PINNED_UNDER = { engine: "2.0.1", data: "2026.12.0" };
+const PINNED_UNDER = { engine: "2.0.2", data: "2026.12.0" };
 const PINNED: Record<string, [digest: string, choice: string]> = {
   "G1 roth": ["5a86f77f", "fill:b3:t0:s7500"],
   "G1 roth, seed 12345": ["81de440c", "fill:b3:t0:s7500"],
-  "G1 order": ["5bd0ea54", "order:proportional"],
-  "G1m roth": ["c35b80e9", "fill:t0"],
-  "G2 order": ["f056fa90", "order:bracket_fill:1"],
+  "G1 order": ["ece9f8f3", "order:proportional"],
+  "G1m roth": ["0f97dd55", "fill:t0"],
+  "G2 order": ["e85469f8", "order:bracket_fill:1"],
   "G3 claiming": ["d2dff9a5", "claim:p1-69-0:p2-62-0"],
   "G3 claiming, seed 12345": ["8bf9d464", "claim:p1-70-0:p2-62-0"],
   "G3 claiming, asked again": ["beffe2d9", "claim:p1-69-0:p2-62-0"],
