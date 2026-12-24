@@ -468,6 +468,11 @@ export function solverCurveOption({ points, targetPct, axis, answer, plan, band,
   const upright = (x: number, line: { color: string; type: "solid" | "dashed" }) => ({ xAxis: at(x), label: { show: false }, lineStyle: { ...line, width: 1.5 } });
   const inside = points.map((p) => p.x).concat(answer ?? [], plan ?? [], band ?? []);
   const pad = Math.max(1, (Math.max(...inside) - Math.min(...inside)) * 0.04);
+  // The target is always in view, on round percentages.
+  const heights = points.flatMap((p) => [p.successPct, ...(p.ci ?? [])]).concat(targetPct);
+  const [low, high] = [Math.min(...heights), Math.max(...heights)];
+  const step = high - low <= 5 ? 1 : high - low <= 12 ? 2 : 5;
+  const [floor, ceiling] = [Math.floor(low / step) * step, Math.min(100, Math.ceil(high / step) * step)];
   const ends = points.every((p) => p.ci !== undefined) ? ([0, 1] as const) : [];
   return {
     animation: false,
@@ -488,7 +493,7 @@ export function solverCurveOption({ points, targetPct, axis, answer, plan, band,
       axis === "dollars"
         ? { type: "value", min: Math.max(0, Math.min(...inside) - pad), max: Math.max(...inside) + pad, axisLine: { lineStyle: { color: theme.line } }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: theme.muted, showMinLabel: false, showMaxLabel: false, hideOverlap: true, formatter: (v: number) => axisMoney(v) } }
         : { type: "category", data: points.map((p) => chartText(p.label)), axisLine: { lineStyle: { color: theme.line } }, axisTick: { show: false }, axisLabel: { color: theme.muted, hideOverlap: true } },
-    yAxis: percentAxis(theme),
+    yAxis: { ...percentAxis(theme), min: floor, max: ceiling },
     series: [
       ...ends.map((end) => ({
         name: end === 0 ? "low" : "high",

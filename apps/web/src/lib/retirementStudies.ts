@@ -18,7 +18,7 @@ import type {
   StudyStage,
   StudyView,
 } from "@meridian/shared";
-import { roundDivHalfAway } from "@meridian/shared";
+import { roundDivHalfAway, SAFE_SPENDING_KEY } from "@meridian/shared";
 import { shortDate } from "./format.js";
 import type { ChangeNames } from "./retirement.js";
 import { conversionText, orderName, type SettingNames } from "./retirementChoices.js";
@@ -104,6 +104,9 @@ type Ages = Extract<CandidateLabel, { type: "claiming" }>["ages"];
 const claimAges = (ages: Ages, names: StudyNames): string =>
   names.people === undefined && ages.length === 1 ? claimAgeText(ages[0]!) : ages.map((a) => `${personName(a.personId, names)} at ${claimAgeText(a)}`).join(", ");
 
+/** "$63,000 a year": a yearly amount in whole dollars needs no cents. */
+const wholeAmounts = (text: string) => text.replace(/\.00(?= a year)/, "");
+
 /** A choice as a table names it. */
 export function choiceText(label: CandidateLabel, names: StudyNames = {}): string {
   switch (label.type) {
@@ -114,7 +117,7 @@ export function choiceText(label: CandidateLabel, names: StudyNames = {}): strin
     case "schedule":
       return "Conversions as listed in the plan";
     case "conversions":
-      return conversionText(label.rule, names.setting);
+      return wholeAmounts(conversionText(label.rule, names.setting));
     case "claiming":
       if (label.ages.length === 0) return "Ages as they are";
       return names.people === undefined && label.ages.length === 1 ? `At ${claimAges(label.ages, names)}` : claimAges(label.ages, names);
@@ -131,7 +134,7 @@ export function doingText(label: CandidateLabel, names: StudyNames = {}): string
     case "schedule":
       return "converting as listed in the plan";
     case "conversions": {
-      const text = conversionText(label.rule, names.setting);
+      const text = wholeAmounts(conversionText(label.rule, names.setting));
       return text.replace(/^Fill /, "filling ").replace(/^Convert /, "converting ");
     }
     case "claiming":
@@ -555,8 +558,11 @@ export interface SaveOption {
   label: string;
 }
 
-/** The key of a safe-spending answer, which has no list of candidates. */
-const SAFE_SPENDING_KEY = "answer";
+/** The other choice the reasons speak of when the naive plan stands: the taxes and the save form name the same one. */
+export function closestKey(r: StudyResult): string | undefined {
+  if (r.winnerKey !== r.naiveKey) return undefined;
+  return r.reasons.map((x) => x.data?.["key"]).find((k): k is string => typeof k === "string" && k !== r.naiveKey && candidateOf(r, k)?.status === "scored");
+}
 
 /** What route 30 can save: each scored choice that is not the plan as it stands, the recommended one first. */
 export function saveOptions(r: StudyResult, names: StudyNames = {}): SaveOption[] {
@@ -566,12 +572,13 @@ export function saveOptions(r: StudyResult, names: StudyNames = {}): SaveOption[
     return [...scored.filter((o) => o.key === answerKey), ...scored.filter((o) => o.key !== answerKey)].map((o) => ({ key: o.key, label: o.now ? "Retire now" : `Retire${names.people === undefined ? "" : " with"} ${agesText(o, names).replace(/^At /, "at ").replace(/, /g, " and ")}` }));
   }
   if (r.answer?.kind === "safe_spending") {
-    const { annualCents, planAnnualCents } = r.answer;
-    return annualCents === undefined || annualCents === planAnnualCents ? [] : [{ key: SAFE_SPENDING_KEY, label: `Spend ${wholeDollars(annualCents)} a year` }];
+    const { annualCents, essentialAnnualCents, planAnnualCents } = r.answer;
+    return annualCents === undefined || essentialAnnualCents === undefined || annualCents === planAnnualCents ? [] : [{ key: SAFE_SPENDING_KEY, label: `Spend ${wholeDollars(annualCents)} a year` }];
   }
   if (r.answer?.kind === "sensitivity") return [];
   const scored = r.candidates.filter((c) => c.status === "scored" && c.key !== r.currentKey);
-  return [...scored.filter((c) => c.key === r.winnerKey), ...scored.filter((c) => c.key !== r.winnerKey)].map((c) => ({ key: c.key, label: choiceText(c.label, names) }));
+  const first = scored.some((c) => c.key === r.winnerKey) ? r.winnerKey : closestKey(r);
+  return [...scored.filter((c) => c.key === first), ...scored.filter((c) => c.key !== first)].map((c) => ({ key: c.key, label: choiceText(c.label, names) }));
 }
 
 const NAME_MAX = 80;

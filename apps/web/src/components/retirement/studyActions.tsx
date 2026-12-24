@@ -104,7 +104,7 @@ export function SaveAsScenario({ study, result, names }: { study: StudyDetail; r
       </form>
       {stale ? (
         <div className="notice ret-warn row wrap" role="alert">
-          <span>{study.scenarioName} was changed since this study, so the choice may no longer be the best one for it.</span>
+          <span>{study.scenarioName} or your profile was changed since this study, so the choice may no longer be the best one for it.</span>
           <button type="button" className="secondary" disabled={apply.isPending} onClick={() => apply.mutate(true)}>
             Save it anyway
           </button>

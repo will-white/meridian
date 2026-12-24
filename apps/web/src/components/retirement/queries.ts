@@ -1,7 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type {
   AuditList,
-  BaselineChange,
   BaselinePreviewResponse,
   ComparisonResponse,
   ProfileResponse,
@@ -15,8 +14,9 @@ import type {
   SimRunDetail,
   SimRunView,
   StudyDetail,
+  StudyListResponse,
   StudyQuestion,
-  StudyView,
+  StudyRequestResponse,
 } from "@meridian/shared";
 import { MIN_COMPARED_SCENARIOS } from "@meridian/shared";
 import { api, query } from "../../lib/api.js";
@@ -182,16 +182,6 @@ export function useRunPath(id: string, percentile: number): UseQueryResult<RunPa
 }
 
 // ---- Studies (optimizers.md §8) ----
-
-export interface StudyListResponse {
-  items: StudyView[];
-}
-export interface StudyRequestResponse {
-  study: StudyView;
-  created: boolean;
-  reused: boolean;
-  baselineChanges: BaselineChange[];
-}
 
 /** An active study is read again this often (§12). */
 const STUDY_POLL_MS = 2000;

@@ -255,7 +255,7 @@ function Medians({ c }: { c: ComparisonResponse }) {
     <Card
       title="Median portfolio at the end of each year, today's dollars"
       actions={
-        <button type="button" className="secondary" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
+        <button type="button" className="secondary ret-nowrap" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
           {asTable ? "Show as chart" : "Show as table"}
         </button>
       }

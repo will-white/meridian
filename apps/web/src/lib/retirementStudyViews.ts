@@ -2,7 +2,7 @@ import type { CandidateLabel, EarliestRetirementAnswer, PairedDifference, SafeSp
 import { roundDivHalfAway } from "@meridian/shared";
 import type { SolverPoint } from "../components/charts/retirementOptions.js";
 import { compactMoney, countText, percentText, wholeDollars } from "./retirementFormat.js";
-import { agesText, candidateOf, choiceText, claimAgeText, decisiveFigures, isNegative, marginCents, notApplicableText, sensitivityLabel, successOf, type StudyNames } from "./retirementStudies.js";
+import { agesText, candidateOf, choiceText, claimAgeText, closestKey, decisiveFigures, isNegative, marginCents, notApplicableText, sensitivityLabel, successOf, type StudyNames } from "./retirementStudies.js";
 
 /**
  * The tables, the claiming grid and the chart data of a study's page (optimizers.md §12), from
@@ -144,7 +144,7 @@ export function taxesView(r: StudyResult, names: StudyNames = {}): SideBySide | 
   let label: CandidateLabel | undefined = candidateOf(r, r.winnerKey)?.label;
   let [a, b] = [d?.winner, d?.naive];
   if (d === undefined) {
-    const closest = byGain(r).find((c) => c.score !== undefined && c.key !== r.naiveKey);
+    const closest = candidateOf(r, closestKey(r)) ?? byGain(r).find((c) => c.score !== undefined && c.key !== r.naiveKey);
     [label, a, b] = [closest?.label, closest?.score, naive?.score];
   }
   if (label === undefined || a === undefined || b === undefined || naive === undefined) return null;
@@ -284,6 +284,7 @@ export function claimingShortList(grid: ClaimingGrid): GridCell[] {
 export function claimingDisagreement(r: StudyResult, names: StudyNames = {}): string | null {
   const [a, b] = [claimingGrid(r, "success", names)?.best, claimingGrid(r, "lifetime_income", names)?.best];
   if (a === undefined || b === undefined) return null;
+  if (r.objective === "success" && r.winnerKey === r.naiveKey && candidateOf(r, r.naiveKey)?.tied === true) return `Your ages fund as many futures as any others, as far as this simulation can tell; the most income over a lifetime comes with ${b.choice} (${b.text}).`;
   if (a.key === b.key) return `${a.choice} is highest for both measures.`;
   return `Most futures are funded with ${a.choice} (${a.text}); the most income over a lifetime comes with ${b.choice} (${b.text}). Later claiming insures long lives and bad markets; earlier claiming leaves more in average ones.`;
 }
