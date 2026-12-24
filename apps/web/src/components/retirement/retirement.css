@@ -169,8 +169,7 @@ section.card > .errors + .ret-details { margin-top: 0.75rem; }
 .ret-dialog textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); resize: vertical; }
 .ret-dialog-fields input:not([type="checkbox"]), .ret-dialog-fields select { width: 100%; box-sizing: border-box; }
 .ret-key { display: inline-block; width: 0.9rem; height: 0.7rem; border-radius: 2px; vertical-align: -0.05rem; background: var(--accent); }
-.ret-key-outer { opacity: 0.15; }
-.ret-key-inner { opacity: 0.45; }
+.ret-key-band { width: 0.9rem; height: 0.7rem; vertical-align: -0.05rem; color: var(--accent); }
 .ret-key-median { height: 3px; vertical-align: 0.2rem; }
 .ret-key-path { height: 0; border-top: 2px dashed var(--ink); background: none; border-radius: 0; vertical-align: 0.2rem; }
 .ret-tabs { margin: 0 0 1rem; }

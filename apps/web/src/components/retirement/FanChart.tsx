@@ -4,7 +4,7 @@ import { fanMarkers, numberMarkers } from "../../lib/retirement.js";
 import type { ResultsQuery } from "../../lib/retirementStates.js";
 import { fanLegend, fanTableRows } from "../../lib/retirementSummary.js";
 import { EChart, useChartTheme } from "../charts/EChart.js";
-import { fanChartInput, fanChartOption, type FanChartRequest } from "../charts/retirementOptions.js";
+import { BAND_OPACITY, fanChartInput, fanChartOption, type FanChartRequest } from "../charts/retirementOptions.js";
 import { Card } from "../ui.js";
 import { Seg } from "./Seg.js";
 
@@ -81,7 +81,7 @@ export function FanChart({ fan, input, table, q, onChange }: { fan: FanSeries; i
           <ul className="ret-legend small">
             {fanLegend(view.chart.overlay !== undefined).map((l) => (
               <li key={l.key}>
-                <span className={`ret-key ret-key-${l.key}`} aria-hidden="true" /> {l.label}
+                <LegendKey of={l.key} /> {l.label}
               </li>
             ))}
           </ul>
@@ -99,5 +99,16 @@ export function FanChart({ fan, input, table, q, onChange }: { fan: FanSeries; i
       {q.view === "spending" && q.dollars === "nominal" && <p className="muted small">The spending range is kept in today's dollars only.</p>}
       {view.truncatedNote && <p className="muted small">{view.truncatedNote}</p>}
     </Card>
+  );
+}
+
+/** A legend swatch. The bands' keys are drawn, not tinted boxes: no text ever sits on them, and they take the chart's own band opacity. */
+function LegendKey({ of }: { of: string }) {
+  const opacity = of === "outer" ? BAND_OPACITY.outer : of === "inner" ? BAND_OPACITY.inner : undefined;
+  if (opacity === undefined) return <span className={`ret-key ret-key-${of}`} aria-hidden="true" />;
+  return (
+    <svg className="ret-key-band" viewBox="0 0 14 11" aria-hidden="true">
+      <rect width="14" height="11" rx="2" fill="currentColor" fillOpacity={opacity} />
+    </svg>
   );
 }

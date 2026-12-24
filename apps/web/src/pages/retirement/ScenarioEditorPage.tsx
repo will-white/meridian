@@ -20,7 +20,7 @@ import { RenameScenarioDialog } from "../../components/retirement/ScenarioDialog
 import { ScenarioHistory } from "../../components/retirement/ScenarioHistory.js";
 import { Seg } from "../../components/retirement/Seg.js";
 import { useUnsavedGuard } from "../../components/retirement/useUnsavedGuard.js";
-import { Badge, Card, ErrorText } from "../../components/ui.js";
+import { Badge, Card, ErrorText, LoadErrors } from "../../components/ui.js";
 
 type Tab = "changes" | "settings" | "history";
 const TABS: ReadonlyArray<readonly [Tab, string]> = [
@@ -192,6 +192,7 @@ function ScenarioEditor({ scenario, profile, meta, today }: { scenario: Scenario
 
   return (
     <>
+      <LoadErrors of={[rules]} />
       <ScenarioHead scenario={scenario} revision={base.scenarioRevision} isViewer={isViewer} onSaved={(s) => setBase((b) => ({ ...b, scenarioRevision: s.revision }))} />
       <RunPanel scenario={scenario} asOf={profile.baseline.asOf} today={today} isViewer={isViewer} unsaved={unsaved || base.overridesLost !== undefined} />
       {base.overridesLost && (

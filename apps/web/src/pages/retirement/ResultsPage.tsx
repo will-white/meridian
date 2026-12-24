@@ -15,7 +15,7 @@ import { runNoticeOf, RunProgress, useStartRun } from "../../components/retireme
 import { RunSummaryStrip } from "../../components/retirement/RunSummaryStrip.js";
 import { Seg } from "../../components/retirement/Seg.js";
 import { YearTable } from "../../components/retirement/YearTable.js";
-import { Card, Empty, ErrorText } from "../../components/ui.js";
+import { Card, Empty, ErrorText, LoadErrors } from "../../components/ui.js";
 
 const DOLLARS = [
   ["today", "Today's dollars"],
@@ -197,7 +197,7 @@ function RunResults({ runId, q, setQ, today, previous }: { runId: string; q: Res
           <YearTable table={table} scenario={r.scenarioName} percentile={path.data.percentile} dollars={q.dollars} people={names} strategy={strategy} />
         </>
       )}
-      <ErrorText error={input.error} />
+      <LoadErrors of={q.percentile === 50 ? [input, meta, rules] : [input, meta, rules, median]} />
       {input.data && <AssumptionsPanel run={r} input={input.data} meta={meta.data} rules={rules.data} />}
     </section>
   );

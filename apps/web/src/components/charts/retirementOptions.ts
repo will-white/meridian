@@ -5,6 +5,9 @@ import { BUCKETS, ageLabel, agePhrase, bucketLabel, chartText, percentText } fro
 import { axisMoney, centsToDollars, seriesColor } from "./chartOptions.js";
 import type { ChartTheme, EChartOption } from "./EChart.js";
 
+/** How strongly the fan's bands are filled: 10th to 90th percentile, and 25th to 75th. */
+export const BAND_OPACITY = { outer: 0.15, inner: 0.3 } as const;
+
 /**
  * Pure option builders for the retirement pages (strategies-outputs-web §5.7), built from what
  * EChart.tsx already registers (line series, grid, tooltip, mark lines): no new ECharts module.
@@ -109,10 +112,10 @@ export function fanChartOption(input: FanChartInput): EChartOption {
       emphasis: { disabled: true },
       z: 1,
     },
-    band("10th to 25th", diff(bands.p10, bands.p25), 0.15),
-    band("25th to median", diff(bands.p25, bands.p50), 0.3),
-    band("median to 75th", diff(bands.p50, bands.p75), 0.3),
-    band("75th to 90th", diff(bands.p75, bands.p90), 0.15),
+    band("10th to 25th", diff(bands.p10, bands.p25), BAND_OPACITY.outer),
+    band("25th to median", diff(bands.p25, bands.p50), BAND_OPACITY.inner),
+    band("median to 75th", diff(bands.p50, bands.p75), BAND_OPACITY.inner),
+    band("75th to 90th", diff(bands.p75, bands.p90), BAND_OPACITY.outer),
     {
       name: "Median",
       type: "line" as const,
