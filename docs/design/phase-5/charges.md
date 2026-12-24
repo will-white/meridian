@@ -354,7 +354,7 @@ otherwise          solve(lo, hlo, total, net(total))
 ```
 
 - To land on the good side, aim false position at `room = 0.005`, not 0.
-- MAGI is continuous, piecewise linear and non-decreasing in `x`, so two to four calls usually suffice. Worst case 2 + 8 leaves 14 of the 24 calls to `solve`, and 11 when the `bracket_fill` order has used up to three secant calls first (its call at 0 is the solver's `net(0)` in a target year). v1 needed at most 10 in all. If a gate household or R5 reports `grossup_not_converged` with charges on, raise `ASSESS_MAX_CALLS` to 32 (one constant in `hooks.ts`; no v1 path reaches 24, so no digest moves) and record it.
+- MAGI is continuous, piecewise linear and non-decreasing in `x`, so two to four calls usually suffice. Worst case 2 + 8 leaves 14 of the 24 calls to `solve`, and 11 when the `bracket_fill` order has used up to three secant calls first (its call at 0 is the solver's `net(0)` in a target year). v1 needed at most 10 in all. If a gate household or R5 reports `grossup_not_converged` with charges on, raise `ASSESS_MAX_CALLS` to 32 (one constant in `hooks.ts`; no v1 path reaches 24, so no digest moves) and record it. (Built: 48, and the solver halves its bracket after 10 trials; `docs/phase-5-plan.md` §7, A4.)
 - If the search stops early, a root in the gap `(a, b)` can be missed. The result is still funded and still an amount with `net ≥ 0`, so F4 holds.
 - When no amount funds the year the hook still takes everything, as in v1 (`withdrawal_short` requires it), even if stopping at the limit would leave a smaller shortfall. The year has failed either way.
 - The gross branch with `room(wd) < 0` has no limit ahead and is unchanged.

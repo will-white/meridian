@@ -22,7 +22,7 @@ Precedence: the spec, this document, then the two designs. Neither starts before
 9. **Conversion candidates are resolved, not patched**, so a household without a Roth account gets the resolver's synthetic one.
 10. **`today` is not part of `study_hash`.** The resolver reads it only for the age of the balances.
 11. **`shared` holds the statistics' constants** as literals; an engine test asserts they equal `WILSON_Z` and `invNorm(0.995)`.
-12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here.
+12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here. *It became 48 in A4, after a wider sweep: see §7, lane A.*
 13. **`ENGINE_VERSION` becomes `2.0.0`** in A3 and `DATA_VERSION` moves in A1. Old runs open; a percentile path that was not stored answers `409 engine_changed`, as now.
 14. **Hand cases live where the code is.** `packages/retirement/src/gate.test.ts` imports the engine's and the studies' suites; `apps/api/src/plannerV2Gate.test.ts` drives real studies. (`optimizers.md` §13 item 6 put them all in the second file, which cannot import another package's tests.)
 15. **Household G1m** (a marketplace quote) is part of the gate, because no other gate household has a premium credit at stake.
