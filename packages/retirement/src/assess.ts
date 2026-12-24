@@ -48,6 +48,13 @@
  * `assessInto` writes the scratch of `PathState` (the per-account `gain` and `yields`, `taxIn`,
  * `pp`, `rothW`, `hsaW`), which therefore holds the last evaluation: the loop's record call is the
  * last one before the trades are applied. Nothing is allocated.
+ *
+ * `assessYear` is `assessInto` for the year's own candidates (the hook's and the record call), and
+ * answers a repeat of the last evaluation from its result: the record call mostly repeats the last
+ * amount the solver tried, and in an accumulation year without an RMD the baseline, the hook's first
+ * call and the record call are one evaluation. A path-year so costs about two evaluations in place
+ * of three, with the same bits. The scratch still holds that evaluation, as every other one clears
+ * the memory of it (`ps.lastEval`).
  */
 
 import { EngineInvariantError } from "./errors.js";
@@ -56,8 +63,8 @@ import { ASSESS_MAX_CALLS, type AssessFn, type Assessment } from "./hooks.js";
 import { BONDS, STOCKS } from "./models/index.js";
 import { TREATMENT } from "./prepare.js";
 import type { PathState } from "./state.js";
-import { CH, chargeOffset } from "./tax/charges/index.js";
-import { HW, HW_REC, RB_REC, RW, RW_REC, SO, TAX_IN, TI, TO, TY, TYI, TY_REC, accountDragOffset, taxOffset } from "./tax/layout.js";
+import { CH, CH_REC, chargeOffset } from "./tax/charges/index.js";
+import { HW, HW_REC, RB_REC, RW, RW_REC, SO, TAX_IN, TAX_OUT, TI, TO, TY, TYI, TY_REC, accountDragOffset, taxOffset } from "./tax/layout.js";
 import { planTradesFrom } from "./trades.js";
 
 /** Slots of `PathState.carry`: tax state carried from one plan year to the next (engine-and-returns §3.9). */
@@ -124,6 +131,7 @@ const HSA = TREATMENT.hsa;
  */
 export function prepareAssessYear(ps: PathState): void {
   const run = ps.run;
+  ps.hasLastEval = 0;
   const fixed = ps.ppFixed;
   for (let k = 0; k < PP_COLUMNS * PP_REC; k++) fixed[k] = 0;
   const P = run.personCount;
@@ -158,6 +166,8 @@ export function prepareAssessYear(ps: PathState): void {
     assessInto(ps, ps.zeroW, false, ps.baseline);
     ps.taxBaseline = ps.baseline.tax;
     ps.otherBaseline = ps.baseline.otherCharges;
+    // Without an RMD this was the evaluation of "no withdrawal"; only its net differs, which a repeat works out anew.
+    if (ps.rmdTotal === 0) rememberEval(ps, ps.zeroW, ps.baseline);
   }
 }
 
@@ -172,6 +182,7 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
   const P = run.personCount;
   const t = ps.t;
   const f = ps.f;
+  ps.hasLastEval = 0;
   const year = ps.year;
   const treatment = run.treatment;
   const owner = ps.owner;
@@ -292,9 +303,54 @@ export function assessInto(ps: PathState, w: Float64Array, includeRmd: boolean, 
   out.tax = total;
   out.otherCharges = other;
   out.cliffRoom = ch[CH.CLIFF_ROOM]!;
+  netInto(ps, withdrawn, out);
+}
+
+/** The net cash of an assessment whose tax and charges are known (module comment, item 5). Small enough for V8 to inline, so `withdrawn` is not boxed. */
+function netInto(ps: PathState, withdrawn: number, out: Assessment): void {
+  const total = out.tax;
+  const other = out.otherCharges;
   out.net = ps.drawdown
     ? ps.cashIncome + ps.rmdTotal + withdrawn - ps.employeeTotal - ps.payrollTotal - ps.need - (total - ps.taxBaseline) - (other - ps.otherBaseline) - ps.preStartCash
     : ps.rmdTotal + withdrawn - ps.need - (total - ps.taxBaseline) - (other - ps.otherBaseline);
+}
+
+/** The evaluation of `w` just made into `out` is the one a repeat may be answered from. */
+function rememberEval(ps: PathState, w: Float64Array, out: Assessment): void {
+  const last = ps.lastEvalW;
+  for (let a = 0; a < last.length; a++) last[a] = w[a]!;
+  ps.lastEval = out;
+  ps.hasLastEval = 1;
+}
+
+/** `assessInto(ps, w, true, out)`, answered from the last evaluation when that was of the same `w` (module comment). */
+export function assessYear(ps: PathState, w: Float64Array, out: Assessment): void {
+  const lastW = ps.lastEvalW;
+  const A = lastW.length;
+  let same = ps.hasLastEval === 1;
+  let withdrawn = 0;
+  for (let a = 0; a < A; a++) {
+    const x = w[a]!;
+    withdrawn += x;
+    if (x !== lastW[a]!) same = false;
+  }
+  if (!same) {
+    assessInto(ps, w, true, out);
+    rememberEval(ps, w, out);
+    return;
+  }
+  const last = ps.lastEval;
+  if (last !== out) {
+    const r = last.taxResult;
+    const ch = last.charges;
+    for (let k = 0; k < TAX_OUT; k++) out.taxResult[k] = r[k]!;
+    for (let k = 0; k < CH_REC; k++) out.charges[k] = ch[k]!;
+    out.tax = last.tax;
+    out.otherCharges = last.otherCharges;
+    out.cliffRoom = last.cliffRoom;
+    ps.lastEval = out;
+  }
+  netInto(ps, withdrawn, out);
 }
 
 /**
@@ -349,7 +405,7 @@ export function createAssessFn(ps: PathState): AssessFn {
     if (ps.calls > ASSESS_MAX_CALLS) {
       throw new EngineInvariantError("assess_calls", `a withdrawal hook may call assess at most ${ASSESS_MAX_CALLS} times a year (plan year ${ps.t}, path ${ps.pathIndex})`);
     }
-    assessInto(ps, w, true, out);
+    assessYear(ps, w, out);
   };
 }
 

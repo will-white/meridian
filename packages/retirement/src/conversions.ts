@@ -43,7 +43,7 @@
  * crosses a call.
  */
 
-import { assessInto, prepareAssessYear } from "./assess.js";
+import { assessYear, prepareAssessYear } from "./assess.js";
 import { CASH_TOL } from "./constants.js";
 import { CONVERSION_RULE } from "./conversionRule.js";
 import { TREATMENT } from "./prepare.js";
@@ -174,7 +174,7 @@ function pass(ps: PathState, t: number): void {
   for (let a = 0; a < run.accountCount; a++) w[a] = 0;
   ps.calls = 0;
   ps.hooks.planWithdrawals(ps.view, ps.decision, ps.assess, w);
-  assessInto(ps, w, true, ps.record);
+  assessYear(ps, w, ps.record);
 }
 
 /** `pass`, then `target(c)`; past a ceiling when the conversion brought a penalty or a short year. */

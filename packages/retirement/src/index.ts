@@ -143,7 +143,7 @@ export { ASSESS_MAX_CALLS, createAssessment } from "./hooks.js";
 export type { AssessFn, Assessment, EngineHooks, YearView } from "./hooks.js";
 export { CARRY, CARRY_REC, PATH_FLAG, createPathState } from "./state.js";
 export type { MutableYearView, PathState } from "./state.js";
-export { PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessInto, createAssessFn, prepareAssessYear } from "./assess.js";
+export { PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessInto, assessYear, createAssessFn, prepareAssessYear } from "./assess.js";
 // The loop's one-path step on a path state; the facade's `simulatePath(input, k)` is below.
 export { AC, AC_REC, SP, SP_REC, YEAR_FLAG, YR, YR_REC, createPathDetail, simulatePath as simulatePathInto } from "./loop.js";
 export type { PathDetail } from "./loop.js";

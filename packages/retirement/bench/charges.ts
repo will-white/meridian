@@ -34,6 +34,7 @@ import {
   type PathState,
   type PreparedRun,
   TAX_FUNCTIONS,
+  assessInto,
   createEngineHooks,
   createPathState,
   createProductionState,
@@ -87,7 +88,7 @@ interface Count {
   most: number;
   repeatedMs: number;
   repeated: number;
-  /** The state the hook runs on: its count of the year's calls is limited, and the repeats are not the year's. */
+  /** The state the hook runs on, which the repeats assess. */
   ps?: PathState;
 }
 const noCount = (): Count => ({ calls: 0, most: 0, repeatedMs: 0, repeated: 0 });
@@ -115,12 +116,9 @@ function counting(repeats: number, count: Count): EngineHooks {
       count.most = Math.max(count.most, calls);
       if (repeats > 0 && record !== null) {
         const t0 = performance.now();
-        for (let i = 0; i < repeats; i++) {
-          count.ps!.calls = 0;
-          assess(w, record);
-        }
+        // Not through `assess`, which answers a repeat from the last evaluation.
+        for (let i = 0; i < repeats; i++) assessInto(count.ps!, w, true, record);
         count.repeatedMs += performance.now() - t0;
-        count.ps!.calls = calls;
         count.repeated += repeats;
       }
       return converged;

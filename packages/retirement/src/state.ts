@@ -309,6 +309,10 @@ export interface PathState {
   readonly settle: SettleInput;
   readonly record: Assessment;
   readonly baseline: Assessment;
+  /** What a repeat of the last evaluation is answered from (assess.ts `assessYear`): its result, its withdrawals, and whether there is one. */
+  lastEval: Assessment;
+  readonly lastEvalW: Float64Array;
+  hasLastEval: 0 | 1;
   readonly assess: AssessFn;
 
   // Path results.
@@ -511,6 +515,9 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.settle = createSettleInput();
   this.record = createAssessment();
   this.baseline = createAssessment();
+  this.lastEval = this.baseline;
+  this.lastEvalW = perAccount();
+  this.hasLastEval = 0;
   this.assess = () => undefined;
   this.flags = 0;
   this.failIdx = -1;

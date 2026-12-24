@@ -135,6 +135,49 @@ export function planTradesFrom(
     flow = value;
   }
 
+  if (mode !== TRADE_FLOWS_ONLY || !taxable) {
+    // The usual case, written out by asset (V8 does not unroll the loops below; every trade of a
+    // run passes here once an evaluation and once applied). The same operations in the same order.
+    const b0 = bal[off]!;
+    const b1 = bal[off + 1]!;
+    const b2 = bal[off + 2]!;
+    const d0 = b0 - target[targetOff]! * valueAfter;
+    const d1 = b1 - target[targetOff + 1]! * valueAfter;
+    const d2 = b2 - target[targetOff + 2]! * valueAfter;
+    const s0 = d0 > 0 ? d0 : 0;
+    const s1 = d1 > 0 ? d1 : 0;
+    const s2 = d2 > 0 ? d2 : 0;
+    const p0 = d0 < 0 ? -d0 : 0;
+    const p1 = d1 < 0 ? -d1 : 0;
+    const p2 = d2 < 0 ? -d2 : 0;
+    const post0 = b0 - s0 + p0;
+    const post1 = b1 - s1 + p1;
+    const post2 = b2 - s2 + p2;
+    sell[0] = s0;
+    sell[1] = s1;
+    sell[2] = s2;
+    buy[0] = p0;
+    buy[1] = p1;
+    buy[2] = p2;
+    post[0] = post0;
+    post[1] = post1;
+    post[2] = post2;
+    let gain = 0;
+    if (taxable) {
+      if (b0 > 0) gain += s0 * (1 - basis[off]! / b0);
+      if (b1 > 0) gain += s1 * (1 - basis[off + 1]! / b1);
+      if (b2 > 0) gain += s2 * (1 - basis[off + 2]! / b2);
+    }
+    out.realizedGain = gain;
+    out.valueAfter = valueAfter;
+    if (!apply) return;
+    if (taxable) applyBasis(bal, basis, off, sell, buy);
+    bal[off] = post0;
+    bal[off + 1] = post1;
+    bal[off + 2] = post2;
+    return;
+  }
+
   // Δ_j into `post` for now; Σ Δ_j = flow.
   let over = 0;
   let under = 0;
@@ -145,32 +188,24 @@ export function planTradesFrom(
     else under -= d;
   }
 
-  if (mode === TRADE_FLOWS_ONLY && taxable) {
-    if (flow > 0) {
-      const s = over > 0 ? (flow < over ? flow / over : 1) : 0;
-      for (let j = 0; j < SIM_ASSET_COUNT; j++) {
-        const d = post[j]!;
-        sell[j] = d > 0 ? d * s : 0;
-        buy[j] = 0;
-      }
-    } else if (flow < 0) {
-      const s = under > 0 ? (-flow < under ? -flow / under : 1) : 0;
-      for (let j = 0; j < SIM_ASSET_COUNT; j++) {
-        const d = post[j]!;
-        buy[j] = d < 0 ? -d * s : 0;
-        sell[j] = 0;
-      }
-    } else {
-      for (let j = 0; j < SIM_ASSET_COUNT; j++) {
-        sell[j] = 0;
-        buy[j] = 0;
-      }
+  if (flow > 0) {
+    const s = over > 0 ? (flow < over ? flow / over : 1) : 0;
+    for (let j = 0; j < SIM_ASSET_COUNT; j++) {
+      const d = post[j]!;
+      sell[j] = d > 0 ? d * s : 0;
+      buy[j] = 0;
+    }
+  } else if (flow < 0) {
+    const s = under > 0 ? (-flow < under ? -flow / under : 1) : 0;
+    for (let j = 0; j < SIM_ASSET_COUNT; j++) {
+      const d = post[j]!;
+      buy[j] = d < 0 ? -d * s : 0;
+      sell[j] = 0;
     }
   } else {
     for (let j = 0; j < SIM_ASSET_COUNT; j++) {
-      const d = post[j]!;
-      sell[j] = d > 0 ? d : 0;
-      buy[j] = d < 0 ? -d : 0;
+      sell[j] = 0;
+      buy[j] = 0;
     }
   }
 
@@ -178,20 +213,23 @@ export function planTradesFrom(
   for (let j = 0; j < SIM_ASSET_COUNT; j++) {
     const b = bal[off + j]!;
     post[j] = b - sell[j]! + buy[j]!;
-    if (taxable && b > 0) gain += sell[j]! * (1 - basis[off + j]! / b);
+    if (b > 0) gain += sell[j]! * (1 - basis[off + j]! / b);
   }
   out.realizedGain = gain;
   out.valueAfter = valueAfter;
 
   if (!apply) return;
+  applyBasis(bal, basis, off, sell, buy);
+  for (let j = 0; j < SIM_ASSET_COUNT; j++) bal[off + j] = post[j]!;
+}
+
+/** A taxable account's basis after its trade, from the balances before it: a sale takes its share, a purchase adds its cost. */
+function applyBasis(bal: Float64Array, basis: Float64Array, off: number, sell: Float64Array, buy: Float64Array): void {
   for (let j = 0; j < SIM_ASSET_COUNT; j++) {
     const b = bal[off + j]!;
-    if (taxable) {
-      const s = sell[j]!;
-      if (b > 0 && s > 0) basis[off + j] = s >= b ? 0 : basis[off + j]! - (s * basis[off + j]!) / b;
-      basis[off + j] = basis[off + j]! + buy[j]!;
-    }
-    bal[off + j] = post[j]!;
+    const s = sell[j]!;
+    if (b > 0 && s > 0) basis[off + j] = s >= b ? 0 : basis[off + j]! - (s * basis[off + j]!) / b;
+    basis[off + j] = basis[off + j]! + buy[j]!;
   }
 }
 

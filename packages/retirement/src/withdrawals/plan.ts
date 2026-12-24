@@ -166,6 +166,15 @@ function netAt(p: WithdrawalPlanner): void {
   notePoint(p);
 }
 
+/** `netAt` at 0, without the tiers. */
+function noWithdrawal(p: WithdrawalPlanner, view: WithdrawalView): void {
+  for (let a = 0; a < view.accountCount; a++) p.w[a] = 0;
+  p.calls += 1;
+  p.assess(p.w, p.probe);
+  p.hx = p.probe.net;
+  notePoint(p);
+}
+
 /** The rooms of the last evaluation, kept too when its amount pays the year: the solver returns the last such amount. */
 function notePoint(p: WithdrawalPlanner): void {
   const rooms = p.rooms;
@@ -347,19 +356,25 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
   p.converged = 1;
   const targetYear = Number.isNaN(decision.gross);
   const fills = fillsBracket(view);
+  const tol = CASH_TOL;
+  if (targetYear && !fills) {
+    // net(0) needs no tiers: most years of a plan end here, and only the others build them.
+    p.x = 0;
+    p.released = Number.NaN;
+    noWithdrawal(p, view);
+    p.hlo = p.hx;
+    roomsToLo(p);
+    if (p.hlo >= -tol) {
+      p.assess = NO_ASSESS;
+      return true;
+    }
+  }
   if (fills) findBracketRoom(p, view, targetYear);
   buildTiers(view, tiers);
   const total = tiers.total;
-  const tol = CASH_TOL;
   // Each branch leaves the amount in `p.x`: a local that starts from a literal 0 in one of them would be an object, one a call.
   if (targetYear) {
     p.released = Number.NaN;
-    if (!fills) {
-      p.x = 0;
-      netAt(p);
-      p.hlo = p.hx;
-      roomsToLo(p);
-    }
     if (p.hlo >= -tol || !(total > 0)) p.x = 0;
     else {
       p.lo = 0;

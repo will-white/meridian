@@ -41,7 +41,7 @@ import { BILLS, BONDS, STOCKS } from "./models/index.js";
 import { type PreparedRun, TREATMENT } from "./prepare.js";
 import { CONVERSION_RULE } from "./conversionRule.js";
 import { fillConversions, handOutConversion, yearAvailable } from "./conversions.js";
-import { CARRY, PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessInto, prepareAssessYear } from "./assess.js";
+import { CARRY, PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessYear, prepareAssessYear } from "./assess.js";
 import { CM_REC, chargeYearInto } from "./chargeYear.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
 import { fillNeedsFor, settleSpendingFor } from "./strategies/index.js";
@@ -691,7 +691,7 @@ function yearWithdrawals(ps: PathState, t: number): void {
   }
   ps.withdrawn = withdrawn;
   const record = ps.record;
-  assessInto(ps, w, true, record);
+  assessYear(ps, w, record);
   const net = record.net;
   const left = ps.availableTotal - withdrawn;
   // Comparisons are made before the choices that use them, and the year's flags are set without a
@@ -967,6 +967,13 @@ function capContributions(ps: PathState, po: number): void {
   if (C === 0) return;
   const employee = ps.employee;
   const employer = ps.employer;
+  // Most years of a plan have no contributions any more: nothing to cap, and every amount kept is 0.
+  let any = false;
+  for (let c = 0; c < C; c++) {
+    if (employee[c]! !== 0 || employer[c]! !== 0) any = true;
+    ps.employeeKept[c] = 0;
+  }
+  if (!any) return;
   for (let c = 0; c < C; c++) {
     const o = ct.owner[c]!;
     const g = ct.limit[c]!;
