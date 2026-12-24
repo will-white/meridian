@@ -48,8 +48,11 @@ export const PATH_SCALAR = {
   SPEND_REAL: 4,
   /** The pre-tax and HSA part of `END_REAL`: what heirs would owe income tax on. */
   END_DEFERRED_REAL: 5,
+  SOCIAL_SECURITY_REAL: 6,
+  /** Converted to Roth. */
+  CONVERTED_REAL: 7,
 } as const;
-export const PATH_SCALAR_REC = 6;
+export const PATH_SCALAR_REC = 8;
 
 /** The mutable implementation of `YearView` the loop writes. */
 export type MutableYearView = { -readonly [K in keyof YearView]: YearView[K] };
@@ -294,6 +297,11 @@ export interface PathState {
   taxesReal: number;
   payrollReal: number;
   spendReal: number;
+  socialSecurityReal: number;
+  convertedReal: number;
+  /** Years with a conversion, and those of them whose conversion tax came from pre-tax money (loop.ts `noteConversion`). */
+  convertingYears: number;
+  taxFromPreTaxYears: number;
   /** Scheduled conversions skipped because the person had died (warning `conversion_after_death`). */
   conversionsSkipped: number;
   /** Years of the path whose gross-up stopped with a surplus beyond the tolerance (warning `grossup_not_converged`, a count of path-years). */
@@ -472,6 +480,10 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.taxesReal = 0;
   this.payrollReal = 0;
   this.spendReal = 0;
+  this.socialSecurityReal = 0;
+  this.convertedReal = 0;
+  this.convertingYears = 0;
+  this.taxFromPreTaxYears = 0;
   this.conversionsSkipped = 0;
   this.notConvergedYears = 0;
   this.pathScalars = new Float64Array(PATH_SCALAR_REC);
@@ -485,7 +497,7 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
 const STATE_DOUBLES = [
   "f", "billRef", "need", "cashIncome", "employeeTotal", "employerTotal", "contributionExcess", "payrollTotal", "rmdTotal", "convTotal",
   "qualifiedMedical", "taxBaseline", "otherBaseline", "preStartCash", "preStartTax", "portfolio", "stockShare", "ssTotal", "availableTotal",
-  "withdrawn", "afterTotal", "endTotal", "endDeferred", "interestIn", "interestOut", "endNominal", "endReal", "shortfallReal", "taxesReal", "payrollReal", "spendReal",
+  "withdrawn", "afterTotal", "endTotal", "endDeferred", "interestIn", "interestOut", "endNominal", "endReal", "shortfallReal", "taxesReal", "payrollReal", "spendReal", "socialSecurityReal", "convertedReal",
 ] as const satisfies readonly NumberKey<PathStateFields>[];
 
 /** The view's money and fraction scalars (doubleFields.ts). */

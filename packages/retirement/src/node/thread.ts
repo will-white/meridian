@@ -4,18 +4,19 @@
  * The worker app's `simThread.ts` (a bundled entry) and this package's dev entry
  * (`thread.boot.mjs` → `threadEntry.ts`) only call `runThreadMain()`. The thread answers the pool's
  * messages (`protocol.ts`) on its parent port: `init` runs the self-test (once per thread),
- * `prepare(input)` and allocates one path state; `chunk` runs `simulateChunk` on that state and
- * moves the summary's buffers back. An error is reported with its class name and code and the
+ * `prepare(input)` and allocates one path state; `chunk` runs `simulateChunk` (or `scoreChunk`, by
+ * the init's mode) on that state and moves the result's buffers back. An error is reported with its class name and code and the
  * thread keeps serving; the pool decides what happens next.
  */
 
 import { parentPort } from "node:worker_threads";
 import { ensureSelfTest } from "../facade.js";
 import { type PreparedRun, prepare } from "../prepare.js";
+import { scoreChunk } from "../score.js";
 import { createProductionState, simulateChunk } from "../simulate.js";
 import type { PathState } from "../state.js";
 import { DATA_VERSION, ENGINE_VERSION } from "../version.js";
-import { type ChunkDoneMessage, type MainMessage, type ReadyMessage, VERSION_MISMATCH, chunkTransferList, errorMessage } from "./protocol.js";
+import { type ChunkDoneMessage, type MainMessage, type ReadyMessage, type SimMode, VERSION_MISMATCH, chunkTransferList, errorMessage } from "./protocol.js";
 
 export interface ThreadMainOptions {
   /**
@@ -31,6 +32,7 @@ export function runThreadMain(options: ThreadMainOptions = {}): void {
   if (port === null) throw new Error("runThreadMain() runs inside a simulation worker thread, not on the main thread");
   const createState = options.createState ?? createProductionState;
   let runId = -1;
+  let mode: SimMode = "run";
   let run: PreparedRun | null = null;
   let ps: PathState | null = null;
 
@@ -38,6 +40,7 @@ export function runThreadMain(options: ThreadMainOptions = {}): void {
     try {
       if (m.type === "init") {
         runId = m.runId;
+        mode = m.mode;
         run = null;
         ps = null;
         if (m.engineVersion !== ENGINE_VERSION || m.dataVersion !== DATA_VERSION) {
@@ -54,7 +57,7 @@ export function runThreadMain(options: ThreadMainOptions = {}): void {
         port.postMessage(ready);
       } else if (m.type === "chunk") {
         if (m.runId !== runId || run === null || ps === null) throw new Error(`chunk ${m.chunkId} of run ${m.runId} before that run was prepared`);
-        const summary = simulateChunk(run, m.pathStart, m.pathCount, ps);
+        const summary = mode === "score" ? scoreChunk(run, m.pathStart, m.pathCount, ps) : simulateChunk(run, m.pathStart, m.pathCount, ps);
         const done: ChunkDoneMessage = { type: "chunkDone", runId, chunkId: m.chunkId, summary };
         port.postMessage(done, chunkTransferList(summary));
       }

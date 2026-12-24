@@ -13,6 +13,7 @@
  * | 3 | `decideSpending` fills the `SpendDecision`; `fillNeeds` |
  * | 3b | the RMD of each pre-tax account (C36); scheduled conversions pro rata to `value − rmd` (C39); `available`; the penalty shares and `rothFree` for the view (C33, C34) |
  * | 4, 5 | `planWithdrawals(view, decision, assess, w)`; the loop's own record call of `assess` |
+ * | 5b | conversion years counted, for the scores |
  * | 6 | the trades applied (flow and rebalance in one list); the yields' basis; the Roth records; the surplus deposited (C24) |
  * | 7 | returns and fund costs; bill interest carried to next year; `cpi[t + 1]` |
  * | 8 | the year recorded; at a first death: the basis reset (C19), the rollover and `mergeRothAtDeath` |
@@ -264,6 +265,10 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   ps.taxesReal = 0;
   ps.payrollReal = 0;
   ps.spendReal = 0;
+  ps.socialSecurityReal = 0;
+  ps.convertedReal = 0;
+  ps.convertingYears = 0;
+  ps.taxFromPreTaxYears = 0;
   ps.conversionsSkipped = 0;
   ps.notConvergedYears = 0;
   ps.totalNominal.fill(Number.NaN);
@@ -307,6 +312,7 @@ function runYear(ps: PathState, t: number, detail: PathDetail | null): void {
   yearAvailable(ps, t);
   prepareAssessYear(ps);
   yearWithdrawals(ps, t);
+  noteConversion(ps, t);
   applyTrades(ps, t);
   applyTaxState(ps);
   saveSurplus(ps, t);
@@ -648,6 +654,31 @@ function yearWithdrawals(ps: PathState, t: number): void {
   ps.yearFlags = yearFlags;
 }
 
+/**
+ * Step 5b: whether the year converted, and whether the conversion's tax came from pre-tax money
+ * (score.ts `taxFromPreTaxYears`). Both are counted without a branch: a first conversion year would
+ * otherwise run code the warm-up never saw.
+ */
+function noteConversion(ps: PathState, t: number): void {
+  const run = ps.run;
+  let liquidLeft = 0;
+  let preTax = 0;
+  for (let a = 0; a < run.accountCount; a++) {
+    const tr = run.treatment[a]!;
+    const w = ps.w[a]!;
+    const left = ps.available[a]! - w;
+    liquidLeft += tr === CASH || tr === TAXABLE ? left : 0;
+    preTax += tr === PRE_TAX ? w : 0;
+  }
+  const reserve = run.strategies.cashReserve * ps.cpi[t]!;
+  const converted = ps.convTotal > 0;
+  const taxed = ps.record.tax > CASH_TOL;
+  const drewPreTax = preTax > CASH_TOL;
+  const noneLeft = liquidLeft <= reserve + CASH_TOL;
+  ps.convertingYears += converted ? 1 : 0;
+  ps.taxFromPreTaxYears += converted && taxed && drewPreTax && noneLeft ? 1 : 0;
+}
+
 /** Step 6: the trades (flow and rebalance in one list) and the record call's yields added to basis. */
 function applyTrades(ps: PathState, t: number): void {
   const run = ps.run;
@@ -771,6 +802,8 @@ function endYear(ps: PathState, t: number): void {
   }
   ps.taxesReal += ps.record.tax / c0;
   ps.payrollReal += ps.payrollTotal / c0;
+  ps.socialSecurityReal += ps.ssTotal / c0;
+  ps.convertedReal += ps.convTotal / c0;
   const sc = ps.pathScalars;
   sc[PATH_SCALAR.END_REAL] = endReal;
   sc[PATH_SCALAR.END_NOMINAL] = endTotal;
@@ -778,6 +811,8 @@ function endYear(ps: PathState, t: number): void {
   sc[PATH_SCALAR.TAXES_REAL] = ps.taxesReal;
   sc[PATH_SCALAR.SPEND_REAL] = ps.spendReal;
   sc[PATH_SCALAR.END_DEFERRED_REAL] = ps.endDeferred / c1;
+  sc[PATH_SCALAR.SOCIAL_SECURITY_REAL] = ps.socialSecurityReal;
+  sc[PATH_SCALAR.CONVERTED_REAL] = ps.convertedReal;
   // Both candidates are computed before the choice (see yearWithdrawals), and the NaN of an emptied
   // portfolio is `Number.NaN`, read every year: with a constant NaN among its inputs V8 boxed the
   // chosen value (one heap number a year).

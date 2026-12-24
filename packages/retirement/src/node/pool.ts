@@ -4,7 +4,9 @@
  *
  * `createSimPool({ threads, threadEntry })` returns a pool whose threads live until `close()`;
  * `pool.run(input, opts)` runs one simulation; `runSimulation(input, opts)` is create, run, close.
- * A Phase 5 grid reuses one pool for all its runs inside one job (F6).
+ * A Phase 5 grid reuses one pool for all its runs inside one job (F6). `pool.score(input, range)`
+ * simulates a range of a run's paths on the same threads and rules and brings back only the columns
+ * a study compares (`PathScores`, score.ts); ranges scored apart are the range scored whole.
  *
  * A run: `prepare(input)` on the calling thread (an `EngineInputError` stops here, before any
  * thread starts); chunks of `CHUNK_PATHS` paths; with `threads = 0` the chunks run inline on the
@@ -32,10 +34,12 @@ import type { SimInput } from "@meridian/shared";
 import { type ChunkSummary, addChunk, aggregate, createRunSummary } from "../aggregate.js";
 import { type SimOutput, ensureSelfTest, toSimOutput } from "../facade.js";
 import { type PreparedRun, prepare } from "../prepare.js";
+import { type PathScores, addScores, checkScoreRange, createPathScores, scoreChunk } from "../score.js";
 import { createProductionState, simulateChunk } from "../simulate.js";
+import type { PathState } from "../state.js";
 import { DATA_VERSION, ENGINE_VERSION } from "../version.js";
 import { SimulationCancelledError, SimulationWorkerError } from "./errors.js";
-import { type ChunkMessage, type InitMessage, type ThreadMessage, rebuildError } from "./protocol.js";
+import { type ChunkMessage, type InitMessage, type SimMode, type ThreadMessage, rebuildError } from "./protocol.js";
 
 /** Paths per chunk (engine-and-returns §3.13 item 2): 10,000 paths are 40 chunks. */
 export const CHUNK_PATHS = 250;
@@ -90,6 +94,11 @@ export interface SimPool {
   /** Threads currently running (they are started by the first run and after a failed one). */
   readonly liveWorkers: number;
   run(input: SimInput, opts?: RunOptions): Promise<SimOutput>;
+  /**
+   * Scores paths `[from, to)` of the run of `input` (a `RangeError` outside its effective path count;
+   * a historical run only whole). `onProgress` counts the paths of the range.
+   */
+  score(input: SimInput, range: { readonly from: number; readonly to: number }, opts?: RunOptions): Promise<PathScores>;
   /** Terminates every thread; a run still going rejects with `SimulationCancelledError("cancelled")`. */
   close(): Promise<void>;
 }
@@ -119,11 +128,53 @@ function checkRunOptions(opts: RunOptions): { maxRunMs: number; chunkPaths: numb
   return { maxRunMs, chunkPaths };
 }
 
-/** The chunks of a run of `paths` paths: `[pathStart, pathCount]` pairs in path order. */
-export function chunkRanges(paths: number, chunkPaths: number): Array<readonly [number, number]> {
+/** The chunks of the paths `[from, to)`: `[pathStart, pathCount]` pairs in path order. */
+export function chunkRanges(to: number, chunkPaths: number, from = 0): Array<readonly [number, number]> {
   const out: Array<readonly [number, number]> = [];
-  for (let start = 0; start < paths; start += chunkPaths) out.push([start, Math.min(chunkPaths, paths - start)]);
+  for (let start = from; start < to; start += chunkPaths) out.push([start, Math.min(chunkPaths, to - start)]);
   return out;
+}
+
+/**
+ * What a pool does with paths `[from, to)`: how a chunk is simulated, checked against its range,
+ * merged, and the whole finished. A chunk from a thread arrives as whatever the thread sent, so
+ * `rangeOf` reads it before `add` trusts it.
+ */
+interface Work<C, R> {
+  readonly mode: SimMode;
+  readonly from: number;
+  readonly to: number;
+  simulate(start: number, count: number, ps: PathState): C;
+  rangeOf(chunk: C): readonly [number, number];
+  add(chunk: C): void;
+  finish(elapsedMs: number, threads: number): R;
+}
+
+function runWork(run: PreparedRun): Work<ChunkSummary, SimOutput> {
+  const summary = createRunSummary(run);
+  return {
+    mode: "run",
+    from: 0,
+    to: run.paths,
+    simulate: (start, count, ps) => simulateChunk(run, start, count, ps),
+    rangeOf: (chunk) => [chunk.pathStart, chunk.pathCount],
+    add: (chunk) => addChunk(summary, chunk),
+    finish: (elapsedMs, threads) => toSimOutput(run, aggregate(run, summary), { elapsedMs, threads }),
+  };
+}
+
+function scoreWork(run: PreparedRun, from: number, to: number): Work<PathScores, PathScores> {
+  checkScoreRange(run, from, to);
+  const scores = createPathScores(from, to);
+  return {
+    mode: "score",
+    from,
+    to,
+    simulate: (start, count, ps) => scoreChunk(run, start, count, ps),
+    rangeOf: (chunk) => [chunk.from, chunk.to - chunk.from],
+    add: (chunk) => addScores(scores, chunk),
+    finish: () => scores,
+  };
 }
 
 const POOL_CLOSED = "the simulation pool was closed during the run";
@@ -135,30 +186,29 @@ function cancelled(signal: AbortSignal | undefined): boolean {
 }
 
 /** All chunks inline on the calling thread, yielding between chunks so timers, aborts and progress writes run. */
-async function runInline(
+async function runInline<C, R>(
   run: PreparedRun,
+  work: Work<C, R>,
   opts: RunOptions,
   maxRunMs: number,
   chunkPaths: number,
   t0: number,
   isClosed: () => boolean,
-): Promise<SimOutput> {
+): Promise<R> {
   ensureSelfTest();
   const ps = createProductionState(run);
-  const summary = createRunSummary(run);
   let done = 0;
-  for (const [start, count] of chunkRanges(run.paths, chunkPaths)) {
+  for (const [start, count] of chunkRanges(work.to, chunkPaths, work.from)) {
     if (isClosed()) throw new SimulationCancelledError("cancelled", POOL_CLOSED);
     if (cancelled(opts.signal)) throw new SimulationCancelledError("cancelled");
     if (performance.now() - t0 > maxRunMs) throw new SimulationCancelledError("timeout");
-    addChunk(summary, simulateChunk(run, start, count, ps));
+    work.add(work.simulate(start, count, ps));
     done += count;
-    opts.onProgress?.({ donePaths: done, totalPaths: run.paths, elapsedMs: performance.now() - t0 });
+    opts.onProgress?.({ donePaths: done, totalPaths: work.to - work.from, elapsedMs: performance.now() - t0 });
     await yieldToEventLoop();
   }
   if (cancelled(opts.signal)) throw new SimulationCancelledError("cancelled");
-  const result = aggregate(run, summary);
-  return toSimOutput(run, result, { elapsedMs: performance.now() - t0, threads: 0 });
+  return work.finish(performance.now() - t0, 0);
 }
 
 export function createSimPool(opts: PoolOptions = {}): SimPool {
@@ -197,12 +247,12 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
     await Promise.all(all.map((s) => (s.exited ? Promise.resolve() : s.worker.terminate().then(() => undefined))));
   };
 
-  const runThreaded = (run: PreparedRun, input: SimInput, opts: RunOptions, maxRunMs: number, chunkPaths: number, t0: number, used: number) =>
-    new Promise<SimOutput>((resolve, reject) => {
+  const runThreaded = <C, R>(work: Work<C, R>, input: SimInput, opts: RunOptions, maxRunMs: number, chunkPaths: number, t0: number, used: number) =>
+    new Promise<R>((resolve, reject) => {
       const runId = ++runCounter;
-      const chunks = chunkRanges(run.paths, chunkPaths);
+      const chunks = chunkRanges(work.to, chunkPaths, work.from);
+      const totalPaths = work.to - work.from;
       const received = new Uint8Array(chunks.length);
-      const summary = createRunSummary(run);
       let next = 0;
       let done = 0;
       let settled = false;
@@ -229,8 +279,7 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
         settled = true;
         detach();
         try {
-          const result = aggregate(run, summary);
-          resolve(toSimOutput(run, result, { elapsedMs: performance.now() - t0, threads: used }));
+          resolve(work.finish(performance.now() - t0, used));
         } catch (e) {
           terminateAll().then(
             () => reject(e),
@@ -245,13 +294,14 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
         const m: ChunkMessage = { type: "chunk", runId, chunkId, pathStart, pathCount };
         slot.worker.postMessage(m);
       };
-      const onChunk = (chunkId: number, chunk: ChunkSummary) => {
+      const onChunk = (chunkId: number, chunk: C) => {
         const range = chunks[chunkId];
-        if (range === undefined || received[chunkId] === 1 || chunk.pathStart !== range[0] || chunk.pathCount !== range[1]) {
+        const [start, count] = work.rangeOf(chunk);
+        if (range === undefined || received[chunkId] === 1 || start !== range[0] || count !== range[1]) {
           throw new SimulationWorkerError(`a simulation thread reported chunk ${chunkId} that was not asked for`);
         }
         received[chunkId] = 1;
-        addChunk(summary, chunk);
+        work.add(chunk);
         done += range[1];
       };
 
@@ -270,48 +320,53 @@ export function createSimPool(opts: PoolOptions = {}): SimPool {
             if (m.type === "error") return fail(rebuildError(m));
             if (m.type === "ready") return dispatch(slot);
             try {
-              onChunk(m.chunkId, m.summary);
+              onChunk(m.chunkId, m.summary as C);
             } catch (e) {
               return fail(e instanceof SimulationWorkerError ? e : new SimulationWorkerError(`a simulation thread sent a chunk that does not fit the run`, { cause: e }));
             }
             try {
-              opts.onProgress?.({ donePaths: done, totalPaths: run.paths, elapsedMs: performance.now() - t0 });
+              opts.onProgress?.({ donePaths: done, totalPaths, elapsedMs: performance.now() - t0 });
             } catch (e) {
               return fail(e instanceof Error ? e : new Error(String(e)));
             }
             if (settled) return; // onProgress aborted the run
-            if (done === run.paths) finish();
+            if (done === totalPaths) finish();
             else dispatch(slot);
           },
         };
       }
-      const init: InitMessage = { type: "init", runId, input, engineVersion: ENGINE_VERSION, dataVersion: DATA_VERSION };
+      const init: InitMessage = { type: "init", mode: work.mode, runId, input, engineVersion: ENGINE_VERSION, dataVersion: DATA_VERSION };
       for (const slot of active) slot.worker.postMessage(init);
       if (cancelled(opts.signal)) onAbort();
     });
+
+  /** Checks, prepares and simulates one piece of work; one at a time in a pool. */
+  const perform = async <C, R>(input: SimInput, opts: RunOptions, workOf: (run: PreparedRun) => Work<C, R>): Promise<R> => {
+    if (closed) throw new Error("the simulation pool is closed");
+    if (running) throw new Error("the simulation pool is already running a simulation");
+    running = true;
+    try {
+      const t0 = performance.now();
+      const { maxRunMs, chunkPaths } = checkRunOptions(opts);
+      if (cancelled(opts.signal)) throw new SimulationCancelledError("cancelled");
+      const run = prepare(input);
+      const work = workOf(run);
+      const chunkCount = Math.ceil((work.to - work.from) / chunkPaths);
+      const used = threads < chunkCount ? threads : chunkCount;
+      if (used === 0) return await runInline(run, work, opts, maxRunMs, chunkPaths, t0, () => closed);
+      return await runThreaded(work, input, opts, maxRunMs, chunkPaths, t0, used);
+    } finally {
+      running = false;
+    }
+  };
 
   return {
     threads,
     get liveWorkers() {
       return slots.length;
     },
-    async run(input, opts = {}) {
-      if (closed) throw new Error("the simulation pool is closed");
-      if (running) throw new Error("the simulation pool is already running a simulation");
-      running = true;
-      try {
-        const t0 = performance.now();
-        const { maxRunMs, chunkPaths } = checkRunOptions(opts);
-        if (cancelled(opts.signal)) throw new SimulationCancelledError("cancelled");
-        const run = prepare(input);
-        const chunkCount = Math.ceil(run.paths / chunkPaths);
-        const used = threads < chunkCount ? threads : chunkCount;
-        if (used === 0) return await runInline(run, opts, maxRunMs, chunkPaths, t0, () => closed);
-        return await runThreaded(run, input, opts, maxRunMs, chunkPaths, t0, used);
-      } finally {
-        running = false;
-      }
-    },
+    run: (input, opts = {}) => perform(input, opts, runWork),
+    score: (input, range, opts = {}) => perform(input, opts, (run) => scoreWork(run, range.from, range.to)),
     async close() {
       closed = true;
       if (abortCurrent !== null) abortCurrent(new SimulationCancelledError("cancelled", POOL_CLOSED));
