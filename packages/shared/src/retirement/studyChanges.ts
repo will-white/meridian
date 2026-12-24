@@ -1,0 +1,69 @@
+import type { PersonId } from "../enums.js";
+import type { MonthKey } from "../months.js";
+import { ageMonth } from "./clock.js";
+import { diffPatch, effectiveProfileDoc, mergePatch } from "./mergePatch.js";
+import type { Person } from "./profile.js";
+import { resolvePlan, type PlannerEnv, type ResolveResult } from "./resolve.js";
+import type { RunSettings } from "./settings.js";
+import type { CandidateLabel, RetirementAgeOption, StudySource } from "./studies.js";
+
+/**
+ * What a study's choice changes in a plan (Phase 5 optimizers.md §5, §7): a merge patch over the
+ * scenario's effective document and the run settings. The study scores a choice through these
+ * functions and `applyStudy` saves it through them, so a saved winner is the plan that was scored.
+ */
+export interface StudyChange {
+  /** RFC 7396, over the effective document: a null removes the key, a month typed in the profile included. */
+  readonly patch: Record<string, unknown>;
+  readonly settings: RunSettings;
+}
+
+export function candidateChange(label: CandidateLabel, settings: RunSettings): StudyChange {
+  switch (label.type) {
+    case "order":
+      return { patch: {}, settings: { ...settings, withdrawalOrder: label.order } };
+    case "no_conversions":
+      return { patch: { rothConversions: null }, settings: { ...settings, conversions: { kind: "schedule" } } };
+    case "schedule":
+      return { patch: {}, settings: { ...settings, conversions: { kind: "schedule" } } };
+    case "conversions":
+      return { patch: {}, settings: { ...settings, conversions: label.rule } };
+    case "claiming":
+      return { patch: { socialSecurity: Object.fromEntries(label.ages.map(({ personId, years, months }) => [personId, { claimAge: { years, months } }])) }, settings };
+  }
+}
+
+/** Retiring at an option's ages, in the month each is reached; an age reached before the plan starts means the plan's first month. */
+export function retirementPatch(
+  option: Pick<RetirementAgeOption, "now" | "ages">,
+  people: { readonly [id in PersonId]?: Pick<Person, "birthYear" | "birthMonth"> | undefined },
+  startMonth: MonthKey,
+): Record<string, unknown> {
+  const change = ({ personId, age }: { personId: PersonId; age: number }) => {
+    const person = people[personId];
+    if (person === undefined) throw new RangeError(`retirementPatch: no ${personId} in this household`);
+    const past = option.now || ageMonth(person.birthYear, person.birthMonth, age) <= startMonth;
+    return [personId, past ? { retirementMonth: startMonth } : { retirementAge: age, retirementMonth: null }] as const;
+  };
+  return { people: Object.fromEntries(option.ages.map(change)) };
+}
+
+/** A typed base spending with its essential part (both a year, in cents). */
+export function spendingPatch(annualCents: string, essentialAnnualCents: string): Record<string, unknown> {
+  return { spending: { base: { mode: "manual", annualCents }, essential: { mode: "manual", annualCents: essentialAnnualCents } } };
+}
+
+/**
+ * Resolves the study's scenario again with a change on top (F7). The change goes over the
+ * scenario's effective document, and what comes out is stated as overrides of the profile: the same
+ * minimal patch a scenario saved with that change would store, so both freeze the same input.
+ */
+export function createStudyResolver(source: StudySource, env: Omit<PlannerEnv, "engineVersion">): (patch: Record<string, unknown>, settings?: RunSettings) => ResolveResult {
+  const { doc, baseline, today, meta } = source;
+  const effective = effectiveProfileDoc(doc, source.overrides);
+  return (patch, settings = source.settings) => {
+    // Overrides that no longer apply are the resolver's to report.
+    const overrides = effective.ok ? diffPatch(doc, mergePatch(effective.doc, patch)) : source.overrides;
+    return resolvePlan({ doc, baseline, overrides, settings }, { ...env, today, meta });
+  };
+}

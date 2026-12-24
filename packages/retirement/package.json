@@ -20,6 +20,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node/index.ts",
+    "./studies": "./src/studies/index.ts",
     "./testing": "./src/testing/index.ts"
   }
 }

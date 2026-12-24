@@ -1,0 +1,706 @@
+import {
+  RetirementProfileDoc,
+  StudyInput,
+  StudyResult,
+  STATES_WITH_OWN_AGE_CURVE,
+  STATE_TAX_MODULES,
+  STUDY_NOTES,
+  TIE_Z,
+  Z95,
+  canonicalJson,
+  chargesOff,
+  createStudyResolver,
+  defaultRunSettings,
+  type RetirementProfileDocInput,
+  type RunSettings,
+  type SimInput,
+  type StudyKind,
+  type StudyObjective,
+  type StudyQuestion,
+} from "@meridian/shared";
+import { fixtureResolveArgs, fixtureResolveContext } from "@meridian/shared/src/retirement/testFixtures.js";
+import { describe, expect, it } from "vitest";
+import { WILSON_Z } from "../aggregate.js";
+import { EngineInputError, EngineInvariantError } from "../errors.js";
+import { realPlannerEnv } from "../plannerEnv.js";
+import { prepare } from "../prepare.js";
+import { invNorm } from "../rng.js";
+import { type PathScores, createPathScores, scoreChunk } from "../score.js";
+import { STATE_MODULES, loadChargeData, stateModule } from "../tax/charges/index.js";
+import { claimingCandidates, conversionWindow, orderCandidates, rothCandidates, rothVariants } from "./candidates.js";
+import { retirementOptions } from "./earliestRetirement.js";
+import { freshSeed, runStudy, type StudyDeps, type StudyProgress } from "./index.js";
+import { breakEvenHeirBp, pickWinner, verdictOf, type Scored } from "./selection.js";
+import { StudyRun } from "./track.js";
+
+/**
+ * The studies on made-up scorers: every expected value is worked out by hand from the formula the
+ * scorer answers with (optimizers.md §10.2, §10.4), and the last block runs the real engine.
+ */
+
+// ---- Helpers ----
+
+interface FrozenOptions {
+  /** Edits the fixture's document before it is parsed. */
+  doc?: (doc: RetirementProfileDocInput) => void;
+  overrides?: Record<string, unknown>;
+  settings?: Partial<RunSettings>;
+}
+
+/** A study of the shared fixture's household (Alex, June 1975, and Sam, September 1977; plan from October 2026), resolved as the service does. */
+function frozenStudy<K extends StudyKind>(question: { kind: K; params?: Partial<Extract<StudyQuestion, { kind: K }>["params"]> }, o: FrozenOptions = {}): Extract<StudyInput, { kind: K }> {
+  const args = fixtureResolveArgs();
+  const raw = structuredClone(args.doc) as RetirementProfileDocInput;
+  o.doc?.(raw);
+  const { today, meta } = fixtureResolveContext();
+  const source = {
+    doc: RetirementProfileDoc.parse(raw),
+    overrides: o.overrides ?? {},
+    settings: { ...defaultRunSettings(), ...o.settings },
+    baseline: args.baseline,
+    today,
+    meta,
+  };
+  const { input, issues } = createStudyResolver(source, realPlannerEnv())({});
+  if (input === undefined) throw new Error(`the test's plan does not resolve: ${JSON.stringify(issues.filter((i) => i.severity === "error"))}`);
+  return StudyInput.parse({ schemaVersion: 1, kind: question.kind, params: question.params ?? {}, base: input, source }) as Extract<StudyInput, { kind: K }>;
+}
+
+/** One path's figures; what is left out is 0, and a path succeeds unless it says otherwise. */
+interface PathFigures {
+  success?: boolean;
+  free?: number;
+  deferred?: number;
+  spend?: number;
+  federalTax?: number;
+  charges?: number;
+  convertedReal?: number;
+  convertingYears?: number;
+  taxFromPreTaxYears?: number;
+}
+
+interface FakeEngine extends StudyDeps {
+  /** Every scoring call, in order. */
+  readonly calls: { input: SimInput; from: number; to: number }[];
+  readonly progress: StudyProgress[];
+}
+
+/** A scorer that answers path k of a plan from a formula. */
+function fakeEngine(frozen: StudyInput, figures: (input: SimInput, k: number) => PathFigures, o: { paths?: number } = {}): FakeEngine {
+  const calls: FakeEngine["calls"] = [];
+  const progress: StudyProgress[] = [];
+  return {
+    calls,
+    progress,
+    paths: (input) => o.paths ?? input.settings.paths,
+    resolve: createStudyResolver(frozen.source, realPlannerEnv()),
+    onProgress: (p) => void progress.push(p),
+    score: async (input, { from, to }): Promise<PathScores> => {
+      calls.push({ input, from, to });
+      const out = createPathScores(from, to);
+      for (let k = from; k < to; k++) {
+        const { success = true, ...numbers } = figures(input, k);
+        out.success[k - from] = success ? 1 : 0;
+        for (const [name, value] of Object.entries(numbers) as [Exclude<keyof PathFigures, "success">, number][]) out[name][k - from] = value;
+      }
+      return out;
+    },
+  };
+}
+
+const all = (n: number) => ({ paths: n });
+const age = (input: SimInput, who = 0) => Number(input.household.people[who]!.retirementMonth.slice(0, 4)) - input.household.people[who]!.birthYear;
+const spending = (input: SimInput) => Number(input.spending.baseAnnualCents) / 100;
+const reasonsOf = (e: { reasons: { code: string }[] }) => e.reasons.map((r) => r.code);
+
+// ---- Constants ----
+
+describe("constants shared cannot import", () => {
+  it("Z95 is Wilson's z, TIE_Z is invNorm(0.995)", () => {
+    expect(Z95).toBe(WILSON_Z);
+    expect(TIE_Z).toBe(invNorm(0.995));
+  });
+
+  it("the state modules and the states with their own age curve equal the engine's data", () => {
+    const data = loadChargeData();
+    expect(Object.keys(STATE_TAX_MODULES)).toEqual(Object.keys(STATE_MODULES));
+    for (const [code, info] of Object.entries(STATE_TAX_MODULES)) {
+      const sets = stateModule(code)!.ruleSets(data);
+      expect(info.ruleSets, code).toEqual(sets.map((r) => r.id));
+      expect(info.disputed, code).toEqual(sets.filter((r) => r.disputed).map((r) => r.id));
+    }
+    expect(STATES_WITH_OWN_AGE_CURVE).toEqual(data.aca.statesWithOwnCurve);
+  });
+
+  it("O6 the fresh seed", () => {
+    expect([freshSeed(1), freshSeed(2_147_483_649), freshSeed(0), freshSeed(4_294_967_295)]).toEqual([2_147_483_649, 1, 2_147_483_648, 2_147_483_647]);
+  });
+});
+
+// ---- Selection (O1, O2, O5, O7) ----
+
+describe("selection and verdict", () => {
+  /** Named plans of `n` paths, each path's figures by formula, as scored tracks. */
+  async function plans(n: number, figures: Record<string, (k: number) => PathFigures>, objective: StudyObjective = "after_tax_wealth") {
+    const frozen = frozenStudy({ kind: "withdrawal_order" });
+    const deps = fakeEngine(frozen, (input, k) => figures[input.meta.scenarioName]!(k), all(n));
+    const run = new StudyRun(frozen, deps);
+    const list: Scored[] = [];
+    for (const key of Object.keys(figures)) {
+      const track = run.track({ ...frozen.base, meta: { ...frozen.base.meta, scenarioName: key } });
+      await run.extend(track, n);
+      list.push({ key, track });
+    }
+    const pick = (o = objective) => {
+      const { leader, winner, tied, eligible } = pickWinner(run, list, list, list[0]!, o);
+      return { leader: leader.key, winner: winner.key, tied: [...tied], eligible: [...eligible] };
+    };
+    return { run, list, pick, track: (key: string) => list.find((c) => c.key === key)!.track };
+  }
+
+  it("O1 after-tax wealth: 128,000 free and 176,000 deferred at 22% leave 265,280", async () => {
+    // 128,000 + 0.78 × 176,000 = 128,000 + 137,280; with 10,000 spent the lifetime income is 275,280.
+    const { track } = await plans(1, { a: () => ({ free: 128_000, deferred: 176_000, spend: 10_000 }) });
+    expect(track("a").score()).toMatchObject({
+      afterTaxReal: { p10: "26528000", p50: "26528000", mean: "26528000" },
+      freeMean: "12800000",
+      deferredMean: "17600000",
+      lifetimeIncomeMean: "27528000",
+    });
+  });
+
+  it("O2 the break-even heir rate: 36,000 more free and 40,000 less deferred tie at 10%", async () => {
+    const { track } = await plans(1, { a: () => ({ free: 0, deferred: 100_000 }), b: () => ({ free: 36_000, deferred: 60_000 }), c: () => ({ free: 5, deferred: 100_000 }) });
+    expect(breakEvenHeirBp(track("a"), track("b"))).toBe(1000);
+    expect(breakEvenHeirBp(track("a"), track("c"))).toBeUndefined();
+    // At the default 22%: 36,000 − 0.78 × 40,000 = 4,800.
+    expect(Number(track("b").score().afterTaxReal.mean) - Number(track("a").score().afterTaxReal.mean)).toBe(480_000);
+  });
+
+  it("O5 a leader whose futures fail more often is out; of two that tie, the first in the list wins", async () => {
+    // A: +50,000, wins path 0 (naive fails there) and loses paths 1 to 12: 10² / 13 = 7.69 > 3.841.
+    // B: +40,000. C: +39,500 ± 10,000 by turns: against B the mean is −500 and its error 10,000 / √1,999 = 223.7,
+    // and 500 < 2.5758 × 223.7 = 576.
+    const naive = (k: number) => ({ success: k !== 0, free: 1_000_000 });
+    const { pick } = await plans(2000, {
+      naive,
+      A: (k) => ({ success: k === 0 || k > 12, free: 1_050_000 }),
+      C: (k) => ({ ...naive(k), free: 1_039_500 + (k % 2 === 0 ? 10_000 : -10_000) }),
+      B: (k) => ({ ...naive(k), free: 1_040_000 }),
+    });
+    expect(pick()).toEqual({ leader: "B", winner: "C", tied: ["C", "B"], eligible: ["naive", "C", "B"] });
+  });
+
+  it("a practical tie: less than 0.1% of the naive plan's mean, however certain", async () => {
+    const flat = (free: number) => () => ({ free });
+    const near = await plans(10, { naive: flat(1_000_000), a: flat(1_000_999) });
+    expect(near.pick()).toMatchObject({ leader: "a", winner: "naive", tied: ["naive", "a"] });
+    const apart = await plans(10, { naive: flat(1_000_000), a: flat(1_001_000) });
+    expect(apart.pick()).toMatchObject({ leader: "a", winner: "a", tied: ["a"] });
+  });
+
+  it("success: the naive plan wins any tie it is in; else the most after-tax wealth of the tie set", async () => {
+    // Fails in the first n paths: 5 against 0 is 4² / 5 = 3.2, a tie; 6 is 5² / 6 = 4.17, not one.
+    const failing = (n: number, free: number) => (k: number) => ({ success: k >= n, free });
+    expect((await plans(100, { naive: failing(5, 1), a: failing(0, 9) })).pick("success")).toMatchObject({ leader: "a", winner: "naive" });
+    const { pick } = await plans(100, { naive: failing(20, 1), a: failing(3, 5), b: failing(0, 2), c: failing(1, 3) });
+    expect(pick("success")).toEqual({ leader: "b", winner: "a", tied: ["a", "b", "c"], eligible: ["naive", "a", "b", "c"] });
+  });
+
+  it("the verdict on the paths that decide", async () => {
+    const naive = () => ({ free: 100 });
+    const { run, track } = await plans(1000, {
+      naive,
+      better: () => ({ free: 110 }),
+      // One path in ten gains 1,000, the others lose 10: the mean is +91, the median −10.
+      few: (k) => ({ free: k % 10 === 0 ? 1100 : 90 }),
+      worse: () => ({ free: 90 }),
+      riskier: (k) => ({ free: 110, success: k > 9 }),
+    });
+    const verdict = (key: string, objective: StudyObjective = "after_tax_wealth") => verdictOf(run.pair(track("naive"), track(key), "afterTax"), objective);
+    expect(["better", "few", "worse", "riskier"].map((k) => verdict(k))).toEqual(["beats_naive", "mixed", "not_confirmed", "not_confirmed"]);
+    expect(verdict("better", "success")).toBe("not_confirmed");
+    expect(verdictOf(run.pair(track("riskier"), track("naive"), "afterTax"), "success")).toBe("beats_naive");
+  });
+
+  it("O7 the paths that must succeed, rounded up", () => {
+    const frozen = frozenStudy({ kind: "sensitivity" });
+    const need = (paths: number) => new StudyRun(frozen, fakeEngine(frozen, () => ({}), all(paths))).need(9000);
+    expect([need(10_000), need(69)]).toEqual([9000, 63]); // 0.9 × 69 = 62.1
+  });
+});
+
+// ---- Candidate lists ----
+
+describe("candidate lists", () => {
+  it("withdrawal orders: the standard ones with the plan's reserve, and the plan's own when it is another", () => {
+    const own = (bracket: number) => orderCandidates({ ...defaultRunSettings(), withdrawalOrder: { kind: "bracket_fill", bracket, cashReserveCents: "700" } });
+    const standard = ["order:proportional", "order:bracket_fill:0", "order:bracket_fill:1", "order:bracket_fill:2", "order:bracket_fill:3"];
+    expect(own(4).specs.map((s) => s.key)).toEqual(["order:default", "order:bracket_fill:4", ...standard]);
+    expect(own(2).specs.map((s) => s.key)).toEqual(["order:default", "order:bracket_fill:2", ...standard.filter((k) => k !== "order:bracket_fill:2")]);
+    expect(own(2).specs.every((s) => s.label.type === "order" && s.label.order.cashReserveCents === "700")).toBe(true);
+  });
+
+  it("Roth: the window runs from the first drawdown year to the year before the first RMD", () => {
+    // Alex retires in 2035-06 and is 75 in 2050 (born 1960 or later: RMDs from 75), so 2035 to 2049: 15 years.
+    // Sam has no pre-tax money. 150,000 / 15 = 10,000 a year; a quarter is 2,500, to the nearest thousand 3,000.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const window = conversionWindow(frozen);
+    expect(window).toEqual({ fromYear: 2035, years: 15, lastAge: 74, birthYears: [1975], preTaxCents: 15_000_000n });
+    const { specs, naiveKey, currentKey } = rothCandidates(frozen, window);
+    expect([naiveKey, currentKey]).toEqual(["none", "schedule"]);
+    expect(specs.map((s) => s.key)).toEqual([
+      "none", "schedule", "fill:b0", "fill:b1", "fill:b2", "fill:b3", "fill:t0", "fill:t1", "fill:t2",
+      "level:300000", "level:500000", "level:1000000", "fill:b2:t0", "fill:b3:t0", "fill:b3:t1",
+    ]);
+  });
+
+  it("Roth: ceilings that cannot bind are left out, the marketplace limit comes with a quote", () => {
+    const keys = (o: FrozenOptions) => {
+      const frozen = frozenStudy({ kind: "roth_conversion" }, o);
+      return rothCandidates(frozen, conversionWindow(frozen)).specs.map((s) => s.key);
+    };
+    expect(keys({ settings: { charges: chargesOff() } }).filter((k) => /t\d|aca/.test(k))).toEqual([]);
+    const quoted = (doc: RetirementProfileDocInput) => void (doc.spending.healthcare.marketplace = { p1: { benchmarkMonthlyCents: "90000", quotedAtAge: 51 } });
+    expect(keys({ doc: quoted }).filter((k) => k.includes("aca"))).toEqual(["fill:b1:aca", "fill:b2:aca"]);
+    // The plan's own rule is the current plan, once.
+    const rule = { kind: "fill" as const, bracket: 1, underAcaLimit: false, shareBp: 10_000, window: {} };
+    expect(keys({ settings: { conversions: rule } }).slice(0, 4)).toEqual(["none", "fill:b1", "fill:b0", "fill:b2"]);
+  });
+
+  it("Roth variants: 75% and 50% of a fill, three quarters and five quarters of an amount, three years either way", () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const window = conversionWindow(frozen);
+    const variants = (key: string) => rothVariants(rothCandidates(frozen, window).specs.find((s) => s.key === key)!.label, window).map((s) => s.key);
+    expect(variants("fill:b2")).toEqual(["fill:b2:s7500", "fill:b2:s5000", "fill:b2:to71", "fill:b2:to77"]);
+    // 7,500 and 12,500 to the nearest thousand, halves up: 8,000 and 13,000.
+    expect(variants("level:1000000")).toEqual(["level:800000", "level:1300000", "level:1000000:to71", "level:1000000:to77"]);
+    expect([variants("none"), variants("schedule")]).toEqual([[], []]);
+  });
+
+  it("claiming: 62 to 70 for each person, own ages in months added, the plan's own first", () => {
+    const list = (o: FrozenOptions = {}) => claimingCandidates(frozenStudy({ kind: "claiming" }, o));
+    const both = list();
+    expect(both.specs).toHaveLength(81);
+    expect([both.naiveKey, both.currentKey, both.specs[0]!.key, both.specs[1]!.key]).toEqual(["claim:p1-67-0:p2-67-0", "claim:p1-67-0:p2-67-0", "claim:p1-67-0:p2-67-0", "claim:p1-62-0:p2-62-0"]);
+    const months = (doc: RetirementProfileDocInput) => {
+      for (const p of ["p1", "p2"] as const) (doc.socialSecurity[p] as { claimAge: object }).claimAge = { years: 66, months: 6 };
+    };
+    expect(list({ doc: months }).specs).toHaveLength(100);
+  });
+
+  it("O25 one person receiving: one row, and only ages from the plan's first month on", () => {
+    const keys = (birthMonth: number) =>
+      claimingCandidates(
+        frozenStudy(
+          { kind: "claiming" },
+          {
+            doc: (doc) => {
+              doc.socialSecurity.p1 = { mode: "receiving", monthlyCents: "200000", asOfYear: 2026, startedMonth: "2025-01" };
+              Object.assign(doc.people.p2!, { birthYear: 1962, birthMonth });
+            },
+          },
+        ),
+      ).specs.map((s) => s.key);
+    const from = (first: number) => ["claim:p2-67-0", ...[62, 63, 64, 65, 66, 68, 69, 70].filter((a) => a >= first).map((a) => `claim:p2-${a}-0`)];
+    expect(keys(10)).toEqual(from(64)); // 64 in October 2026, the plan's first month
+    expect(keys(9)).toEqual(from(65)); // 64 in September, a month too early
+  });
+
+  it("retirement ages: now, then together year by year until one reaches the last age", () => {
+    // Alex is 51 in October 2026 and plans 60; Sam is 49 and plans 62. The first move with someone still working:
+    // twelve years earlier (48 and 50; Alex, already 51, stops at once). The last: Sam at 75, Alex at 73.
+    const { base } = frozenStudy({ kind: "earliest_retirement" });
+    const options = retirementOptions(base, base.household.people);
+    expect(options.slice(0, 3).map((o) => o.key)).toEqual(["now", "p1-51:p2-50", "p1-51:p2-51"]);
+    expect(options[5]!.key).toBe("p1-52:p2-54"); // eight years earlier
+    expect(options.at(-1)!.key).toBe("p1-73:p2-75");
+    expect(options).toHaveLength(27); // now and the moves −12 to +13
+    expect(retirementOptions(base, [base.household.people[0]!]).map((o) => o.key)).toEqual(["now", ...Array.from({ length: 24 }, (_, i) => `p1-${52 + i}`)]);
+    // A plan of 73 looks five years further.
+    const late = frozenStudy({ kind: "earliest_retirement" }, { overrides: { people: { p1: { retirementAge: 73 } } } }).base;
+    expect(retirementOptions(late, [late.household.people[0]!]).at(-1)!.key).toBe("p1-78");
+  });
+});
+
+// ---- The stages ----
+
+describe("a comparison's stages", () => {
+  /** After-tax wealth 1,000,000 plus a gain that depends on the conversion rule. */
+  const gains = (gain: (key: string) => number) => (input: SimInput, k: number) => {
+    const rule = input.settings.conversions;
+    const key = rule.kind === "level" ? `level:${rule.annualCents}` : rule.kind === "fill" ? `fill:${rule.bracket ?? "-"}:${rule.irmaaTier ?? "-"}:${rule.shareBp}:${rule.window.lastAge ?? "-"}` : input.rothConversions.length > 0 ? "schedule" : "none";
+    return { free: 1_000_000 + gain(key) + (k % 7), ...(rule.kind === "schedule" ? {} : { convertedReal: 100, convertingYears: 2, taxFromPreTaxYears: key.startsWith("level") ? 2 : 0 }) };
+  };
+
+  it("screen 2,000, refine the best two once, final and confirm at the full count; no path twice", async () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const best = "fill:2:-:7500:-";
+    const deps = fakeEngine(frozen, gains((key) => (key === best ? 60_000 : key.startsWith("fill:2:-") ? 50_000 : key.startsWith("fill:1:-") ? 30_000 : key === "schedule" ? 5_000 : 0)));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ winnerKey: "fill:b2:s7500", naiveKey: "none", currentKey: "schedule", verdict: "beats_naive", objective: "after_tax_wealth", notes: [] });
+    // 15 on the first list and 4 variants of each of the best two.
+    expect(result.candidates).toHaveLength(23);
+    expect(result.candidates.filter((c) => c.stage === "refine" || c.stage === "final").length).toBeGreaterThanOrEqual(8);
+    const at = (key: string) => result.candidates.find((c) => c.key === key)!;
+    expect(at("fill:b2:s7500")).toMatchObject({ stage: "final", tied: true, eligible: true, vsNaive: { meanDiff: "6000000", seCents: "0", won: 0, lost: 0, moneyDistinct: true, betterBp: 10_000 } });
+    expect(at("fill:b0")).toMatchObject({ stage: "screen", score: { paths: 2000 } });
+    expect(result.confirm).toMatchObject({ seed: 2_147_483_649, paths: 10_000, pair: { meanDiff: "6000000" } });
+    // The current plan, and the best one outside the tie set.
+    expect(result.confirm!.others.map((o) => [o.key, o.pair.meanDiff])).toEqual([["schedule", "500000"], ["fill:b2", "5000000"]]);
+
+    const ranges = deps.calls.map((c) => `${c.input.settings.seed}:${c.from}-${c.to}`);
+    expect(ranges.filter((r) => r === "1:0-2000")).toHaveLength(23);
+    expect(ranges.filter((r) => r === "1:2000-10000")).toHaveLength(6); // four finalists, the naive and the current plan
+    expect(ranges.slice(-4)).toEqual(Array(4).fill("2147483649:0-10000"));
+    expect(ranges).toHaveLength(33);
+    const last = deps.progress.at(-1)!;
+    expect(last).toEqual({ donePaths: 23 * 2000 + 6 * 8000 + 4 * 10_000, totalPaths: last.donePaths, stage: "confirm" });
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
+    expect([...new Set(deps.progress.map((p) => p.stage))]).toEqual(["screen", "refine", "final", "confirm"]);
+  });
+
+  it("nothing better: the naive plan, the closest choice named, and the reasons with their numbers", async () => {
+    // Every rule gives up 40,000 of free money to save pre-tax money for heirs: behind the naive plan.
+    const frozen = frozenStudy({ kind: "roth_conversion" }, { doc: (d) => void (d.rothConversions = {}) });
+    const deps = fakeEngine(frozen, (input, k) => {
+      const converts = input.settings.conversions.kind !== "schedule";
+      return converts
+        ? { free: 520_000 + (k % 3), deferred: 400_000, federalTax: 90, charges: 30, convertedReal: 1, convertingYears: 3, taxFromPreTaxYears: 2 }
+        : { free: 500_000 + (k % 3), deferred: 440_000, federalTax: 100, charges: 10 };
+    });
+    // 500,000 + 0.78 × 440,000 = 843,200 against 520,000 + 0.78 × 400,000 = 832,000: −11,200. Break-even 1 − 20/40 = 50%.
+    // All rules tie, so the first in the list is a finalist: 10,000 paths with 3 converting years, 2 of them short of cash.
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ winnerKey: "none", verdict: "naive_best" });
+    expect(result.breakEvenHeirBp).toBeUndefined();
+    expect(result.reasons).toEqual([
+      { code: "naive_leads", data: { key: "fill:b0", won: 0, lost: 0, meanDiffCents: "-1120000", seCents: "0" } },
+      { code: "heir_rate_below_break_even", data: { key: "fill:b0", heirTaxBp: 2200, breakEvenBp: 5000 } },
+      { code: "charges_eat_it", data: { key: "fill:b0", federalTaxDiffCents: "-1000", chargesDiffCents: "2000" } },
+      { code: "tax_from_pre_tax", data: { key: "fill:b0", years: 20_000, convertingYears: 30_000 } },
+      { code: "already_best", data: { key: "none" } },
+    ]);
+  });
+
+  it("why a leader was not recommended: more failures, a lead the fresh paths do not repeat, a few very good futures", async () => {
+    const frozen = frozenStudy({ kind: "withdrawal_order" });
+    const study = async (proportional: (seed: number, k: number) => PathFigures) => {
+      const figures = (input: SimInput, k: number) =>
+        input.settings.withdrawalOrder.kind === "proportional" ? proportional(input.settings.seed, k) : { free: input.settings.withdrawalOrder.kind === "default" ? 1_000_000 : 990_000 };
+      const { winnerKey, verdict, reasons } = StudyResult.parse(await runStudy(frozen, fakeEngine(frozen, figures)));
+      return { winnerKey, verdict, reasons };
+    };
+    // 0 won and 20 lost: 19² / 20 = 18.05 > 3.841.
+    expect(await study((_, k) => ({ free: 1_100_000, success: k >= 20 }))).toEqual({
+      winnerKey: "order:default",
+      verdict: "naive_best",
+      reasons: [
+        { code: "success_falls", data: { key: "order:proportional", won: 0, lost: 20, fresh: false } },
+        { code: "naive_leads", data: { key: "order:bracket_fill:0", won: 0, lost: 0, meanDiffCents: "-1000000", seCents: "0" } },
+        { code: "already_best", data: { key: "order:default" } },
+      ],
+    });
+    expect(await study((seed) => ({ free: seed === 1 ? 1_050_000 : 1_000_000 }))).toEqual({
+      winnerKey: "order:proportional",
+      verdict: "not_confirmed",
+      reasons: [{ code: "within_noise", data: { key: "order:proportional", won: 0, lost: 0, meanDiffCents: "0", seCents: "0", fresh: true } }],
+    });
+    // One path in ten gains 200,000 and the others lose 1,000: 20,000 − 900 = 19,100 on average.
+    const few = await study((_, k) => ({ free: k % 10 === 0 ? 1_200_000 : 999_000 }));
+    expect(few).toMatchObject({ winnerKey: "order:proportional", verdict: "mixed", reasons: [{ code: "median_not_ahead", data: { meanDiffCents: "1910000", medianDiffCents: "-100000", fresh: true } }] });
+    // 500 more is under 0.1% of a million: a practical tie, so the naive plan stays.
+    expect(await study(() => ({ free: 1_000_500 }))).toMatchObject({
+      winnerKey: "order:default",
+      reasons: [{ code: "within_noise", data: { key: "order:proportional", meanDiffCents: "50000", fresh: false } }, { code: "already_best" }],
+    });
+  });
+
+  it("no pre-tax money: only the plans that need none, and the reason", async () => {
+    const doc = (d: RetirementProfileDocInput) => {
+      d.rothConversions = {};
+      d.accounts!["a0000000-0000-4000-8000-000000000001"] = { include: false };
+    };
+    const frozen = frozenStudy({ kind: "roth_conversion" }, { doc });
+    const result = await runStudy(frozen, fakeEngine(frozen, () => ({ free: 5 })));
+    expect(result.candidates.map((c) => c.key)).toEqual(["none"]);
+    expect(reasonsOf(result)).toEqual(["no_pre_tax", "already_best"]);
+  });
+
+  it("a plan that cannot run is listed with its issue; an engine fault fails the study", async () => {
+    const frozen = frozenStudy({ kind: "withdrawal_order" });
+    const refusing = fakeEngine(frozen, (input) => {
+      if (input.settings.withdrawalOrder.kind === "proportional") throw new EngineInputError("made_up", "This order cannot run.");
+      return { free: 10 };
+    });
+    const result = StudyResult.parse(await runStudy(frozen, refusing));
+    expect(result.candidates.find((c) => c.key === "order:proportional")).toEqual({
+      key: "order:proportional",
+      label: { type: "order", order: { kind: "proportional", cashReserveCents: "0" } },
+      status: "invalid",
+      issue: { code: "made_up", severity: "error", path: "settings", message: "This order cannot run." },
+      eligible: false,
+      tied: false,
+    });
+    expect(result.candidates.filter((c) => c.status === "scored")).toHaveLength(5);
+    const broken = fakeEngine(frozen, () => {
+      throw new EngineInvariantError("made_up", "broken");
+    });
+    await expect(runStudy(frozen, broken)).rejects.toThrow(EngineInvariantError);
+  });
+
+  it("history with fixed lifetimes: every start year at once, no fresh paths, no standard error", async () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" }, { settings: { returnModel: { kind: "historical", cohorts: "auto" } } });
+    const deps = fakeEngine(frozen, gains((key) => (key === "fill:1:-:10000:-" ? 9000 : 0)), all(69));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ winnerKey: "fill:b1", verdict: "beats_naive", notes: ["no_sampling"] });
+    expect(result.confirm).toBeUndefined();
+    expect(result.candidates[2]!.vsNaive!.seCents).toBeUndefined();
+    expect(deps.calls.every((c) => c.from === 0 && c.to === 69)).toBe(true);
+  });
+
+  it("history with drawn lifetimes says that only those are new", async () => {
+    const doc = (d: RetirementProfileDocInput) => void (d.people.p1.longevity = { mode: "mortality", sex: "female" });
+    const frozen = frozenStudy({ kind: "withdrawal_order" }, { doc, settings: { returnModel: { kind: "historical", cohorts: "auto" } } });
+    const result = await runStudy(frozen, fakeEngine(frozen, () => ({ free: 1 })));
+    expect(result.notes).toEqual(["fresh_lifetimes_only"]);
+    expect(result.confirm).toBeDefined();
+  });
+
+  it("claiming by success; a typed life expectancy is remarked on", async () => {
+    // Alex at 70 funds the first 9,300 paths of 10,000, any other age 9,000.
+    const frozen = frozenStudy({ kind: "claiming" });
+    const claims = (input: SimInput) => input.socialSecurity.people.map((p) => (p.mode === "estimate" ? p.claimAgeMonths / 12 : 0));
+    const deps = fakeEngine(frozen, (input, k) => ({ success: k % 100 < (claims(input)[0] === 70 ? 93 : 90), free: 1000 - claims(input)[1]! }));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    // Every age of Sam ties with Alex at 70; the most after-tax wealth is Sam's 62.
+    expect(result).toMatchObject({ winnerKey: "claim:p1-70-0:p2-62-0", naiveKey: "claim:p1-67-0:p2-67-0", verdict: "beats_naive", notes: ["fixed_life_expectancy"] });
+    expect(result.confirm!.pair).toMatchObject({ won: 300, lost: 0, successDistinct: true });
+    expect(result.candidates.filter((c) => c.tied).map((c) => c.key)).toHaveLength(9);
+  });
+});
+
+// ---- Solvers ----
+
+describe("safe spending", () => {
+  const solve = async (targetBp: number, figures: (input: SimInput, k: number) => PathFigures, paths = 10, o: FrozenOptions = {}) => {
+    const frozen = frozenStudy({ kind: "safe_spending", params: { targetBp } }, o);
+    const result = StudyResult.parse(await runStudy(frozen, fakeEngine(frozen, figures, all(paths))));
+    if (result.answer?.kind !== "safe_spending") throw new Error("not a spending answer");
+    return result.answer;
+  };
+  /** Path k fails above 40,000 + 5,000 k. */
+  const ladder = (input: SimInput, k: number) => ({ success: spending(input) <= 40_000 + 5_000 * k });
+
+  it("O21 ten futures that fail above 40, 45, … 85 thousand", async () => {
+    // 80%: need 8, met by the thresholds from 50,000 up. Band: 1.96 × √(10 × 0.8 × 0.2) = 2.48, so 3 paths:
+    // need 8 + 3, at most all 10, gives 40,000; need 5 gives 65,000.
+    const at80 = await solve(8000, ladder);
+    expect(at80).toMatchObject({ outcome: "found", needPaths: 8, annualCents: "5000000", band: { lowCents: "4000000", highCents: "6500000" }, nonMonotone: false });
+    expect(at80.probes.find((p) => p.annualCents === "5000000")!.successPaths).toBe(8);
+    expect(at80.probes.find((p) => p.annualCents === "5010000")!.successPaths).toBe(7);
+    // The fixture spends 39,550 in categories and 450 without one: 40,000, funded by all ten.
+    expect(at80.planAnnualCents).toBe("4000000");
+    expect(at80.confirm).toMatchObject({ seed: 2_147_483_649, answer: { paths: 10, successPaths: 8 }, plan: { successPaths: 10 } });
+    expect((await solve(9000, ladder)).annualCents).toBe("4500000");
+    expect(await solve(9900, ladder)).toMatchObject({ needPaths: 10, annualCents: "4000000" });
+  });
+
+  it("the search goes down from a plan that spends too much, and stops at 0", async () => {
+    const poor = await solve(9000, (input) => ({ success: spending(input) <= 1_234 }));
+    expect(poor.annualCents).toBe("120000"); // 1,200 is funded and 1,300 is not
+    expect(await solve(9000, (input) => ({ success: spending(input) === 0 }))).toMatchObject({ outcome: "found", annualCents: "0" });
+    const never = await solve(9000, () => ({ success: false }));
+    expect(never).toMatchObject({ outcome: "even_zero_fails" });
+    expect(never.probes[0]).toMatchObject({ annualCents: "0", successPaths: 0 });
+    expect(await solve(9000, () => ({}))).toMatchObject({ outcome: "beyond_search" });
+  });
+
+  it("the full count decides where the first 2,000 paths mislead", async () => {
+    // Of the first 2,000 paths all fail above 60,000; of the rest, 95% are funded up to 80,000. 90% of 10,000 is
+    // 9,000; above 60,000 at most 7,600 succeed, so 60,000 stands. With the first paths the rich ones, it moves.
+    const cautious = await solve(9000, (input, k) => ({ success: spending(input) <= (k < 2000 ? 60_000 : 80_000) }), 10_000);
+    expect(cautious.annualCents).toBe("6000000");
+    const hopeful = await solve(9000, (input, k) => ({ success: spending(input) <= (k < 2000 ? 90_000 : 50_000) }), 10_000);
+    expect(hopeful.annualCents).toBe("5000000");
+  });
+
+  it("O22 a gap in the ladder: the two inequalities hold, and the disorder is noted when it was seen", async () => {
+    const gap = (input: SimInput, k: number) => ({ success: ladder(input, k).success && !(k === 9 && spending(input) > 47_000 && spending(input) < 48_000) });
+    const answer = await solve(8000, gap);
+    const count = (dollars: number) => Array.from({ length: 10 }, (_, k) => gap({ spending: { baseAnnualCents: String(dollars * 100) } } as SimInput, k)).filter((p) => p.success).length;
+    const found = Number(answer.annualCents) / 100;
+    expect(count(found)).toBeGreaterThanOrEqual(8);
+    expect(count(found + 100)).toBeLessThan(8);
+    const counts = answer.probes.map((p) => p.successPaths);
+    expect(answer.nonMonotone).toBe(counts.some((n, i) => counts.slice(0, i).some((m) => m < n)));
+  });
+
+  it("the essential part follows, truncated; the rest of the plan stays", async () => {
+    const essential = { overrides: { spending: { essential: { mode: "manual", annualCents: "1234567" } } } };
+    const seen = new Map<string, SimInput>();
+    await solve(8000, (input, k) => {
+      seen.set(input.spending.baseAnnualCents, input);
+      return ladder(input, k);
+    }, 10, essential);
+    const plan = frozenStudy({ kind: "safe_spending" }, essential).base;
+    // 1,234,567 of 4,000,000: at 5,000,000 it is 1,234,567 × 5 / 4 = 1,543,208.75.
+    const at = seen.get("5000000")!;
+    expect(at.spending).toEqual({ ...plan.spending, baseAnnualCents: "5000000", essentialAnnualCents: "1543208" });
+  });
+
+  it("not for rules that set spending themselves, nor for a plan that spends nothing", async () => {
+    const vpw = { kind: "vpw" as const, stockRealBp: 500, bondRealBp: 190, lastWithdrawalAge: 99, maxRateBp: 1000 };
+    expect(await solve(9000, ladder, 10, { settings: { strategy: vpw } })).toMatchObject({ outcome: "not_applicable", reason: "rule_sets_spending", probes: [] });
+    const nothing = { spending: { base: { mode: "manual", annualCents: "0" }, essential: { mode: "manual", annualCents: "0" } } };
+    expect(await solve(9000, ladder, 10, { overrides: nothing })).toMatchObject({ outcome: "not_applicable", reason: "no_base_spending" });
+  });
+});
+
+describe("earliest retirement", () => {
+  const solve = async (rate: (age: number) => number, params: Partial<Extract<StudyQuestion, { kind: "earliest_retirement" }>["params"]> = {}, o: FrozenOptions = {}) => {
+    const frozen = frozenStudy({ kind: "earliest_retirement", params: { who: "p1", ...params } }, o);
+    const deps = fakeEngine(frozen, (input, k) => ({ success: k < Math.round(rate(age(input)) * 100) }));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    if (result.answer?.kind !== "earliest_retirement") throw new Error("not a retirement answer");
+    return { answer: result.answer, notes: result.notes, option: (key: string) => (result.answer as { options: { key: string }[] }).options.find((x) => x.key === key) };
+  };
+  /** Percent of futures by age: `known`, the lowest below them and the highest above. */
+  const table = (known: Record<number, number>) => (a: number) => known[a] ?? (a < Number(Object.keys(known)[0]) ? 70 : 95);
+
+  it("O23 the first age that meets the target, and whether the one before is too close to call", async () => {
+    const { answer, option, notes } = await solve(table({ 60: 80, 61: 86, 62: 89.4, 63: 90.6, 64: 92 }));
+    expect(answer).toMatchObject({ outcome: "age", answerKey: "p1-63", needPaths: 9000, nonMonotone: false });
+    // Wilson for 8,940 of 10,000: 0.89385 ± 0.00603, up to 89.99%.
+    expect(option("p1-62")).toMatchObject({ successPaths: 8940, ci95Bp: [8878, 8999], tooClose: false });
+    expect(option("p1-61")).toBeDefined();
+    expect(option("p1-64")).toMatchObject({ successPaths: 9200, tooClose: false });
+    expect(answer.confirm).toMatchObject({ seed: 2_147_483_649, options: [{ key: "p1-62" }, { key: "p1-63", successPaths: 9060 }] });
+    expect(notes).toEqual(["claiming_ages_unchanged"]);
+    const close = await solve(table({ 60: 80, 61: 86, 62: 89.5, 63: 90.6, 64: 92 }));
+    expect(close.option("p1-62")).toMatchObject({ tooClose: true }); // up to 90.09%
+  });
+
+  it("O24 an earlier age that also meets it wins, when the two before it do not", async () => {
+    const { answer } = await solve(table({ 59: 85, 60: 88, 61: 90.2, 62: 89.9, 63: 90.5 }));
+    expect(answer).toMatchObject({ outcome: "age", answerKey: "p1-61", nonMonotone: true });
+  });
+
+  it("now, never, and nobody left to retire", async () => {
+    const now = await solve(() => 99);
+    expect(now.answer).toMatchObject({ outcome: "now", answerKey: "now", confirm: { options: [{ key: "now" }] } });
+    expect(now.answer.options[0]).toMatchObject({ now: true, ages: [{ personId: "p1", age: 51 }] });
+    const never = await solve(() => 20);
+    expect(never.answer).toMatchObject({ outcome: "none" });
+    expect(never.answer.answerKey).toBeUndefined();
+    expect(never.option("p1-75")).toMatchObject({ successPaths: 2000 });
+    const retired = { people: { p1: { retirementAge: 50 } } };
+    expect((await solve(() => 99, {}, { overrides: retired })).answer).toMatchObject({ outcome: "not_applicable", reason: "already_retired" });
+    const alone = (doc: RetirementProfileDocInput) => {
+      delete doc.people.p2;
+      delete doc.socialSecurity.p2;
+      delete doc.incomes!.salary_p2;
+      delete doc.incomes!.pen1;
+      doc.accounts!["a0000000-0000-4000-8000-000000000008"] = { owner: "p1" };
+    };
+    expect((await solve(() => 99, { who: "p2" }, { doc: alone })).answer).toMatchObject({ outcome: "not_applicable", reason: "no_person" });
+  });
+
+  it("an age whose plan does not resolve is shown with its issue and passed over", async () => {
+    // Consulting that starts at 65 ends at retirement: with a retirement before 65 it would end before it starts.
+    const doc = (d: RetirementProfileDocInput) => {
+      d.people.p1.retirementAge = 67;
+      d.incomes!.side = { kind: "part_time", personId: "p1", annualCents: "100000", start: { at: "age", personId: "p1", age: 65 }, end: { at: "retirement", personId: "p1" } };
+    };
+    const { answer, option } = await solve(() => 99, {}, { doc });
+    expect(answer).toMatchObject({ outcome: "age" });
+    expect(option("p1-60")).toMatchObject({ status: "invalid", issue: { code: "stream_window" }, tooClose: false });
+    expect(Number(answer.answerKey!.slice(3))).toBeGreaterThanOrEqual(65);
+  });
+});
+
+describe("sensitivity", () => {
+  const rowsOf = async (o: FrozenOptions = {}) => {
+    const frozen = frozenStudy({ kind: "sensitivity" }, o);
+    const deps = fakeEngine(frozen, (input, k) => ({ success: k % 100 < 90 + (input.settings.returnShift?.stocksBp ?? 0) / 50, free: spending(input), deferred: 7 }), all(1000));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    return { rows: (result.answer as { rows: { change: string }[] }).rows, calls: deps.calls, notes: result.notes, result };
+  };
+
+  it("seven runs of the same futures, one change each", async () => {
+    const { rows, calls, notes } = await rowsOf();
+    expect(rows.map((r) => r.change)).toEqual(["plan", "returns_up", "returns_down", "spending_up", "spending_down", "retire_earlier", "retire_later"]);
+    expect(rows[0]).toEqual({ change: "plan", status: "scored", paths: 1000, successPaths: 900, endingReal: { p10: "4000700", p50: "4000700" } });
+    // 100 bp moves 2 of every 100 paths: 19² / 20 = 18.05 > 3.841.
+    expect(rows[1]).toMatchObject({ successPaths: 920, vsPlan: { won: 20, lost: 0, successDistinct: true } });
+    expect(rows[2]).toMatchObject({ successPaths: 880, vsPlan: { won: 0, lost: 20 } });
+    const [, up, down, more, less, earlier, later] = calls.map((c) => c.input);
+    expect([up!.settings.returnShift, down!.settings.returnShift]).toEqual([{ stocksBp: 100, bondsBp: 100, billsBp: 100 }, { stocksBp: -100, bondsBp: -100, billsBp: -100 }]);
+    // 4,000,000 and 2,400,000 × 11/10 and × 9/10.
+    expect([more, less].map((i) => [i!.spending.baseAnnualCents, i!.spending.essentialAnnualCents])).toEqual([["4400000", "2640000"], ["3600000", "2160000"]]);
+    const months = (i: SimInput) => i.household.people.map((p) => p.retirementMonth);
+    expect([months(earlier!), months(later!)]).toEqual([["2034-06", "2038-09"], ["2036-06", "2040-09"]]);
+    expect(notes).toEqual([]);
+  });
+
+  it("moves that are not possible say why", async () => {
+    const shift = { stocksBp: 950, bondsBp: 0, billsBp: 0 };
+    const retired = { people: { p1: { retirementAge: 50 }, p2: { retirementAge: 48 } } };
+    const { rows } = await rowsOf({ overrides: retired, settings: { returnShift: shift } });
+    const why = Object.fromEntries((rows as { change: string; reason?: string }[]).map((r) => [r.change, r.reason]));
+    expect(why).toMatchObject({ returns_up: "return_shift_limit", retire_earlier: "already_retired", retire_later: "already_retired" });
+    expect(why.returns_down).toBeUndefined();
+  });
+});
+
+// ---- The real engine ----
+
+describe("on the engine", () => {
+  /** Every start year of the record once: a small count that is still the engine's own. */
+  const historical = { returnModel: { kind: "historical", cohorts: "auto" } } as const;
+  const engine = (frozen: StudyInput): StudyDeps => ({
+    paths: (input) => prepare(input).paths,
+    resolve: createStudyResolver(frozen.source, realPlannerEnv()),
+    onProgress: () => {},
+    score: (input, { from, to }) => Promise.resolve(scoreChunk(prepare(input), from, to - from)),
+  });
+
+  const short = { people: { p1: { longevity: { mode: "fixed", age: 70 } }, p2: { longevity: { mode: "fixed", age: 70 } } } };
+
+  it("a study gives the same bytes twice, and its result is a storable document", async () => {
+    const frozen = frozenStudy({ kind: "withdrawal_order" }, { settings: { paths: 2000 }, overrides: short });
+    const bytes = async () => canonicalJson(StudyResult.parse(await runStudy(frozen, engine(frozen))));
+    const first = await bytes();
+    expect(await bytes()).toBe(first);
+    const result = JSON.parse(first) as StudyResult;
+    expect(result.candidates).toHaveLength(6);
+    expect(result.candidates.every((c) => c.status === "scored" && c.score!.paths === 2000)).toBe(true);
+    expect(result.notes.every((n) => (STUDY_NOTES as readonly string[]).includes(n))).toBe(true);
+  }, 120_000);
+
+  it("sensitivity: the plan's row is the plan's own run; more return and less spending never lose a future on net", async () => {
+    const frozen = frozenStudy({ kind: "sensitivity" }, { settings: historical });
+    const { answer } = await runStudy(frozen, engine(frozen));
+    if (answer?.kind !== "sensitivity") throw new Error("not a sensitivity answer");
+    const own = scoreChunk(prepare(frozen.base), 0, prepare(frozen.base).paths);
+    expect(answer.rows[0]!.successPaths).toBe(own.success.reduce((s, v) => s + v, 0));
+    const by = Object.fromEntries(answer.rows.map((r) => [r.change, r]));
+    expect(answer.rows.every((r) => r.status === "scored")).toBe(true);
+    expect(by.returns_up!.successPaths).toBeGreaterThanOrEqual(by.plan!.successPaths!);
+    expect(by.returns_down!.successPaths).toBeLessThanOrEqual(by.plan!.successPaths!);
+    expect(by.spending_down!.successPaths).toBeGreaterThanOrEqual(by.spending_up!.successPaths!);
+  }, 120_000);
+
+  it("safe spending: the answer meets the target and 100 dollars more does not", async () => {
+    const frozen = frozenStudy({ kind: "safe_spending" }, { settings: historical });
+    const { answer } = await runStudy(frozen, engine(frozen));
+    if (answer?.kind !== "safe_spending" || answer.outcome !== "found") throw new Error("no spending answer");
+    const at = (cents: number) => answer.probes.find((p) => p.annualCents === String(cents))!.successPaths;
+    const found = Number(answer.annualCents);
+    const { paths } = prepare(frozen.base);
+    expect(answer.needPaths).toBe(Math.ceil(0.9 * paths));
+    expect(at(found)).toBeGreaterThanOrEqual(answer.needPaths!);
+    expect(at(found + 10_000)).toBeLessThan(answer.needPaths!);
+    expect([answer.band, answer.confirm]).toEqual([undefined, undefined]);
+  }, 120_000);
+});

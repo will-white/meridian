@@ -195,6 +195,19 @@ export type StudyConfirm = z.infer<typeof StudyConfirm>;
 
 const FreshSuccess = z.object({ paths: Count, successPaths: Count, ci95Bp: Ci95Bp.optional() }).strict();
 
+/** `reason` of an answer or a row that does not apply. */
+export const NOT_APPLICABLE_REASONS = [
+  /** The spending rule sets the amount (fixed percentage, VPW), so success is about the floor. */
+  "rule_sets_spending",
+  "no_base_spending",
+  "already_retired",
+  /** That person is not in the household. */
+  "no_person",
+  /** The settings already carry the largest return shift. */
+  "return_shift_limit",
+] as const;
+export type NotApplicableReason = (typeof NOT_APPLICABLE_REASONS)[number];
+
 export const SafeSpendingAnswer = z
   .object({
     kind: z.literal("safe_spending"),
@@ -292,8 +305,27 @@ export const StudyReasonCode = z.enum([
   "charges_eat_it",
   "within_noise",
   "already_best",
+  /** Every other choice came out behind the naive plan; the data name the closest one. */
+  "naive_leads",
+  /** The average gain is real, but the middle future gains nothing: a few very good ones carry it. */
+  "median_not_ahead",
 ]);
 export type StudyReasonCode = z.infer<typeof StudyReasonCode>;
+
+/** Codes of `StudyResult.notes`. */
+export const STUDY_NOTES = [
+  /** Every start year (or the one fixed path) was run: no fresh paths exist, and no standard error. */
+  "no_sampling",
+  /** The fresh paths repeat the same markets; only the lifetimes are new. */
+  "fresh_lifetimes_only",
+  /** The answer mostly restates a typed life expectancy. */
+  "fixed_life_expectancy",
+  /** Nobody in the household has a claiming age left to choose. */
+  "no_claiming_choice",
+  /** Social Security ages do not move with retirement. */
+  "claiming_ages_unchanged",
+] as const;
+export type StudyNote = (typeof STUDY_NOTES)[number];
 
 export const StudyResult = z
   .object({
@@ -313,9 +345,13 @@ export const StudyResult = z
     verdict: StudyVerdict.optional(),
     /** Each reason with the numbers it rests on (cents as strings, counts and basis points as integers). */
     reasons: z.array(z.object({ code: StudyReasonCode, data: z.record(z.union([z.string(), z.number().int(), z.boolean()])) }).strict()),
-    /** The heirs' rate at which the winner and the naive plan tie; below 0 "at any rate", above 10000 "never". */
+    /**
+     * The heirs' rate at which the winner and the naive plan tie. A winner that leaves less pre-tax
+     * and HSA money (`deferredMean`) is ahead above this rate: 0 or less "at any rate", 10000 or more
+     * "never"; one that leaves more is ahead below it.
+     */
     breakEvenHeirBp: z.number().int().optional(),
-    /** Codes of remarks on the method, such as `no_sampling`. */
+    /** Remarks on the method (`STUDY_NOTES`). */
     notes: z.array(z.string()),
   })
   .strict();
