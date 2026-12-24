@@ -23,7 +23,9 @@
 #
 # Settings: BACKUP_PASSPHRASE, POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB come from the
 # environment; any of them that is not set is read from the .env file at the repository root
-# (found from this script's location, or MERIDIAN_ENV_FILE). The file is read, never executed.
+# (found from this script's location, or MERIDIAN_ENV_FILE). The file is read, never executed. A
+# value there with a "$" outside single quotes is refused: Docker Compose expands it, so the
+# containers (and the backups they made) hold another value than the file shows.
 # PGHOST (default 127.0.0.1, `db` in the container) and PGPORT (5432) say where Postgres is.
 set -u
 umask 077
@@ -79,15 +81,28 @@ env_value() {
   esac
   printf '%s' "$value"
 }
+# Docker Compose replaces $name in a value unless single quotes surround it.
+compose_expands() {
+  case "$(grep -E "^[[:space:]]*$1[[:space:]]*=" "$env_file" | tail -n 1 | sed -e 's/^[^=]*=[[:space:]]*//')" in \'*) return 1 ;; esac
+  case "$2" in *'$'*) return 0 ;; esac
+  return 1
+}
+expanded=" "
 for key in BACKUP_PASSPHRASE POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB; do
   eval "is_set=\${$key+set}"
   if [ -z "$is_set" ] && [ -f "$env_file" ]; then
-    if value=$(env_value "$key"); then export "$key=$value"; fi
+    if value=$(env_value "$key"); then
+      export "$key=$value"
+      if compose_expands "$key" "$value"; then expanded="$expanded$key "; fi
+    fi
   fi
 done
 for key in $needed; do
   eval "value=\${$key:-}"
   [ -n "$value" ] || die "$key is not set (in the environment or $env_file)"
+  case "$expanded" in
+    *" $key "*) die "$key in $env_file has a \"\$\" outside single quotes, which Docker Compose expands: the containers use another value. Read that one with \"docker compose -f deploy/docker-compose.yml exec backup printenv $key\" and give it to this script in the environment (then put it in $env_file in single quotes, and in your notes) - nothing was changed" ;;
+  esac
 done
 export BACKUP_PASSPHRASE
 export PGHOST="${PGHOST:-127.0.0.1}"

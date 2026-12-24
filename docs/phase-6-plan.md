@@ -241,3 +241,16 @@ Known limits of the new rules:
 - A deleted row's id stays known, so a different purchase that a bank gives the same id stays out.
 - The worst case left for OFX-8 is thousands of different texts with one amount in one month: 20,000 against 20,000 took 6.5 s with one block of 4.5 s.
 - Importing 20,000 rows takes about 21 s here; the API answers other requests meanwhile (longest block 0.18 s).
+
+## 8. Last check before hand-over (2026-12-24)
+
+Findings on the app as a new owner meets it, each reproduced and fixed with a test. Those about investments are in `docs/phase-3-plan.md`.
+
+- **Unsaved edits.** `apps/web/src/lib/unsavedGuard.ts` replaces the planner's own guard. Every form with typed input asks before a link, Back or Forward, closing the tab and Sign out: settings, rules, split lines, transactions, recurring items, goals, accounts, positions, trades, securities, allocation targets, statement rows, the planner, and a plan cell being typed in. For Back the app now runs on a data router with one catch-all route (`main.tsx`, `LeaveBlocker.tsx`). Not asked: closing a form on its own page, what-ifs (never saved by design), a chosen import file, and adding or renaming a category.
+- **Viewers.** Recurring and the bank CSV import showed a viewer the owner's controls, which only answered "forbidden". Hidden now; `viewerPages.test.tsx` renders both pages in each role.
+- **Plan.** When a cell's menu closes, Escape returns the focus to what opened it, and an action moves it to the cell's menu button. Not to the input: an input that takes the focus starts a draft from the old value.
+- **Cash flow.** A plan less than $1 above its category's recurring items is rounding and not listed. A larger difference is worded as above its items, apart from amounts with no item at all (`unscheduled[].hasSchedule`; changes audit decision A14 of phase 2).
+- **Low-point label.** It starts or ends at its point near the chart's edges and covers the line behind it.
+- **Deleting a transaction** no longer asks the API for its transfer candidates.
+- **Payees.** A `*` after an unknown processor keeps the merchant's name.
+- **Setup.** The README says how devices find the server, to create the owner at once, and how to make and check a first backup. `restore.sh` refuses a value in `.env` whose `$` Docker Compose expands.
