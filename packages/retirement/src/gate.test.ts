@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// The Phase 4 gate, engine side (spec "Build phases" item 4: "hand-calculated test suite passes; a
+// The gates of Phase 4 and Phase 5, engine side. Phase 4 (spec "Build phases" item 4: "hand-calculated test suite passes; a
 // reference scenario lands within tolerance of an independent calculator"; strategies-outputs-web
 // §7.5 and §7.10 item 1; seams §11 step 31, its pure part). One file runs the whole gate:
 //
@@ -93,6 +93,23 @@ import "@meridian/shared/src/retirement/resolve.test.js";
 import "../reference/sheets.test.js";
 import "../reference/reference-sheets.test.js";
 import "./reference.test.js";
+// Phase 5 (docs/phase-5-plan.md §5 item 8; docs/design/phase-5/): the hand cases of the charges
+// (charges.md §4.3, §5.4, §6.3, §7.4), of the orders, the conversion rules and the studies (optimizers.md
+// §10.2 to §10.4), the charges in the loop and in the stored results, and the comparison's statistics.
+// R5 against the calculator belongs to `reference.test.ts`, above. The studies on G1 to G4 (§5 items 1
+// to 6) run on their own: they take minutes, and no hand case is in them.
+import "./tax/charges/chargeData.test.js";
+import "./tax/charges/irmaa.test.js";
+import "./tax/charges/aca.test.js";
+import "./tax/charges/co.test.js";
+import "./chargesLoop.test.js";
+import "./conversions.test.js";
+import "./withdrawals/cliff.test.js";
+import "./results/charges.test.js";
+import "./node/score.test.js";
+import "./studies/studies.test.js";
+import "@meridian/shared/src/retirement/paired.test.js";
+import "@meridian/shared/src/retirement/compare.test.js";
 
 const SELF = new URL(import.meta.url);
 const SHARED = new URL("../../shared/", import.meta.url);
@@ -115,6 +132,8 @@ interface Case {
 /**
  * Every `it` and `test` call that runs unconditionally (`.each` included; `.skip`, `.skipIf`, `.runIf` and `.todo`, on
  * the test or on a `describe` around it, are left out), with its name as text and the numbers in its body.
+ * A table given in place, `it.each([["I1", 224000], …])("%s …")`, is one case per row: the row's first
+ * text in place of `%s`, and the row's numbers with the body's.
  */
 function runningCases(source: string, fileName: string): Case[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -145,7 +164,12 @@ function runningCases(source: string, fileName: string): Case[] {
     if (runner && runner.root !== "describe" && ts.isCallExpression(node)) {
       const [first, ...rest] = node.arguments;
       const name = first === undefined ? undefined : textOf(first);
-      if (name !== undefined) cases.push({ name, numbers: rest.reduce((set, arg) => numbersIn(arg, set), new Set<number>()) });
+      const table = ts.isCallExpression(node.expression) ? node.expression.arguments[0] : undefined;
+      const rows = table !== undefined && ts.isArrayLiteralExpression(table) && name?.startsWith("%s ") ? table.elements.filter(ts.isArrayLiteralExpression) : [];
+      const numbers = (...from: ts.Node[]) => from.reduce((set, arg) => numbersIn(arg, set), new Set<number>());
+      if (rows.length > 0 && name !== undefined) {
+        for (const row of rows) cases.push({ name: `${row.elements[0] === undefined ? "" : (textOf(row.elements[0]) ?? "")}${name.slice(2)}`, numbers: numbers(row, ...rest) });
+      } else if (name !== undefined) cases.push({ name, numbers: numbers(...rest) });
     }
     ts.forEachChild(node, visit);
   };
@@ -245,6 +269,8 @@ describe("the gate covers strategies-outputs-web §7.5", () => {
     ].join("\n");
     const read = runningCases(source, "sample.ts");
     expect(read.map((c) => c.name)).toEqual(["A1 runs", "A2 %s"]);
+    const table = runningCases('it.each([["B1", 12], ["B2", 34]])("%s at %d", (_id, x) => { near(x, 56); });', "sample.ts");
+    expect(table.map((c) => [c.name, [...c.numbers]])).toEqual([["B1 at %d", [12, 56]], ["B2 at %d", [34, 56]]]);
     expect([...read[0]!.numbers]).toEqual([15340, 709600, 4000000]);
   });
 
@@ -267,5 +293,55 @@ describe("the gate covers strategies-outputs-web §7.5", () => {
     expect(suites.some((p) => p.endsWith("/reference/reference-sheets.test.ts"))).toBe(true);
     expect(suites.some((p) => p.endsWith("/src/reference.test.ts"))).toBe(true);
     expect(suites.length).toBeGreaterThanOrEqual(60);
+  });
+});
+
+/**
+ * Phase 5's hand cases by the suite that runs them, with the figures of the designs' expected columns
+ * that the case's tests must hold (charges.md §4.3, §5.4, §6.3, §7.4; optimizers.md §10.2 to §10.4).
+ * By suite, because the charges' ids (A1, S1, K1) are also ids of the tax area's own cases.
+ */
+const PHASE_5: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>> = {
+  "/tax/charges/irmaa.test.ts": {
+    I1: [224000, 0], I2: [2378.4], I3: [5978.4], I4: [13173.6], I5: [14371.2], I6: [3985.6], I7: [5025.6], I8: [2989.2], I9: [], I10: [2989.2],
+  },
+  "/tax/charges/aca.test.ts": {
+    A1: [21639, 24000], A2: [465.26, 23534.74], A3: [4685.06, 19314.94], A4: [7154, 16846], A5: [8846.43, 15153.57], A6: [86560.01, 24000], A7: [1075.35], A8: [14400], A9: [11964.94], A10: [], A11: [2342.53, 9657.47],
+  },
+  "/tax/charges/co.test.ts": { S1: [1811.2, 2028.4], S2: [1256.8, 1487.84], S3: [31200, 1372.8], S4: [865.8, 125.8], S5: [1742.05], S6: [905.6], S7: [2028.4] },
+  "/withdrawals/cliff.test.ts": { K1: [44444.44], K2: [50000], K3: [67777.78], K4: [60000, 7000], K5: [62639.03], K6: [84589.84] },
+  "/chargesLoop.test.ts": { H1: [10989.2, 9010.8] },
+  "/facade.test.ts": { O1: [] },
+  "/conversions.test.ts": {
+    O8: [133000, 11600], O9: [71400], O10: [103000, 31600], O11: [133000], O12: [66500, 3620], O13: [224000, 282000, 449850], O14: [26100, 1000], O19: [93000, 40000, 133000],
+  },
+  "/withdrawals/tiers.test.ts": { O15: [12000, 6000, 2000], O16: [25000, 15000] },
+  "/withdrawals/withdrawals.real.test.ts": { O17: [133000, 28600, 11600] },
+  "/models/fixed.test.ts": { O18: [] },
+  "/node/score.test.ts": { O20: [5000] },
+  "/studies/studies.test.ts": { O1: [], O2: [], O5: [], O6: [], O7: [], O21: [], O22: [], O23: [], O24: [], O25: [] },
+  "/retirement/paired.test.ts": { O3: [], O4: [] },
+  "/retirement/compare.test.ts": { O26: [] },
+};
+
+describe("the gate covers the hand cases of Phase 5", () => {
+  const suites = importedSuites();
+
+  it("every case is named by a running test of its suite, with the figures of the design's expected column", () => {
+    const missing = Object.entries(PHASE_5).flatMap(([path, wanted]) => {
+      const url = suites.find((u) => u.pathname.endsWith(path));
+      if (url === undefined) return [`${path} is not imported`];
+      const cases = runningCases(readFileSync(url, "utf8"), url.pathname);
+      return Object.entries(wanted).flatMap(([id, figures]) => {
+        const own = cases.filter(named(id));
+        return own.length === 0 ? [`${path} ${id}: no test`] : figures.filter((f) => !own.some((c) => c.numbers.has(f))).map((f) => `${path} ${id}: ${f}`);
+      });
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it("all of O1 to O26, I1 to I10, A1 to A11, S1 to S7 and K1 to K6", () => {
+    const ids = Object.values(PHASE_5).flatMap((c) => Object.keys(c));
+    expect([...range("O", 1, 26), ...range("I", 1, 10), ...range("A", 1, 11), ...range("S", 1, 7), ...range("K", 1, 6)].filter((id) => !ids.includes(id))).toEqual([]);
   });
 });

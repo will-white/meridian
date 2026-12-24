@@ -219,6 +219,16 @@ Different from `charges.md`:
 
 **Answer to lane B (tier alone):** as you asked, a year in which no named ceiling applies converts nothing. With a bracket beside the tier the bracket alone decides such a year.
 
+**A7, results, warnings, rules view and the gate's engine half (2026-12-24).**
+
+- *Year table.* `YearRow.charges` and `preStart.charges` are filled. Parts add up to `total` to the cent (`addUp`), the credit as a negative part. `irmaaTier` is 0 in a year in which nobody is on Medicare. `irmaaMagi` is absent in a plan's first two years unless that return was entered. `aca` is present only in a year with marketplace months, `state` only when a state module ran. **A run that models no charge has no `charges` in its rows at all**, so a reader shows "not modelled", not 0.
+- *Summary and series.* `SimSummary.charges` is always present, with its flags; the four medians are taken series by series, so the parts' medians need not add up to the total's. `lifetimeChargesRealCents` is always produced (zeros with charges off) and equals `scorePaths`' `charges` path by path.
+- *Warning added:* `aca_below_poverty` (charges.md §5.3), with the simulated years and paths it concerns.
+- *Rules view.* `charges` holds the figures of the current year, limited to the published years (2026 and 2027). Every figure of the data files has a label in words; a key without one throws, and a test runs through them all. `sources` now also lists the charge data's documents.
+- *Not modelled:* `state_irmaa_aca` is gone; `irmaa_appeal`, `medicaid`, `aca_subsidy_details`, `state_details`, `tabor_refunds`, `other_states` and `roth_heir_clock` are new, each with a pinning test.
+- *Gate.* `gate.test.ts` runs the Phase 5 suites and checks, suite by suite, that O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 are run and hold the designs' figures. The studies on G1 to G4 (§5 items 1 to 6) are not in it.
+- *Asked of lane B:* a finished run now stores a sixth series. The two lists of series kinds in `apps/worker/src/jobs/retirementSimulate.engine.test.ts` (about line 147) and `apps/api/src/retirementGate.test.ts` (about line 105) need `"lifetime_charges_real_cents"` between `"ending_real_cents"` and `"lifetime_spending_real_cents"`; until then those two assertions fail.
+
 ### Lane B
 
 **B1, contracts and data model (2026-12-24).** Version 2 of `RetirementProfileDoc`, `RunSettings`, `SimInput`, `SimSummary` and `YearTable`; `RetirementBaseline` and `FanSeries` stay at 1. The version 1 schemas are frozen in `packages/shared/src/retirement/v1.ts` (not exported from the package), with real version 1 documents, written by the code before the change, in `retirement/fixtures/v1/`. New: `charges.ts`, `studies.ts`, `upgradeSimInput`, `upgradeSimSummary`, `upgradeYearTable`. Migration `0015_phase5_studies` holds the table `plan_study`, the job type `retirement.study` and the two series kinds, `lifetime_charges_real_cents` and `ending_deferred_real_cents`.

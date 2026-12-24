@@ -15,6 +15,7 @@
 import { PLANNER_DISCLAIMER, type FederalTaxPreviewRequest, type FederalTaxPreviewResponse, type RetirementRulesView } from "@meridian/shared";
 import { ratioToBp } from "../units.js";
 import { DATA_MANIFEST } from "../version.js";
+import { ACA_RULE_SETS, type ChargeData, STATE_MODULES, chargeFigureKeys, entryForYear, loadChargeData } from "./charges/index.js";
 import { computeFederalTax, type FederalTaxInput } from "./federalTax.js";
 import { NOT_MODELLED } from "./notModelled.js";
 import { ssRuleVerification } from "./socialSecurity.js";
@@ -68,11 +69,114 @@ function fractionBp(x: number): number {
   return ratioToBp(x);
 }
 
+/** What a charge figure's key (`chargeFigureKeys`) is, in words; a key with a year is its part before the year. */
+const FIGURE_LABELS: Readonly<Record<string, string>> = {
+  "tax/irmaa.json years": "Medicare surcharges: income limits and monthly amounts",
+  "tax/irmaa.json bounds": "Medicare surcharges: which side of a limit an income falls on",
+  "tax/irmaa.json lookBackStatus": "Medicare surcharges: the filing status of two years before decides the table",
+  "tax/irmaa.json indexing.step": "Medicare surcharges: the limits follow prices, to the nearest 1,000",
+  "tax/irmaa.json indexing.topFrozenThrough": "Medicare surcharges: the top limit is fixed through 2027",
+  "tax/irmaa.json indexing.topJointRatioBp": "Medicare surcharges: the joint top limit is 150% of the single one",
+  "tax/irmaa.json indexing.surchargeStep": "Medicare surcharges: how later amounts are rounded",
+  "tax/aca.json povertyByCoverageYear": "Poverty line for the marketplace credit",
+  "tax/aca.json povertyStep": "Poverty line: how later years are rounded",
+  "tax/aca.json guidelineYear": "Poverty line: the guideline of the year before applies",
+  "tax/aca.json current_law.cliffRatioBp": "Marketplace credit: the income limit",
+  "tax/aca.json current_law.bandsByYear": "Marketplace credit: the share of income paid",
+  "tax/aca.json current_law.noExtension": "Marketplace credit: the larger credit of 2021 to 2025 has ended",
+  "tax/aca.json enhanced_restored.bandsByYear": "Marketplace credit: the shares of 2021 to 2025",
+  "tax/aca.json ageCurve": "Marketplace premiums by age",
+  "tax/aca.json statesWithOwnCurve": "Marketplace premiums: the states with their own age curve",
+  "tax/aca.json ratingAge": "Marketplace premiums: the age that sets the year's premium",
+  "tax/states/CO.json schedules": "Colorado: the tax rates",
+  "tax/states/CO.json disputed": "Colorado: the graduated rates are challenged in court",
+  "tax/states/CO.json flat_4_40": "Colorado: the flat rate if the challenge succeeds",
+  "tax/states/CO.json oneScheduleForAllStatuses": "Colorado: one table for every filing status",
+  "tax/states/CO.json bracketsNotIndexed": "Colorado: the brackets do not follow prices",
+  "tax/states/CO.json retirement.ages": "Colorado: the ages of the retirement subtraction",
+  "tax/states/CO.json retirement.caps": "Colorado: the limits of the retirement subtraction",
+  "tax/states/CO.json retirement.ssFullAgi": "Colorado: the income up to which all Social Security is subtracted from 55 to 64",
+  "tax/states/CO.json retirement.notIndexed": "Colorado: the subtraction's limits do not follow prices",
+  "tax/states/CO.json retirement.conversionsQualify": "Colorado: a Roth conversion counts for the retirement subtraction",
+  "tax/states/CO.json deductionAddback": "Colorado: part of the standard deduction is added back above an income",
+  "tax/states/CO.json deductionAddback.seniorDeduction": "Colorado: the senior deduction is not added back",
+  "tax/states/CO.json additions.exemptInterest": "Colorado: tax-exempt interest from other states is taxed",
+};
+
+/** The verification marks of the charge data, a yearly figure once: the entry in force in `year`. */
+function chargeFigures(data: ChargeData, year: number): NonNullable<RetirementRulesView["charges"]>["figures"] {
+  const files = { "tax/irmaa.json": data.irmaa, "tax/aca.json": data.aca, "tax/states/CO.json": data.colorado } as const;
+  const keys = chargeFigureKeys(data);
+  const out: NonNullable<RetirementRulesView["charges"]>["figures"] = [];
+  for (const [file, content] of Object.entries(files)) {
+    const all = keys[file]!;
+    for (const key of all) {
+      const yearly = /^(.+)\.(\d{4})$/.exec(key);
+      if (yearly) {
+        // The last entry not after `year`: later entries, and those before it, are not in force.
+        const later = all.some((k) => k.startsWith(`${yearly[1]}.`) && Number(k.slice(-4)) > Number(yearly[2]) && Number(k.slice(-4)) <= year);
+        if (later || Number(yearly[2]) > year) continue;
+      }
+      const label = FIGURE_LABELS[`${file} ${yearly ? yearly[1] : key}`];
+      if (label === undefined) throw new RangeError(`${file}: the figure ${key} has no label`);
+      const mark = content.verification[key]!;
+      out.push({ id: `${file}#${key}`, label, status: mark.status, source: mark.sources.length > 0 ? mark.sources.join("; ") : (mark.note ?? "no source reached") });
+    }
+  }
+  return out;
+}
+
+/**
+ * The charges beside federal tax as of `today` (charges.md §10.5): the figures of the current year,
+ * or of the nearest published one, with the marks of the data files.
+ */
+function buildChargesView(today: string, data: ChargeData = loadChargeData()): NonNullable<RetirementRulesView["charges"]> {
+  const now = Number(today.slice(0, 4));
+  const year = Math.min(Math.max(now, data.firstTaxYear), data.lastPublishedYear);
+  const irmaa = data.irmaa.years[year]!;
+  const guideline = data.aca.povertyByCoverageYear[year]!.contiguous;
+  return {
+    year,
+    irmaa: { standardPartB: irmaa.standardPartB, thresholds: { single: [...irmaa.thresholds.single], mfj: [...irmaa.thresholds.mfj] }, partB: [...irmaa.partB], partD: [...irmaa.partD] },
+    aca: {
+      povertyGuideline: { one: guideline.one, each: guideline.each },
+      ruleSets: ACA_RULE_SETS.map((id) => {
+        const set = data.aca.ruleSets[id];
+        const bands = entryForYear(set.bandsByYear, year);
+        return {
+          id,
+          label: set.label,
+          illustrative: set.illustrative,
+          cliffRatioBp: set.cliffRatioBp ?? null,
+          // Without an income limit the last band's rate holds above it too.
+          bands: bands.map((b, i) => ({ fromBp: b.fromBp, toBp: i === bands.length - 1 && set.cliffRatioBp === undefined ? null : b.toBp, startBp: b.startBp, endBp: b.endBp })),
+        };
+      }),
+    },
+    states: Object.values(STATE_MODULES).flatMap((m) =>
+      m === undefined
+        ? []
+        : [
+            {
+              code: m.code,
+              name: m.name,
+              ruleSets: m.ruleSets(data).map((s) => ({
+                ...s,
+                brackets: entryForYear(data.colorado.ruleSets[s.id]!.schedules, year).map(([from, rateBp]) => ({ from, rateBp })),
+              })),
+            },
+          ],
+    ),
+    figures: chargeFigures(data, year),
+  };
+}
+
 /**
  * Route 22 (`GET /rules`): the data version, staleness on `today`, the pending limits, every
  * published year file, the rule sets with their law changes, the indexing rules, the yield
  * assumptions in basis points, what is not modelled, the Social Security rules with their
- * verification status (plan decision 11), every source and the planner's disclaimer.
+ * verification status (plan decision 11), the charges beside federal tax with their marks, every
+ * source and the planner's disclaimer.
  */
 export function buildRulesView(today: string, data: TaxData = loadTaxData()): RetirementRulesView {
   const lawChange = (id: string) => {
@@ -110,9 +214,10 @@ export function buildRulesView(today: string, data: TaxData = loadTaxData()): Re
     ruleSets,
     indexing: data.rules.indexing.map((r) => ({ path: r.path, index: r.index, round: r.round })),
     taxDrag,
+    charges: buildChargesView(today),
     notModelled: NOT_MODELLED.map((e) => ({ id: e.id, label: e.label, effect: e.effect })),
     socialSecurityRules: ssRuleVerification(data).map((r) => ({ id: r.id, label: r.label, status: r.status })),
-    sources: data.sources.map((s) => ({ file: s.file, title: s.title, url: s.url, retrieved: s.retrieved, sha256: s.sha256 })),
+    sources: [...data.sources, ...loadChargeData().sources].map((s) => ({ file: s.file, title: s.title, url: s.url, retrieved: s.retrieved, sha256: s.sha256 })),
     disclaimer: PLANNER_DISCLAIMER,
   };
 }

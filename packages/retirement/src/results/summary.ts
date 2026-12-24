@@ -11,6 +11,7 @@
 import { type FanSeries, type SimInput, type SimSummary, fundedShareBp } from "@meridian/shared";
 import type { Cents, EngineResult } from "../aggregate.js";
 import { EngineInvariantError } from "../errors.js";
+import { stateModule } from "../tax/charges/index.js";
 import { ratioToBp, ratioToPpm } from "../units.js";
 import { DATA_CHECKSUM } from "../version.js";
 
@@ -49,6 +50,10 @@ export function toSimSummary(result: EngineResult, input: SimInput): SimSummary 
   const ew = result.endingWealthReal;
   const en = result.endingWealthNominal;
   const at = result.endingAfterTaxReal;
+  const ch = result.lifetimeChargesRealMedian;
+  const { charges } = input.settings;
+  const state = input.household.state;
+  const stateModelled = charges.stateTax && stateModule(state) !== undefined;
   const summary: SimSummary = {
     schemaVersion: 2,
     paths: result.paths,
@@ -61,6 +66,15 @@ export function toSimSummary(result: EngineResult, input: SimInput): SimSummary 
     lifetimeTaxesRealP50: str(result.lifetimeTaxesRealMedian),
     endingAfterTaxReal: { p10: str(at.p10), p50: str(at.p50), p90: str(at.p90), mean: str(at.mean) },
     heirTaxBp: result.heirTaxBp,
+    charges: {
+      irmaa: charges.irmaa,
+      aca: charges.aca,
+      stateTax: { state, modelled: stateModelled, ...(stateModelled ? { ruleSet: charges.stateRuleSet } : {}) },
+      lifetimeIrmaaRealP50: str(ch.irmaa),
+      lifetimeMarketplaceNetRealP50: str(ch.marketplaceNet),
+      lifetimeStateTaxRealP50: str(ch.stateTax),
+      lifetimeTotalRealP50: str(ch.total),
+    },
     model: { ...result.model },
     mortalityTable: result.mortalityTable,
     strategy: input.settings.strategy.kind,

@@ -19,7 +19,8 @@
  * 5. Adding up: every total is the engine's own total rounded once (`units.ts`); when the rounded
  *    parts sum to something else, shared `addUp` gives the difference to the largest part. Applied
  *    to income, withdrawals and RMDs by account, the taxes (`taxYearDetail`) and the ending
- *    balances by account; by-bucket sums are taken after it.
+ *    balances by account; by-bucket sums are taken after it. The charges beside federal tax
+ *    (`yearChargesOf`) add up to `CH.TOTAL` the same way, the credit as a negative part.
  *    `taxedIncome` holds the year's tax input as it entered adjusted gross income (the gains net
  *    of the loss carried in, or minus the loss used), added up to the AGI the same way.
  * 6. `growth` is the plug of the roll-forward in cents: `ending total − (previous ending total +
@@ -32,18 +33,23 @@
  *    Security + pensions and annuities) ÷ (essential core + healthcare))`, absent when the
  *    denominator is 0 (or before the first drawdown year, when no spending is modelled).
  *
+ * `charges` (Phase 5 charges.md §10.1) is absent in a run that models none of them, so a reader never
+ * takes a 0 for a computed figure; its `aca` in a year without marketplace cover, its `state` when no
+ * state module ran, and `irmaaMagi` for a return that was not entered.
+ *
  * Money in a row is nominal; price levels are nine-decimal strings (C43) and `ending.totalReal` is
  * the engine's own figure, so the last row ends at the path's stored ending wealth. The taxable
  * basis of a death year is after the year-end reset of seams C19 (the basis carried into the next
  * year).
  */
 
-import { type ByBucket, type PlanBucket, type StrategyEvent, type TaxedIncome, type YearRow, type YearTable, addUp } from "@meridian/shared";
+import { type ByBucket, type PlanBucket, type StrategyEvent, type TaxedIncome, type YearCharges, type YearRow, type YearTable, addUp } from "@meridian/shared";
 import { CASH_TOL } from "../constants.js";
 import { IY, IY_REC } from "../flows.js";
 import { AC, AC_REC, type PathDetail, SP, SP_REC, YEAR_FLAG, YR, YR_REC } from "../loop.js";
 import type { PreparedRun } from "../prepare.js";
 import { createPlannedYear, plannedYear, ruleEvents } from "../strategies/index.js";
+import { CH, CH_REC, CI, CI_REC, CLIFF_NONE, stateModule } from "../tax/charges/index.js";
 import { taxYearDetail } from "../tax/federalTax.js";
 import { SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TY, TY_REC } from "../tax/layout.js";
 import { socialSecurityParts } from "../tax/socialSecurity.js";
@@ -102,6 +108,56 @@ function taxedIncomeOf(x: Float64Array, r: Float64Array): TaxedIncome {
   return { wages, pension, preTax, conversions, roth, hsa, interest, dividends, gains, rental, other, socialSecurity };
 }
 
+/**
+ * The charges of one year (`YearCharges`), from its `CH` and `CI` records. `magiAca` is the period's
+ * MAGI for the credit and `f` the year fraction: income and the credit's limit are annual. The tier is
+ * 0 in a year in which nobody is on Medicare. `irmaaMagi` is null when that return is not known.
+ */
+function yearChargesOf(run: PreparedRun, ch: Float64Array, ci: Float64Array, magiAca: number, f: number, irmaaMagi: number | null): YearCharges {
+  const { charges } = run.input.settings;
+  const P = run.personCount;
+  const people = Array.from({ length: P }, (_, i) => i);
+  const total = cents(ch[CH.TOTAL]!);
+  const parts = addUp(
+    total,
+    [...people.map((i) => ch[CH.IRMAA_B_0 + i]!), ...people.map((i) => ch[CH.IRMAA_D_0 + i]!), ch[CH.PREMIUM]!, -ch[CH.CREDIT]!, ch[CH.STATE_TAX]!].map(cents),
+  );
+  const onMedicare = ci[CI.MONTHS_B_0]! + ci[CI.MONTHS_B_1]! > 0;
+  const out: YearCharges = {
+    irmaaPartB: parts.slice(0, P).map(str),
+    irmaaPartD: parts.slice(P, 2 * P).map(str),
+    irmaaTier: charges.irmaa && onMedicare ? ci[CI.IRMAA_TIER]! : 0,
+    ...(irmaaMagi === null ? {} : { irmaaMagi: str(cents(irmaaMagi)) }),
+    marketplacePremium: str(parts[2 * P]!),
+    premiumTaxCredit: str(-parts[2 * P + 1]!),
+    stateTax: str(parts[2 * P + 2]!),
+    total: str(total),
+  };
+  const months = ci[CI.MKT_BOTH]! + ci[CI.MKT_ONLY_0]! + ci[CI.MKT_ONLY_1]!;
+  if (charges.aca !== "off" && months > 0) {
+    const allowed = ch[CH.APPLICABLE_RATE]! > 0 || ch[CH.CREDIT]! > 0;
+    const room = ch[CH.CLIFF_ROOM]!;
+    out.aca = {
+      months,
+      povertyRatioBp: ratioToBp(ch[CH.FPL_RATIO]!),
+      ...(allowed ? { applicableBp: ratioToBp(ch[CH.APPLICABLE_RATE]!) } : {}),
+      ...(room < CLIFF_NONE ? { magiLimit: str(cents(room + magiAca / f)) } : {}),
+    };
+  }
+  const module = charges.stateTax ? stateModule(run.input.household.state) : undefined;
+  if (module !== undefined) {
+    out.state = {
+      code: module.code,
+      base: str(cents(ch[CH.STATE_BASE]!)),
+      additions: str(cents(ch[CH.STATE_ADDITIONS]!)),
+      socialSecuritySubtraction: str(cents(ch[CH.STATE_SUB_SS]!)),
+      retirementSubtraction: str(cents(ch[CH.STATE_SUB_RETIREMENT]!)),
+      taxable: str(cents(ch[CH.STATE_TAXABLE]!)),
+    };
+  }
+  return out;
+}
+
 /** The stored year table of one path (`sim_run_path.year_table`). `detail` must come from `run`. */
 export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
   const A = run.accountCount;
@@ -112,6 +168,9 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
   if (detail.rows < 1) throw new RangeError("toYearTable: the path detail holds no year");
   const input = run.input;
   const buckets = input.accounts.map((a) => a.bucket);
+  const settings = input.settings.charges;
+  const chargesModelled = settings.irmaa || settings.aca !== "off" || (settings.stateTax && stateModule(input.household.state) !== undefined);
+  const priorYears = new Set(input.household.priorMagi.map((r) => r.year));
   const accounts = input.accounts.map((a) => ({ id: a.id, name: a.name, bucket: a.bucket, owner: a.owner }));
   const yr = (t: number, slot: number) => detail.year[t * YR_REC + slot]!;
   const sp = (t: number, slot: number) => detail.spending[t * SP_REC + slot]!;
@@ -259,6 +318,12 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
       yr(t, YR.PAYROLL),
     );
 
+    // The return of two years back: the plan's own from its third year on, before that the one entered.
+    const irmaaMagi = t >= 2 || priorYears.has(year - 2) ? yr(t, YR.IRMAA_MAGI) : null;
+    const charges = chargesModelled
+      ? yearChargesOf(run, detail.charges.subarray(t * CH_REC, (t + 1) * CH_REC), detail.chargeIn.subarray(t * CI_REC, (t + 1) * CI_REC), taxOut[TO.MAGI_ACA]!, f, irmaaMagi)
+      : undefined;
+
     rows.push({
       year,
       yearFractionPpm: ratioToPpm(f),
@@ -285,6 +350,7 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
       investment: { realizedGains: str(cents(gains)), dividends: str(cents(dividends)), coupons: str(cents(coupons)) },
       tax,
       taxedIncome: taxedIncomeOf(taxIn, taxOut),
+      ...(charges === undefined ? {} : { charges }),
       surplusSaved: str(surplusCents),
       growth: str(growth),
       ending: {
@@ -296,8 +362,14 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
       },
       failed: (flags & YEAR_FLAG.FAILED) !== 0,
       // The first drawdown year's months before spending.startMonth (engine-01): present only then.
-      ...(drawdown && (yr(t, YR.PRE_START_CASH) !== 0 || yr(t, YR.TAX_BASELINE) !== 0)
-        ? { preStart: { takeHome: str(cents(yr(t, YR.PRE_START_CASH))), tax: str(cents(yr(t, YR.TAX_BASELINE))) } }
+      ...(drawdown && (yr(t, YR.PRE_START_CASH) !== 0 || yr(t, YR.TAX_BASELINE) !== 0 || yr(t, YR.CHARGES_BASELINE) !== 0)
+        ? {
+            preStart: {
+              takeHome: str(cents(yr(t, YR.PRE_START_CASH))),
+              tax: str(cents(yr(t, YR.TAX_BASELINE))),
+              ...(chargesModelled ? { charges: str(cents(yr(t, YR.CHARGES_BASELINE))) } : {}),
+            },
+          }
         : {}),
     });
   }

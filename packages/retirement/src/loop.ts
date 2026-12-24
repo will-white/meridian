@@ -121,7 +121,7 @@ export const YEAR_FLAG = {
   FAILED: 1,
   BELOW_PLAN: 2,
   NOT_CONVERGED: 4,
-  /** The year's tax and charges exceeded all the cash there was: the unpaid part is dropped (engine-and-returns §3.11). */
+  /** The year's federal tax and the charges beside it exceeded all the cash there was: the unpaid part is dropped (engine-and-returns §3.11). */
   UNPAID_TAX: 8,
 } as const;
 
@@ -293,6 +293,7 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   ps.taxFromPreTaxYears = 0;
   ps.conversionsSkipped = 0;
   ps.notConvergedYears = 0;
+  ps.belowPovertyYears = 0;
   ps.totalNominal.fill(Number.NaN);
   ps.totalReal.fill(Number.NaN);
   ps.spendingReal.fill(Number.NaN);
@@ -855,6 +856,9 @@ function endYear(ps: PathState, t: number): void {
   ps.irmaaReal += ps.irmaaTotal / c0;
   ps.acaNetReal += (ch[CH.PREMIUM]! - ch[CH.CREDIT]!) / c0;
   ps.stateTaxReal += ch[CH.STATE_TAX]! / c0;
+  // A year with a marketplace premium and an income below the poverty line: no credit (charges.md §5.3).
+  const below = ch[CH.PREMIUM]! > 0 && ch[CH.FPL_RATIO]! < 1;
+  ps.belowPovertyYears += below ? 1 : 0;
   const sc = ps.pathScalars;
   sc[PATH_SCALAR.END_REAL] = endReal;
   sc[PATH_SCALAR.END_NOMINAL] = endTotal;

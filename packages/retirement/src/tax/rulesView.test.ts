@@ -1,5 +1,6 @@
 import { FederalTaxPreviewRequest, FederalTaxPreviewResponse, PLANNER_DISCLAIMER, RetirementRulesView, SocialSecurityPreviewRequest } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
+import { chargeFigureKeys, loadChargeData } from "./charges/index.js";
 import * as contributionLimits from "./contributionLimits.js";
 import { TaxInputError } from "./federalTax.js";
 import { NOT_MODELLED } from "./notModelled.js";
@@ -83,11 +84,68 @@ describe("route 22: buildRulesView", () => {
     expect(view.socialSecurityRules.map((r) => r.id)).toEqual(SS_RULES.map((r) => r.id));
     expect(view.socialSecurityRules.every((r) => r.status !== "primary")).toBe(true);
     expect(view.socialSecurityRules.find((r) => r.id === "ssa_rounding")?.status).toBe("unverified");
-    expect(view.sources).toHaveLength(data.sources.length);
+    expect(view.sources).toHaveLength(data.sources.length + loadChargeData().sources.length);
+    expect(view.sources.map((s) => s.file)).toEqual(expect.arrayContaining(["tax/irmaa.json", "tax/aca.json", "tax/states/CO.json"]));
     expect(view.sources.every((s) => s.url.startsWith("https://") && s.file.length > 0)).toBe(true);
     expect(view.sources.find((s) => s.file === "tax/federal-2026.json" && s.title === "Rev. Proc. 2025-32")?.sha256).toBe(
       "e9ada115fb43a4af5ea326ca91edd40ab0bf29b9be01d2c13d7b8fa96214635b",
     );
+  });
+});
+
+describe("route 22: the charges beside federal tax (charges.md §10.5)", () => {
+  // The figures are those of the data files' documents: CMS's 2027 fact sheet, Rev. Proc. 2026-26, the
+  // 2026 guidelines, DR 1098 (charges.md §15).
+  const charges = buildRulesView("2027-03-01").charges!;
+
+  it("the year's surcharges, guideline and bands", () => {
+    expect(charges.year).toBe(2027);
+    expect(charges.irmaa).toEqual({
+      standardPartB: 209.4,
+      thresholds: { single: [112000, 141000, 177000, 212000, 500000], mfj: [224000, 282000, 354000, 424000, 750000] },
+      partB: [83.7, 209.4, 335, 460.6, 502.4],
+      partD: [15.4, 39.7, 64, 88.3, 96.4],
+    });
+    expect(charges.aca.povertyGuideline).toEqual({ one: 15960, each: 5680 });
+    const [law, enhanced] = charges.aca.ruleSets;
+    expect([law!.id, law!.illustrative, law!.cliffRatioBp, law!.bands.length]).toEqual(["current_law", false, 40000, 6]);
+    expect(law!.bands.at(-1)).toEqual({ fromBp: 30000, toBp: 40000, startBp: 1022, endBp: 1022 });
+    // Without an income limit the last band is open.
+    expect([enhanced!.id, enhanced!.illustrative, enhanced!.cliffRatioBp]).toEqual(["enhanced_restored", true, null]);
+    expect(enhanced!.bands.at(-1)).toEqual({ fromBp: 30000, toBp: null, startBp: 600, endBp: 850 });
+  });
+
+  it("Colorado's two rule sets with the year's brackets; 2026 has the flat 4.4% in both", () => {
+    expect(charges.states.map((s) => [s.code, s.name, s.ruleSets.map((r) => [r.id, r.disputed])])).toEqual([["CO", "Colorado", [["current_law", true], ["flat_4_40", false]]]]);
+    expect(charges.states[0]!.ruleSets[0]!.brackets).toEqual([
+      { from: 0, rateBp: 370 },
+      { from: 25000, rateBp: 420 },
+      { from: 100000, rateBp: 440 },
+      { from: 500000, rateBp: 740 },
+      { from: 750000, rateBp: 790 },
+      { from: 1000000, rateBp: 840 },
+    ]);
+    for (const set of buildRulesView("2026-11-13").charges!.states[0]!.ruleSets) expect(set.brackets).toEqual([{ from: 0, rateBp: 440 }]);
+  });
+
+  it("before the first year or after the last published one, the nearest published year", () => {
+    expect([buildRulesView("2025-06-01").charges!.year, buildRulesView("2031-06-01").charges!.year]).toEqual([2026, 2027]);
+  });
+
+  it("every figure of the data files with its mark and source, a yearly one once for the year shown", () => {
+    const keys = Object.values(chargeFigureKeys(loadChargeData())).flat();
+    // Of the yearly tables only 2027's entry shows; the enhanced bands are one figure without a year.
+    expect(charges.figures).toHaveLength(keys.filter((k) => !k.endsWith(".2026")).length);
+    expect(new Set(charges.figures.map((f) => f.id)).size).toBe(charges.figures.length);
+    expect(charges.figures.every((f) => f.label !== "" && f.source !== "")).toBe(true);
+    expect(charges.figures.find((f) => f.id === "tax/irmaa.json#years.2027")).toEqual({
+      id: "tax/irmaa.json#years.2027",
+      label: "Medicare surcharges: income limits and monthly amounts",
+      status: "primary",
+      source: "CMS fact sheet 2027 Medicare Parts B premiums",
+    });
+    expect(charges.figures.find((f) => f.id === "tax/states/CO.json#retirement.conversionsQualify")!.status).toBe("unverified");
+    expect(buildRulesView("2026-11-13").charges!.figures.some((f) => f.id.endsWith(".2027"))).toBe(false);
   });
 });
 
