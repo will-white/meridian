@@ -518,6 +518,33 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(touched).toEqual([]);
   });
 
+  it("owner-03: a value in .env that Docker Compose expands is refused, not used as written", () => {
+    const { file } = goodBackup();
+    const envFile = path.join(newDir("env"), ".env");
+    const check = (passphraseLine: string, extra: Record<string, string> = {}) => {
+      writeFileSync(envFile, `${passphraseLine}\n`);
+      const env = baseEnv(newDir("r"), { MERIDIAN_ENV_FILE: envFile });
+      delete env["BACKUP_PASSPHRASE"];
+      return run(RESTORE, ["--check", file], { ...env, ...extra });
+    };
+    // Compose reads pa$word1 as "pa" (word1 is not set) in double quotes and without quotes, and as typed in single quotes.
+    for (const line of ["BACKUP_PASSPHRASE=pa$word1", 'BACKUP_PASSPHRASE="pa$word1"', "BACKUP_PASSPHRASE=pa${word1}"]) {
+      const refused = check(line);
+      expect(refused.status, line).toBe(1);
+      expect(refused.stderr).toContain("BACKUP_PASSPHRASE");
+      expect(refused.stderr).toContain("printenv BACKUP_PASSPHRASE");
+      expect(refused.stderr).toContain("nothing was changed");
+      expect(refused.stderr).not.toContain("word1");
+    }
+    // In single quotes it is the passphrase as typed: only then is the file tried (and this one was made with another).
+    expect(check("BACKUP_PASSPHRASE='pa$word1'").stderr).toContain("wrong BACKUP_PASSPHRASE");
+    // A value given in the environment is used, whatever the file says; so is a comment's "$".
+    const given = check("BACKUP_PASSPHRASE=pa$word1", { BACKUP_PASSPHRASE: PASSPHRASE });
+    expect(given.status, given.stderr).toBe(0);
+    const comment = check(`BACKUP_PASSPHRASE=${PASSPHRASE} # not $HOME`);
+    expect(comment.status, comment.stderr).toBe(0);
+  });
+
   it("a7-backup-deploy-secrets-08: the restore check restores the newest backup into a throwaway database and records the result", async () => {
     const { root } = goodBackup();
     const ok = run(RESTORE_CHECK, [], baseEnv(root));

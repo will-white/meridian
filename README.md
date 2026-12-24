@@ -30,11 +30,34 @@ The API listens on loopback (`API_HOST`, default `127.0.0.1`) and believes no `X
 
 ## Quick start (home server)
 
+**1. Give the server a name your devices can find.** Caddy answers only to `SITE_ADDRESS`, so the server's bare IP address does not open the app. Choose one:
+
+- **`meridian.local`** (the default). Name the server `meridian` (`sudo hostnamectl set-hostname meridian`) and have it announce itself: on Debian or Ubuntu, `sudo apt install avahi-daemon`. Apple devices and current Windows find `.local` names by themselves; some Android phones do not.
+- **A name in your router's DNS.** Add a record there that points to the server's fixed address, and set `SITE_ADDRESS` to that name. Do not end it in `.local`, which many devices never ask the router for; `meridian.home.arpa` works.
+- **The server's full Tailscale name** (`<server>.<tailnet>.ts.net`), when every device has Tailscale. It also works away from home.
+
+Check it from another device: `ping meridian.local` (or your name) should reach the server.
+
+**2. Fill in the settings and start.**
+
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD, SESSION_SECRET, SECRETS_KEY, BACKUP_PASSPHRASE, SITE_ADDRESS
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml ps      # every service should become "healthy"
 ```
+
+Generate the database password and the backup passphrase as well (`openssl rand -hex 32`; `.env.example` gives the command for each). Docker Compose expands a `$` in `.env`: `pa$word1` becomes `pa`, the backups are encrypted with that, and the passphrase you noted does not open them. Put a value of your own that holds a `$` in single quotes (`'pa$word1'`).
+
+**3. Open `https://meridian.local`** (or your `SITE_ADDRESS`) **and create the owner account at once.** Until it exists, whoever opens the app first can create it. The browser warns about the certificate until the device trusts it ("Install the app" below).
+
+**4. Make the first backup** once the owner exists, and prove that it restores:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec backup /backup.sh
+docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh
+```
+
+Then copy `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server: a backup is of no use without them.
 
 This needs Docker Compose 2.20 or later. `deploy/docker-compose.yml` includes `deploy/services.yml` and reads the repository's `.env` for it, and each container gets only the settings it reads: the database password reaches db, web, worker and backup; `SECRETS_KEY` web and worker; `SESSION_SECRET` web; the Tiingo key the worker; `BACKUP_PASSPHRASE` the backup container; Caddy only `SITE_ADDRESS`. The API and the worker refuse to start in production with the `.env.example` placeholders (`change-me`) or a `SECRETS_KEY` that is not 32 bytes of base64. To keep `SECRETS_KEY` and the Tiingo key out of every container's environment, use Docker secret files instead (`deploy/docker-compose.secrets.yml` says how).
 
@@ -197,6 +220,8 @@ The `backup` service (`deploy/backup.Dockerfile`: the Postgres image plus openss
 
 `docker compose -f deploy/docker-compose.yml ps` shows the backup container **unhealthy** when the last backup failed, when no verified backup was made for 26 hours, when the off-site copy is failing, when the last restore check failed, or when none has passed for 40 days; `docker compose -f deploy/docker-compose.yml exec backup /backup.sh --health` says which, and `docker compose -f deploy/docker-compose.yml logs backup` shows each night. `deploy/backups/status/` keeps the last success, the last failure, the off-site state, the last restore check and the last one that passed. The app shows the same under **Settings > Backups**, and on the dashboard when something is wrong; for that the web container has this one folder, read-only, and never a backup file.
 
+**A backup now.** `docker compose -f deploy/docker-compose.yml exec backup /backup.sh` makes one straight away, with the same checks, copies and promotion as the nightly one. Until the first backup, which otherwise waits for `BACKUP_HOUR`, Settings says it is waiting for it and `/restore-check.sh` has nothing to check.
+
 **Off the server.** Set `BACKUP_COPY_CMD` in `.env` (examples there): it runs for every backup file not copied yet, daily and monthly, with the file as `$1` and its folder as `$2`; a file whose copy failed is tried again after the next backup. Remove the setting (and `up -d` again) to stop copying: the healthcheck then no longer reports an earlier failed copy, and says no off-site copy is made. Put the tool's configuration in `deploy/backup-config/` (git-ignored, mounted at `/backup-config`): `rclone.conf` for rclone (`RCLONE_CONFIG` points there; make one with `rclone config` and copy it in), or an ssh key and `known_hosts` for scp. The folder must be readable by uid 70 (`sudo chown -R 70 deploy/backup-config`).
 
 **Proof that a backup restores.** On the first night of each month (UTC) the backup container restores the backup it has just made into a throwaway database on the same server, checks that it holds the app's tables, drops it and records the result. A check that fails is repeated every night until one passes, and a server that was off on the first catches up on its next night. It needs free disk space for a second copy of the database while it runs. The live database is not touched. Run one yourself, after a change of passphrase for example, with `docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh`; it counts as this month's. The check proves that the file decrypts and restores, not that a new server can be set up from it: that also takes `.env` with the same `SECRETS_KEY` and passphrase, kept off this server.
@@ -211,7 +236,7 @@ docker compose -f deploy/docker-compose.yml start web worker
 docker compose -f deploy/docker-compose.yml exec backup /restore.sh --drop-kept meridian_before_20261114093000
 ```
 
-Nothing is changed until the backup has been decrypted and read to its end. It is then restored into a new database in one transaction that stops at the first error, and only then swapped in; the database it replaced is kept as `<name>_before_<time>`, taking as much disk space as the data, until you drop it with `--drop-kept`, which drops such a copy and nothing else. It asks you to type the database name (or pass `--yes`). `--target-db <name>` restores into a new database of that name and leaves everything else alone. On another machine with `psql`, `openssl` and `gzip` installed (and the development file's database port), `deploy/restore.sh` reads the settings it is not given from the repository's `.env`, from any directory. A restored database needs the same `SECRETS_KEY` (see "The encryption key").
+Nothing is changed until the backup has been decrypted and read to its end. It is then restored into a new database in one transaction that stops at the first error, and only then swapped in; the database it replaced is kept as `<name>_before_<time>`, taking as much disk space as the data, until you drop it with `--drop-kept`, which drops such a copy and nothing else. It asks you to type the database name (or pass `--yes`). `--target-db <name>` restores into a new database of that name and leaves everything else alone. On another machine with `psql`, `openssl` and `gzip` installed (and the development file's database port), `deploy/restore.sh` reads the settings it is not given from the repository's `.env`, from any directory; a value there with a `$` outside single quotes is refused, because Compose gave the containers another one (the message says how to read it). A restored database needs the same `SECRETS_KEY` (see "The encryption key").
 
 ## Updating
 
