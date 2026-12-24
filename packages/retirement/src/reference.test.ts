@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { SimInput, type YearTable, addUp, deflateYearTable, selectPercentilePath } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
 import { SHEET_COLUMNS } from "../reference/independent/columns.js";
+import { R5 } from "../reference/independent/scenarios.js";
 import { simulatePath, simulatePreparedPath } from "./facade.js";
 import { YR, YR_REC } from "./loop.js";
 import { customParams } from "./models/parametric.js";
@@ -18,12 +19,14 @@ import {
   referenceR2Input,
   referenceR3Input,
   referenceR4Input,
+  referenceR5Input,
 } from "./testing/referenceScenarios.js";
 import { dollarsToCentsBigInt } from "./units.js";
 
 // Build step 22b (seams §11 step 22, second half; strategies-outputs-web §7.6 to §7.9; seams §8
 // D14 to D18): the engine on the reference fixtures `reference/fixtures/r1.input.json` to
-// `r4.input.json`, against the independent calculator's expected files.
+// `r4.input.json`, against the independent calculator's expected files. The inputs of R5 (Phase 5,
+// charges on) and `r5-off` are checked here too; their engine comparison is step C2.
 //
 // The engine runs through its public facade: `runSimulation` (inline, `threads: 0`, and once on two
 // threads) for the run and `simulatePath` for a path's year table. R1 and R2 also read the path's
@@ -107,12 +110,14 @@ function sheetTable(sheet: string, id: string): { header: string[]; rows: string
 // --------------------------------------------------------------------------------------------
 // D14: the input fixtures
 
-describe("D14 the input fixtures r1.input.json to r4.input.json", () => {
+describe("D14 the input fixtures r1.input.json to r5.input.json", () => {
   const builders: ReadonlyArray<readonly [string, () => SimInput]> = [
     ["r1", referenceR1Input],
     ["r2", referenceR2Input],
     ["r3", () => referenceR3Input(5000)],
     ["r4", referenceR4Input],
+    ["r5", () => referenceR5Input()],
+    ["r5-off", () => referenceR5Input({ charges: false })],
   ];
 
   it.each(builders)("D14 %s.input.json is a complete SimInput (parsing adds nothing) and equals its reference builder", (id, build) => {
@@ -248,6 +253,60 @@ describe("D14 the input fixtures r1.input.json to r4.input.json", () => {
     ]);
     expect(r1.settings.tax).toMatchObject({ chainedCpiWedgeBp: 0, realWageGrowthBp: 0, includePayrollTax: true, capLossCarryInCents: "0", taxDrag: { us_stock: { dividendYieldBp: 0 } } });
     expect(r2.settings.tax).toMatchObject({ chainedCpiWedgeBp: 0, includePayrollTax: true, taxDrag: { us_stock: { dividendYieldBp: 150, qualifiedShareBp: 10000 } } });
+  });
+});
+
+describe("C1 the inputs of R5 and r5-off", () => {
+  it("r5.input.json is the plan the independent calculator runs (its own transcription of r5.md §1)", () => {
+    const x = loadInput("r5.input.json");
+    const usd = (cents: string | undefined) => Number(cents ?? "0") / 100;
+    const ym = (month: string | undefined) => (month ?? "").split("-").map(Number);
+    expect([x.plan.startYear, x.plan.endYear, x.plan.startMonth, x.household.state]).toEqual([R5.startYear, R5.endYear, "2027-01", "CO"]);
+    expect(
+      x.household.people.map((p) => [p.id, p.birthYear, p.birthMonth, p.longevity.mode === "fixed" ? p.birthYear + p.longevity.age : null]),
+    ).toEqual(R5.persons.map((p) => [p.id, p.birthYear, p.birthMonth, p.lastAliveYear]));
+    expect(
+      x.accounts.map((a) => [a.id, a.bucket, a.owner, usd(a.balanceCents), usd(a.basisCents), a.allocation.us_stock / 1e4, a.allocation.bonds / 1e4]),
+    ).toEqual(R5.accounts.map((a) => [a.id, a.bucket, a.owner, a.balance, a.basis, a.weights.stocks, a.weights.bonds]));
+    expect(x.settings.returnModel).toEqual({
+      kind: "fixed",
+      series: [{ stocksPpm: 60000, bondsPpm: 40000, billsPpm: 20000, inflationPpm: 25000 }],
+    });
+    expect([R5.returns.stocks, R5.returns.bonds, R5.returns.bills, R5.inflation]).toEqual([0.06, 0.04, 0.02, 0.025]);
+    expect(
+      x.socialSecurity.people.map((p) => (p.mode === "estimate" ? [p.personId, usd(p.monthlyAtFraCents), ...ym(p.claimMonth)] : null)),
+    ).toEqual(R5.socialSecurity.map((p) => [p.id, p.pia, p.claimYear, p.claimMonth]));
+    expect([usd(x.spending.baseAnnualCents), x.spending.survivorBp / 1e4]).toEqual([R5.spending.base, R5.spending.survivorShare]);
+    expect(x.spending.goals.map((g) => ({ year: g.year, amount: usd(g.amountCents) }))).toEqual(R5.spending.goals);
+    expect(
+      x.spending.healthcare.map((h) => {
+        const [year, month] = ym(h.medicareFrom);
+        return { personId: h.personId, preMedicare: usd(h.preMedicareAnnualCents), medicare: usd(h.medicareAnnualCents), medicareFrom: { year, month } };
+      }),
+    ).toEqual(R5.spending.healthcare);
+    expect(x.spending.healthcare.map((h) => [h.realGrowthBp / 1e4, h.medicarePartD])).toEqual([
+      [R5.spending.healthcareRealGrowth, true],
+      [R5.spending.healthcareRealGrowth, true],
+    ]);
+    expect(
+      x.spending.healthcare.map((h) => ({
+        personId: h.personId,
+        benchmark: usd(h.marketplace?.benchmarkMonthlyCents),
+        enrolled: usd(h.marketplace?.enrolledMonthlyCents),
+        quotedAtAge: h.marketplace?.quotedAtAge,
+      })),
+    ).toEqual(R5.charges.marketplace);
+    expect(
+      x.household.priorMagi.map((p) => ({ year: p.year, filing: p.filingStatus === "married_joint" ? "joint" : "single", magi: usd(p.magiCents) })),
+    ).toEqual(R5.charges.priorMagi);
+    expect(x.rothConversions.map((c) => ({ personId: c.personId, year: c.year, amount: usd(c.amountCents), dollars: c.dollars }))).toEqual(R5.conversions);
+    expect(x.settings.charges).toEqual({ irmaa: true, aca: "current_law", stateTax: true, stateRuleSet: "current_law", taborRateCutBp: 0 });
+  });
+
+  it("r5-off.input.json differs from it in the switches and the name only", () => {
+    const [on, off] = [loadInput("r5.input.json"), loadInput("r5-off.input.json")];
+    expect(off.settings.charges).toMatchObject({ irmaa: false, aca: "off", stateTax: false });
+    expect({ ...off, meta: on.meta, settings: { ...off.settings, charges: on.settings.charges } }).toEqual(on);
   });
 });
 

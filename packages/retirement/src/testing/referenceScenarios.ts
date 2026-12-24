@@ -1,5 +1,5 @@
 /**
- * The reference scenarios R1 to R4 as frozen inputs (seams C1, C50; D14), written from §1 of
+ * The reference scenarios R1 to R5 as frozen inputs (seams C1, C50; D14), written from §1 of
  * `reference/sheets/r1.md` to `r4.md` with the builder of this module's neighbour. The engine's own
  * suites run R1 and R2 (build step 19: WD-5, WD-15, WD-16 and WD-21); `reference/fixtures/r1.input.json`
  * to `r4.input.json` are these documents (build step 22b), and `src/reference.test.ts` checks that the
@@ -7,9 +7,13 @@
  *
  * Money in the sheets is dollars; here it is integer cents in decimal strings, rates in basis
  * points and the fixed series in parts per million, as `SimInput` requires.
+ *
+ * R1 to R4 run with every charge off, `buildSimInput`'s default: they pin the federal tax and the
+ * markets. R5 (`r5.md` §1, Phase 5) turns the charges on, and `r5-off` is the same plan without them.
  */
 
 import type { ReturnModelConfigInput, SimInput, SimInputAccount, TaxSettingsInput } from "@meridian/shared";
+import { chargesOff } from "@meridian/shared";
 import { account, buildSimInput, cashAccount, incomeStream } from "./simInput.js";
 
 const W = (us: number, bonds: number, cash = 0) => ({ us_stock: us, intl_stock: 0, bonds, cash, real_estate: 0, other: 0 });
@@ -225,6 +229,78 @@ export function referenceR4Input(): SimInput {
     paths: 10000,
     seed: 1,
     scenarioName: "R4",
+    state: "CO",
+  });
+}
+
+/**
+ * R5 (r5.md §1): person 1 born May 1963 (dies at the end of 2036), person 2 born September 1965
+ * (alive through 2042), both retired at the plan start; marketplace cover until Medicare, the MAGI
+ * of 2025 and 2026, one conversion of 150,000 in 2029, Colorado. `charges: false` gives `r5-off`,
+ * which differs in nothing but the switches and its name.
+ */
+export function referenceR5Input({ charges = true }: { charges?: boolean } = {}): SimInput {
+  const accounts: SimInputAccount[] = [
+    account("taxable", "taxable", "17000000", { type: "brokerage", basisCents: "9000000", allocation: W(6000, 4000) }),
+    account("pre_tax_1", "pre_tax", "80000000", { type: "ira", owner: "p1", allocation: W(6000, 4000) }),
+    account("pre_tax_2", "pre_tax", "100000000", { type: "ira", owner: "p2", allocation: W(6000, 4000) }),
+    account("roth_2", "roth", "10000000", { type: "roth", owner: "p2", rothContributionBasisCents: "0", allocation: W(10000, 0) }),
+  ];
+  const health = (personId: "p1" | "p2", medicareFrom: string, marketplace: { benchmarkMonthlyCents: string; enrolledMonthlyCents: string; quotedAtAge: number }) => ({
+    personId,
+    preMedicareAnnualCents: "120000",
+    preMedicareFrom: "2027-01",
+    medicareFrom,
+    medicareAnnualCents: "480000",
+    realGrowthBp: 200,
+    inBase: false,
+    medicarePartD: true,
+    marketplace,
+  });
+  const goal = (year: number, amountCents: string) => ({ id: `goal_${year}`, name: "goal", year, amountCents, dollars: "today" as const });
+  return buildSimInput({
+    startYear: 2027,
+    people: [
+      { birthYear: 1963, birthMonth: 5, retirementMonth: "2027-01", longevity: { mode: "fixed", age: 73 } },
+      { birthYear: 1965, birthMonth: 9, retirementMonth: "2027-01", longevity: { mode: "fixed", age: 77 } },
+    ],
+    endYear: 2042,
+    accounts,
+    socialSecurity: {
+      people: [
+        { personId: "p1", mode: "estimate", monthlyAtFraCents: "280000", asOfYear: 2027, claimMonth: "2030-05", claimAgeMonths: 804 },
+        { personId: "p2", mode: "estimate", monthlyAtFraCents: "190000", asOfYear: 2027, claimMonth: "2032-09", claimAgeMonths: 804 },
+      ],
+      spousal: true,
+      survivor: true,
+    },
+    spending: {
+      baseAnnualCents: "7200000",
+      essentialAnnualCents: "7200000",
+      startMonth: "2027-01",
+      survivorBp: 7500,
+      phases: [],
+      goals: [goal(2028, "5344300"), goal(2035, "6000000"), goal(2036, "6000000"), goal(2037, "6000000")],
+      healthcare: [
+        health("p1", "2028-05", { benchmarkMonthlyCents: "125000", enrolledMonthlyCents: "110000", quotedAtAge: 63 }),
+        health("p2", "2030-09", { benchmarkMonthlyCents: "119000", enrolledMonthlyCents: "104000", quotedAtAge: 61 }),
+      ],
+      longTermCare: [],
+    },
+    rothConversions: [{ year: 2029, personId: "p2", amountCents: "15000000", dollars: "nominal" }],
+    returnModel: { kind: "fixed", series: [{ stocksPpm: 60000, bondsPpm: 40000, billsPpm: 20000, inflationPpm: 25000 }] },
+    portfolio: { taxableRebalance: "full" },
+    strategy: { kind: "constant_dollar" },
+    cashReserveCents: "0",
+    taxRuleSet: "current_law",
+    tax: { includePayrollTax: true, taxDrag: { us_stock: { dividendYieldBp: 150, qualifiedShareBp: 10000 } } },
+    charges: charges ? { irmaa: true, aca: "current_law", stateTax: true, stateRuleSet: "current_law", taborRateCutBp: 0 } : chargesOff(),
+    priorMagi: [
+      { year: 2025, filingStatus: "married_joint", magiCents: "24000000" },
+      { year: 2026, filingStatus: "married_joint", magiCents: "25000000" },
+    ],
+    seed: 1,
+    scenarioName: charges ? "R5" : "R5-OFF",
     state: "CO",
   });
 }
