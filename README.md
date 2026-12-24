@@ -166,6 +166,7 @@ The devices then need Tailscale at home too, because only it knows that name. Th
 | `pnpm typecheck`, `pnpm lint` | type and lint checks across the workspace |
 | `pnpm db:generate` | generate a migration after editing `packages/db/src/schema` |
 | `pnpm db:migrate` | apply migrations to `DATABASE_URL` |
+| `pnpm --filter @meridian/db bench` | ten generated years in a throwaway database on `TEST_DATABASE_URL`, and how long the main reads take against their budgets |
 | `pnpm build` | production bundles (`apps/*/dist`) and the web build |
 
 ## The encryption key

@@ -133,3 +133,10 @@ One section per lane; each lane writes only in its own.
 - `BACKUP_HEALTH_MAX_AGE_HOURS` and `BACKUP_RESTORE_CHECK_MAX_AGE_DAYS` reach the web container too, so that the app and the healthcheck use the same limits.
 - A restart does not make an old backup current in the app; in the healthcheck it does, as before, so that a server that was off can make its next backup.
 - A failing off-site copy, or a status file that cannot be read, is `failed`. A folder without `started` is `overdue`.
+
+**I4, dashboard performance.** As designed in §5.2, points 2 and 3. Also:
+
+- The dashboard reads the grid once, from this month to the month of the 30th day. When a month ahead has no typed plan, the averages still read three months of actuals; that is one more query over those months, not over the ledger.
+- `latestBalances` for a past day uses lane R's `countsInPastNetWorth`; the year-ago figure of the dashboard so follows decision 4.
+- `pnpm --filter @meridian/db bench` (with `TEST_DATABASE_URL`) generates the ten years, prints the table and drops its database; `PERF=1` runs the budgets with a factor of 2 as a test. The reports join the table in I5.
+- Measured on the shared machine while a test suite ran (load average 4.9), 65,049 transactions: `getDashboard` 393 ms (the design measured 640 to 700), `netWorth` 2 ms (66 to 74), `getPlan` 224 and 255 ms, one cell 4 ms, import of 5,000 rows 6.1 s, its undo 0.3 s. I5 repeats this on an idle machine.

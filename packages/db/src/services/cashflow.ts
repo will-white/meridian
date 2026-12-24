@@ -61,6 +61,8 @@ export interface LoadCashFlowInputQuery {
   horizonDays: number;
   /** Subset of the projected accounts; every id must be an on-budget open account (400 otherwise). */
   accountIds?: string[];
+  /** The grid over [month of today, month of the last day], when the caller has read it already. */
+  plan?: PlanResult;
 }
 
 /**
@@ -509,7 +511,8 @@ export async function loadCashFlowInput(db: DbOrTx, q: LoadCashFlowInputQuery): 
 
   // 4. Remaining spending per month, less the spending-category charges posted as dated events;
   //    and the planned income, bills and savings that no schedule dates (one read of the grid).
-  const plan = await getPlan(db, { from: monthKey(today), to: monthKey(endDate), today });
+  const plan = q.plan ?? (await getPlan(db, { from: monthKey(today), to: monthKey(endDate), today }));
+  if (plan.months[0] !== monthKey(today) || plan.months[plan.months.length - 1] !== monthKey(endDate)) throw new Error("the plan passed to the projection does not cover its months");
   const spending = await spendingRemainingByMonth(db, today, endDate, spendingDated, plan);
   const unscheduled = unscheduledPlans(plan, today, scheduledForPlan);
   const unscheduledNote = unscheduledWarning(unscheduled);
@@ -558,6 +561,8 @@ export interface ProjectForHouseholdInput {
   thresholdCents?: bigint;
   accountIds?: string[];
   whatIfs?: CashFlowWhatIf[];
+  /** The grid over the projection's months, when the caller has read it already (the dashboard). Never a request field. */
+  plan?: PlanResult;
   /** Clock for the default `today`; tests inject it. */
   now?: Date;
 }
@@ -575,6 +580,7 @@ export async function projectForHousehold(db: DbOrTx, body: ProjectForHouseholdI
     today,
     horizonDays: body.horizonDays ?? setting.projectionDefaultDays,
     ...(body.accountIds === undefined ? {} : { accountIds: body.accountIds }),
+    ...(body.plan === undefined ? {} : { plan: body.plan }),
   });
   const result = projectCashFlow({
     ...input,
