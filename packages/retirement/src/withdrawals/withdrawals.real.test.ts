@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { SimInput, SimInputAccount, StrategyConfigInput } from "@meridian/shared";
+import type { SimInput, SimInputAccount, SimInputIncome, StrategyConfigInput } from "@meridian/shared";
 import { describe, expect, it } from "vitest";
 import { CASH_TOL } from "../constants.js";
 import { YEAR_FLAG } from "../loop.js";
@@ -7,7 +7,7 @@ import { AC, SP, W, YR, ZERO_YIELDS, ac, afterTrades, basisOf, endOf, runRealPat
 import { PATH_FLAG } from "../state.js";
 import { TO } from "../tax/layout.js";
 import { referenceR1Input, referenceR2Input } from "../testing/referenceScenarios.js";
-import { account, buildSimInput, cashAccount } from "../testing/simInput.js";
+import { account, buildSimInput, cashAccount, incomeStream } from "../testing/simInput.js";
 import { fixedSocialSecurity } from "../testing/stubs.js";
 import { createEngineHooks } from "./plan.js";
 
@@ -448,5 +448,60 @@ describe("WD-21 the cash identity on R1 and R2", () => {
         expect(Math.abs(sources - uses), `year ${2027 + y}`).toBeLessThanOrEqual(0.005);
       }
     }
+  });
+});
+
+describe("the bracket_fill and proportional orders on the real tax function (Phase 5 optimizers.md §3.2)", () => {
+  const order = (kind: "bracket_fill" | "proportional", bracket: 0 | 1 | 2 | 3 | 4 | 5 = 1) =>
+    kind === "bracket_fill" ? ({ kind, bracket, cashReserveCents: "0" } as const) : ({ kind, cashReserveCents: "0" } as const);
+  const couple = (o: { withdrawalOrder: ReturnType<typeof order>; targetCents: string; ages?: number[]; accounts?: SimInputAccount[]; incomes?: SimInputIncome[] }) =>
+    buildSimInput({
+      startYear: 2026,
+      people: (o.ages ?? [60, 60]).map((age) => ({ birthYear: 2026 - age, longevity: fixed(age) })),
+      accounts: o.accounts ?? [taxable("3000000", "3000000"), roth("20000000", "20000000"), ira("100000000")],
+      spending: { baseAnnualCents: o.targetCents, essentialAnnualCents: o.targetCents },
+      withdrawalOrder: o.withdrawalOrder,
+      incomes: o.incomes ?? [],
+      tax: ZERO_YIELDS,
+    });
+
+  it("O17 need 150,000, the 12% bracket: pre-tax 133,000, taxable 28,600, Roth 0, tax 11,600", () => {
+    // Married 2026: the 12% bracket ends at 100,800; with the standard deduction 32,200, X =
+    // 133,000; tax 2,480 + 0.12 × (100,800 − 24,800) = 11,600; the rest 150,000 + 11,600 −
+    // 133,000 = 28,600 from the taxable account at basis (no gain, no tax).
+    const { detail } = run(couple({ withdrawalOrder: order("bracket_fill"), targetCents: "15000000" }));
+    grossClose(wd(detail, 0), 28600);
+    grossClose(wd(detail, 1), 0);
+    grossClose(wd(detail, 2), 133000);
+    grossClose(yr(detail, 0, YR.TAX), 11600);
+    expect(yr(detail, 0, YR.ASSESS_CALLS)).toBeLessThanOrEqual(8);
+  });
+
+  it("the room with Social Security: three secant steps end within 25 dollars of the bracket's top", () => {
+    // Benefits of 40,000 become taxable as the withdrawals grow (the slope is up to 1.85 there).
+    // The need is above what the filled bracket gives, and the rest is free Roth money, which adds
+    // no income: ORD_TAXABLE is where the room search ended. On this household the slope changes
+    // three times (benefits start to be taxable, reach their 85% cap, the senior deduction phases
+    // out), and the design's limit of three steps leaves 11.93 (measured); within a dollar is promised
+    // only when a step lands there.
+    const { detail } = run(couple({ withdrawalOrder: order("bracket_fill"), targetCents: "20000000", ages: [70, 70], accounts: [cashAccount("cash", "0"), roth("50000000", "50000000"), ira("100000000")] }), [40000]);
+    expect(Math.abs(to(detail, 0, TO.ORD_TAXABLE) - 100800)).toBeLessThanOrEqual(25);
+    expect(wd(detail, 1)).toBeGreaterThan(0);
+    expect(yr(detail, 0, YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED).toBe(0);
+  });
+
+  it("income already above the bracket leaves no room: the taxable account is spent first, as in the default order", () => {
+    // Bracket 0 ends at 24,800 of taxable income; a pension of 80,000 is above it.
+    const { detail } = run(couple({ withdrawalOrder: order("bracket_fill", 0), targetCents: "9000000", incomes: [incomeStream("pen", "pension", "8000000", "2026-01", { personId: "p1" })] }));
+    expect(wd(detail, 0)).toBeGreaterThan(10000);
+    expect(wd(detail, 2)).toBe(0);
+  });
+
+  it("proportional: taxable, pre-tax and free Roth money leave in the proportions 3 : 100 : 20", () => {
+    const { detail } = run(couple({ withdrawalOrder: order("proportional"), targetCents: "10000000" }));
+    const total = wd(detail, 0) + wd(detail, 1) + wd(detail, 2);
+    grossClose(wd(detail, 0), (total * 3) / 123);
+    grossClose(wd(detail, 1), (total * 20) / 123);
+    grossClose(total - yr(detail, 0, YR.TAX), 100000);
   });
 });

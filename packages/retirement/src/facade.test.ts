@@ -4,7 +4,7 @@ import * as core from "./index.js";
 import { DATA_CHECKSUM, DATA_VERSION, ENGINE_VERSION, EngineInputError, simulatePath, validateInput } from "./index.js";
 import { W, ZERO_YIELDS } from "./loopTestKit.js";
 import { runSimulation } from "./node/index.js";
-import { account, buildSimInput, incomeStream, type SimInputOptions } from "./testing/index.js";
+import { account, buildSimInput, cashAccount, incomeStream, type SimInputOptions } from "./testing/index.js";
 import { dollarsToCentsBigInt } from "./units.js";
 
 // Build step 21: the facade of seams §2.4 (C7). `simulatePath(input, k)` re-simulates one path
@@ -52,6 +52,32 @@ describe("the facade's versions and exports (seams §2.4)", () => {
     // The core has no harness: the pool and runSimulation are in "@meridian/retirement/node".
     expect(core).not.toHaveProperty("runSimulation");
     expect(core).not.toHaveProperty("createSimPool");
+  });
+});
+
+describe("after-tax ending wealth (Phase 5 optimizers.md §2.1, §3.5)", () => {
+  it("O1 cash 10,000, taxable 100,000 (basis 60,000), pre-tax 200,000, Roth 50,000, HSA 20,000 at a price level of 1.25, heirs' rate 22%: 265,280.00", async () => {
+    // Free 160,000 / 1.25 = 128,000; deferred 220,000 / 1.25 = 176,000; 128,000 + 0.78 × 176,000 =
+    // 265,280. One year of 25% inflation with no return, income or spending; one path, so every
+    // percentile and the mean are that path. The basis plays no part.
+    const input = buildSimInput({
+      people: [{ birthYear: 1962, longevity: { mode: "fixed", age: 65 } }],
+      accounts: [
+        cashAccount("cash", "1000000"),
+        account("brk", "taxable", "10000000", { basisCents: "6000000" }),
+        account("ira", "pre_tax", "20000000", { type: "ira" }),
+        account("roth", "roth", "5000000", { type: "roth" }),
+        account("hsa", "hsa", "2000000", { type: "hsa" }),
+      ],
+      returnModel: { kind: "fixed", series: [{ stocksPpm: 0, bondsPpm: 0, billsPpm: 0, inflationPpm: 250000 }] },
+      tax: ZERO_YIELDS,
+      heirTaxBp: 2200,
+    });
+    const out = await runSimulation(input, { threads: 0 });
+    expect(Array.from(out.endingRealCents)).toEqual([30400000n]);
+    expect(Array.from(out.endingDeferredRealCents!)).toEqual([17600000n]);
+    expect(out.summary.endingAfterTaxReal).toEqual({ p10: "26528000", p50: "26528000", p90: "26528000", mean: "26528000" });
+    expect(out.summary.heirTaxBp).toBe(2200);
   });
 });
 

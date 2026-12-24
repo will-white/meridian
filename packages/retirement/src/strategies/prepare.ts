@@ -16,6 +16,7 @@ import {
   type StrategyKind,
   StrategyConfig as StrategyConfigSchema,
   type VpwParams,
+  type WithdrawalOrderConfig,
   vpwParams,
 } from "@meridian/shared";
 import { type PlanClock, monthIndex, planClock, yearShare } from "../clock.js";
@@ -56,6 +57,10 @@ export interface FloorCeilingParams {
   readonly ceiling: number;
 }
 
+/** The withdrawal orders by index (Phase 5 optimizers.md §3.2). */
+export const ORDER = { default: 0, proportional: 1, bracket_fill: 2 } as const satisfies Record<WithdrawalOrderConfig["kind"], number>;
+export type OrderIndex = (typeof ORDER)[WithdrawalOrderConfig["kind"]];
+
 export interface StrategyTables {
   readonly kind: StrategyIndex;
   /** Y plan years and P people. */
@@ -93,8 +98,11 @@ export interface StrategyTables {
   readonly fc: FloorCeilingParams;
   /** `birthYear + (fixed life-expectancy age, or gk.planningAge under table mortality)`. */
   readonly horizonYear: Int16Array;
-  /** The default order's cash reserve, today's dollars. */
+  /** The withdrawal order's cash reserve, today's dollars. */
   readonly cashReserve: number;
+  /** `ORDER` index, and the bracket `bracket_fill` fills to the top (0 = the first rate; 0 for the other orders). */
+  readonly orderPolicy: OrderIndex;
+  readonly orderBracket: number;
 }
 
 // The schema's defaults fill the parameters of the kinds that are not chosen, so every table has
@@ -200,6 +208,7 @@ export function prepareStrategies(input: SimInput, clock: PlanClock = planClock(
   }
 
   const config = input.settings.strategy;
+  const order = input.settings.withdrawalOrder;
   const fixedCfg = config.kind === "fixed_percentage" ? config : DEFAULTS.fixed_percentage;
   const gkCfg = config.kind === "guardrails" ? config : DEFAULTS.guardrails;
   const vpwCfg = config.kind === "vpw" ? config : DEFAULTS.vpw;
@@ -245,6 +254,8 @@ export function prepareStrategies(input: SimInput, clock: PlanClock = planClock(
     vpw: vpwParams(vpwCfg),
     fc,
     horizonYear,
-    cashReserve: centsToDollars(input.settings.withdrawalOrder.cashReserveCents),
+    cashReserve: centsToDollars(order.cashReserveCents),
+    orderPolicy: ORDER[order.kind],
+    orderBracket: order.kind === "bracket_fill" ? order.bracket : 0,
   };
 }
