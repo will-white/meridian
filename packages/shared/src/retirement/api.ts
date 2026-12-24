@@ -3,6 +3,7 @@ import { OkResponse, QueryBoolean, TodayQuery, UuidParams } from "../api.js";
 import { AllocationSource, BasisCoverage, OwnerId, PlanBucket, SimRunStatus } from "../enums.js";
 import { CentsString, IsoDateInput, IsoDateString } from "../wire.js";
 import { RetirementBaseline } from "./baseline.js";
+import { ComparisonPair, RunPairing } from "./compare.js";
 import { SimInput } from "./input.js";
 import { ClassWeights, PlanIssue } from "./primitives.js";
 import { RetirementProfileDoc } from "./profile.js";
@@ -344,11 +345,14 @@ export type ScenarioSummary = z.infer<typeof ScenarioSummary>;
 export const ScenarioListResponse = z.object({ items: z.array(ScenarioSummary) });
 export type ScenarioListResponse = z.infer<typeof ScenarioListResponse>;
 
+/** One changed value: a dot path into the document or the settings; a removal has no `after`, an addition no `before`. */
+const ChangeView = z.object({ path: z.string(), before: z.unknown().optional(), after: z.unknown().optional() });
+
 /** Routes 8 to 10 and 12. `doc` is null when the overrides no longer apply (`override_invalid`). */
 export const ScenarioView = ScenarioSummary.extend({
   overrides: z.record(z.unknown()),
   doc: RetirementProfileDoc.nullable(),
-  changes: z.array(z.object({ path: z.string(), before: z.unknown().optional(), after: z.unknown().optional() })),
+  changes: z.array(ChangeView),
   settings: RunSettings,
   issues: z.array(PlanIssue),
   inputHash: z.string().nullable(),
@@ -365,6 +369,24 @@ export const ScenarioInputResponse = z.object({
   reusableRunId: z.string().uuid().nullable(),
 });
 export type ScenarioInputResponse = z.infer<typeof ScenarioInputResponse>;
+
+export const MIN_COMPARED_SCENARIOS = 2;
+export const MAX_COMPARED_SCENARIOS = 4;
+
+/**
+ * Route 31 (Phase 5 optimizers.md §11), scenarios in the order asked for; every difference is
+ * against the first one. The figures come from each scenario's newest finished run, `changes` from
+ * the plans as they are now: a run that is not `current` was made with other inputs.
+ */
+export const ComparisonResponse = z.object({
+  scenarios: z.array(z.object({ scenario: ScenarioSummary, run: SimRunView.nullable(), summary: SimSummary.nullable() })),
+  pairing: RunPairing,
+  /** One entry for each scenario whose run pairs with the first one's. */
+  pairs: z.array(ComparisonPair),
+  /** One entry for each scenario after the first. `plan` is null when either plan's changes no longer apply to the profile. */
+  changes: z.array(z.object({ scenarioId: z.string().uuid(), plan: z.array(ChangeView).nullable(), settings: z.array(ChangeView) })),
+});
+export type ComparisonResponse = z.infer<typeof ComparisonResponse>;
 
 // ---- The route table ----
 

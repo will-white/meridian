@@ -32,5 +32,7 @@ export * from "./bucket.js";
 export * from "./clock.js";
 export * from "./weights.js";
 export * from "./percentile.js";
+export * from "./paired.js";
+export * from "./compare.js";
 export * from "./card.js";
 export * from "./api.js";

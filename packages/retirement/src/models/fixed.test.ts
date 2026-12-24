@@ -57,3 +57,44 @@ describe("the fixed model", () => {
     expect(out.growth[0]).toBe(1.1);
   });
 });
+
+describe("the return shift (Phase 5 optimizers.md §3.4)", () => {
+  const series = [{ stocksPpm: 70000, bondsPpm: 4000, billsPpm: 30000, inflationPpm: 30000 }];
+  const compiled = (firstYearMonths: number, returnShift?: { stocksBp: number; bondsBp: number; billsBp: number }) => {
+    const model = compileReturnModel({ kind: "fixed", series }, { key: KEY, years: 3, firstYearMonths, requestedPaths: 100, allFixedLongevity: true, returnShift });
+    const out = createMarketPath(3);
+    model.fillPath(0, out);
+    return { model, out };
+  };
+
+  it("O18 growth 1.07 with +100 bp is 1.08; 1.004 with −100 bp is 0.994; the bill rate 0.03 with +50 bp is 0.035; inflation is unchanged bit for bit", () => {
+    const plain = compiled(12);
+    const { model, out } = compiled(12, { stocksBp: 100, bondsBp: -100, billsBp: 50 });
+    expect(out.growth[3]).toBeCloseTo(1.08, 12);
+    expect(out.growth[4]).toBeCloseTo(0.994, 12);
+    expect(out.growth[5]).toBeCloseTo(1.035, 12);
+    expect(out.billsFull[1]).toBeCloseTo(0.035, 12);
+    expect(Array.from(out.inflationFull)).toEqual(Array.from(plain.out.inflationFull));
+    expect(Array.from(out.priceFactor)).toEqual(Array.from(plain.out.priceFactor));
+    expect(model.billRef0).toBe(plain.model.billRef0);
+    expect(model.paths).toBe(plain.model.paths);
+  });
+
+  it("O18 a first year of two months gets 2/12 of the shift: growth 1.01 becomes 1.0116667, and the full-year bill rate the whole of it", () => {
+    // 1.01^6 = 1.061520150601: a full-year return whose two-month factor is 1.01 (six two-month periods).
+    const two = [{ stocksPpm: 61520.150601, bondsPpm: 0, billsPpm: 0, inflationPpm: 0 }];
+    const model = compileReturnModel({ kind: "fixed", series: two }, { key: KEY, years: 2, firstYearMonths: 2, requestedPaths: 100, allFixedLongevity: true, returnShift: { stocksBp: 100, bondsBp: 0, billsBp: 100 } });
+    const out = createMarketPath(2);
+    model.fillPath(0, out);
+    expect(out.growth[0]).toBeCloseTo(1.0116667, 7);
+    expect(out.billsFull[0]).toBeCloseTo(0.01, 12);
+  });
+
+  it("O18 growth never falls below 0: 0.004 with −100 bp is 0", () => {
+    const crash = [{ stocksPpm: -996000, bondsPpm: 0, billsPpm: 0, inflationPpm: 0 }];
+    const model = compileReturnModel({ kind: "fixed", series: crash }, { key: KEY, years: 1, firstYearMonths: 12, requestedPaths: 100, allFixedLongevity: true, returnShift: { stocksBp: -100, bondsBp: 0, billsBp: 0 } });
+    const out = createMarketPath(1);
+    model.fillPath(0, out);
+    expect(out.growth[0]).toBe(0);
+  });
+});

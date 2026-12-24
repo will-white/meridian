@@ -1,5 +1,5 @@
 /**
- * The default withdrawal order's tiers (strategies-outputs-web §2.4, §3.5, decisions 18 to 20;
+ * The withdrawal orders' tiers: the default order (strategies-outputs-web §2.4, §3.5, decisions 18 to 20;
  * seams C33, C34, C35). After the engine has taken the RMDs and the scheduled conversions,
  * `available[a]` is what each account can still give; the year's withdrawals are taken through nine
  * tiers in order:
@@ -25,16 +25,31 @@
  * or the conversions and earnings of an early owner) is tier 8 for every owner. An HSA's tier does
  * not depend on its owner's age: up to the year's qualified medical spending it is tier 2 (never
  * taxed), beyond it tier 9, where `assess` adds the 20% for the share of the period before 65.
- * C35: the healthcare cap is `SpendDecision.healthcare`, the entered amount whether or not it is
- * included in base spending.
+ * C35: the healthcare cap is the view's `qualifiedMedical`, the same dollars `assess` shares over the
+ * HSA withdrawals: the entered healthcare (`SpendDecision.healthcare × f`) whether or not it is
+ * included in base spending, and with it the year's IRMAA surcharge (charges.md §2.1).
+ *
+ * **The two other orders** (Phase 5 optimizers.md §3.2) put the same parts in other positions; the
+ * arrays hold positions, of which `TIER` names the default order's content:
+ *
+ * | Position | `proportional` | `bracket_fill` (drawdown years; `default` before) |
+ * | --- | --- | --- |
+ * | 1 | cash above the reserve | HSA for medical |
+ * | 2 | HSA for medical | pre-tax without penalty, up to `bracketRoom` |
+ * | 3 | taxable, pre-tax without penalty and free Roth together | cash above the reserve and taxable |
+ * | 4 | empty | free Roth |
+ * | 5 | empty | the rest of pre-tax without penalty |
+ * | 6 to 9 | as the default order | as the default order |
+ *
+ * An account split between positions 2 and 5 gives the share `bracketRoom ÷ Σ pre-tax` of its
+ * balance to position 2. RMDs have left before the tiers in every order, and penalties come last.
  *
  * Within a tier each account's cap is its share of the tier's cap in proportion to its `available`
  * (tiers 1 and 6 split each cash account in the same proportion, tiers 2 and 9 each HSA, tiers 5 and
  * 8 each Roth account of a person), so the accounts of a tier are drawn pro rata to what each can
  * still supply (decision 19). `fill(x)` takes `x` dollars through the tiers in order: the tiers
  * before the one `x` ends in are taken whole, that one in proportion to its accounts' caps. It is
- * continuous and non-decreasing in every account, which is all the solver needs; a v2 policy
- * supplies another `buildTiers`.
+ * continuous and non-decreasing in every account, which is all the solver needs.
  *
  * Nothing here allocates outside `createWithdrawalTiers`, and no double crosses a call: the amount
  * `fillTiers` takes is the record's `amount` field (engine-and-returns §4.3).
@@ -42,7 +57,7 @@
 
 import { doubleFields } from "../doubleFields.js";
 import { TREATMENT } from "../prepare.js";
-import type { SpendDecision } from "../strategies/types.js";
+import { ORDER, type OrderIndex } from "../strategies/prepare.js";
 
 /** Tier indices, in the order of the table above (index = tier number − 1). */
 export const TIER = {
@@ -72,11 +87,14 @@ export interface TierView {
   readonly rothFree: ArrayLike<number>;
   /** Per person: alive this year. */
   readonly alive: ArrayLike<number>;
-  /** Price level at the start of the year (today = 1) and the year fraction f. */
+  /** 0 accumulation, 1 drawdown. */
+  readonly phase: 0 | 1;
+  /** Price level at the start of the year (today = 1). */
   readonly cpi: number;
-  readonly yearFraction: number;
-  /** The cash reserve in today's dollars (`StrategyTables.cashReserve`). */
-  readonly strategies: { readonly cashReserve: number };
+  /** The period's qualified medical spending (dollars). */
+  readonly qualifiedMedical: number;
+  /** The cash reserve in today's dollars and the order (`StrategyTables`). */
+  readonly strategies: { readonly cashReserve: number; readonly orderPolicy: OrderIndex };
 }
 
 /** The year's tiers, rebuilt every year into arrays allocated once per thread. Money is dollars. */
@@ -90,6 +108,8 @@ export interface WithdrawalTiers {
   total: number;
   /** The amount `fillTiers` takes through the order. */
   amount: number;
+  /** `bracket_fill`: the pre-tax dollars that still fit under the bracket's top (set before `buildTiers`; plan.ts). */
+  bracketRoom: number;
 }
 
 export function createWithdrawalTiers(accountCount: number): WithdrawalTiers {
@@ -99,8 +119,9 @@ export function createWithdrawalTiers(accountCount: number): WithdrawalTiers {
     accountCap: new Float64Array(TIER_COUNT * accountCount),
     total: 0,
     amount: 0,
+    bracketRoom: 0,
   };
-  return doubleFields(tiers, ["total", "amount"]);
+  return doubleFields(tiers, ["total", "amount", "bracketRoom"]);
 }
 
 const CASH = TREATMENT.cash;
@@ -109,12 +130,47 @@ const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
 const ROTH = TREATMENT.roth;
 
+/** Whether this year's order is `bracket_fill`: only in drawdown; before it the default order serves. */
+export function fillsBracket(view: TierView): boolean {
+  return view.strategies.orderPolicy === ORDER.bracket_fill && view.phase === 1;
+}
+
+/** `proportional`: position 3 holds the taxable, penalty-free pre-tax and free Roth money. */
+function poolProportional(ac: Float64Array, A: number): void {
+  for (let a = 0; a < A; a++) {
+    ac[TIER.TAXABLE * A + a] = ac[TIER.TAXABLE * A + a]! + ac[TIER.PRE_TAX * A + a]! + ac[TIER.ROTH_FREE * A + a]!;
+    ac[TIER.PRE_TAX * A + a] = 0;
+    ac[TIER.ROTH_FREE * A + a] = 0;
+  }
+}
+
+/** `bracket_fill`: positions 1 to 5 of the module comment, `room` dollars of pre-tax money in the second. */
+function fillBracketFirst(ac: Float64Array, A: number, tiers: WithdrawalTiers): void {
+  let preTax = 0;
+  for (let a = 0; a < A; a++) preTax += ac[TIER.PRE_TAX * A + a]!;
+  const room = tiers.bracketRoom;
+  const kept = room > 0 ? (room < preTax ? room : preTax) : 0;
+  for (let a = 0; a < A; a++) {
+    const cash = ac[a]!;
+    const medical = ac[A + a]!;
+    const taxable = ac[2 * A + a]!;
+    const x = ac[3 * A + a]!;
+    const rothFree = ac[4 * A + a]!;
+    const share = preTax > 0 ? (kept * x) / preTax : 0;
+    const first = share < x ? share : x;
+    ac[a] = medical;
+    ac[A + a] = first;
+    ac[2 * A + a] = cash + taxable;
+    ac[3 * A + a] = rothFree;
+    ac[4 * A + a] = x - first;
+  }
+}
+
 /**
- * Builds the year's tiers from the view and the spending decision (its `healthcare`, the HSA's
- * qualified cap, is a full-year amount and is multiplied by f here, as `assess` does). An account
- * with nothing available is in no tier.
+ * Builds the year's tiers from the view, in the plan's order; `bracket_fill` reads
+ * `tiers.bracketRoom`. An account with nothing available is in no tier.
  */
-export function buildTiers(view: TierView, decision: Readonly<SpendDecision>, tiers: WithdrawalTiers): void {
+export function buildTiers(view: TierView, tiers: WithdrawalTiers): void {
   const A = view.accountCount;
   const cap = tiers.cap;
   const ac = tiers.accountCap;
@@ -144,7 +200,7 @@ export function buildTiers(view: TierView, decision: Readonly<SpendDecision>, ti
   }
   const reserve = view.strategies.cashReserve * view.cpi;
   const cashFree = cash > reserve ? cash - reserve : 0;
-  const medical = decision.healthcare * view.yearFraction;
+  const medical = view.qualifiedMedical;
   const hsaMedical = medical > 0 ? (hsa < medical ? hsa : medical) : 0;
   const rothFree = view.rothFree;
   const f0 = roth0 > 0 ? rothFree[0]! : 0;
@@ -181,6 +237,9 @@ export function buildTiers(view: TierView, decision: Readonly<SpendDecision>, ti
       ac[TIER.ROTH_REST * A + a] = x - c;
     }
   }
+
+  if (view.strategies.orderPolicy === ORDER.proportional) poolProportional(ac, A);
+  else if (fillsBracket(view)) fillBracketFirst(ac, A, tiers);
 
   let total = 0;
   for (let k = 0; k < TIER_COUNT; k++) {

@@ -4,7 +4,7 @@
  *
  * The only part of the package that may import node: modules. The worker's job calls
  * `runSimulation(input, { threads, threadEntry, signal, maxRunMs, onProgress })`; the worker app's
- * `simThread.ts` calls `runThreadMain()`. The engine's error classes are re-exported, so the job
+ * `simThread.ts` calls `runThreadMain()`; a study keeps one pool and calls `pool.score`. The engine's error classes are re-exported, so the job
  * can map every error a run rejects with from this one import (C7).
  */
 
@@ -25,3 +25,4 @@ export { SimulationCancelledError, SimulationWorkerError } from "./errors.js";
 export type { CancelCode } from "./errors.js";
 export { EngineInputError, EngineInvariantError, EngineRuntimeError } from "../errors.js";
 export type { PathResult, SimOutput } from "../facade.js";
+export type { PathScores } from "../score.js";

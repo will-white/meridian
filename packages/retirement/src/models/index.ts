@@ -7,16 +7,19 @@
  * `f = plan.firstYearMonths / 12` (C14). `fillPath(k, out)` then writes path k's period factors,
  * full-year inflation (C22's `indexInflation`) and full-year bill returns (C18's reference for the
  * next year) into a `MarketPath` allocated once per thread. A path depends only on (model, key, k).
+ *
+ * With a `returnShift` (Phase 5 optimizers.md §3.4) every path's returns are shifted after they are
+ * drawn, inflation unchanged: a change of real returns. Without one nothing is installed.
  */
 
-import type { ReturnModelConfig, ReturnModelKind, SimSummary } from "@meridian/shared";
+import type { ReturnModelConfig, ReturnModelKind, ReturnShift, SimSummary } from "@meridian/shared";
 import type { RngKey } from "../rng.js";
 import type { EngineWarning } from "../warning.js";
 import { checkMeanBlockYears, fillBootstrapPath } from "./bootstrap.js";
 import { FixedPaths } from "./fixed.js";
 import { buildHistoryTable } from "./history.js";
 import { type CohortPlan, fillHistoricalPath, planCohorts } from "./historical.js";
-import { type MarketPath, checkYears, firstYearFraction } from "./market.js";
+import { BILLS, BONDS, type MarketPath, SIM_ASSET_COUNT, STOCKS, checkYears, firstYearFraction } from "./market.js";
 import { ParametricPaths, conservativePresetParams, customParams, historicalPresetParams } from "./parametric.js";
 import type { ParametricLogParams } from "./parametric.js";
 import { type ReturnSeries, US_SERIES, seriesLength } from "./series.js";
@@ -35,6 +38,8 @@ export interface ReturnModelOptions {
   readonly allFixedLongevity: boolean;
   /** The historical series; the pinned US record when absent. */
   readonly series?: ReturnSeries;
+  /** `settings.returnShift`, in basis points a year. */
+  readonly returnShift?: ReturnShift | undefined;
 }
 
 export interface ReturnModel {
@@ -73,7 +78,41 @@ function pathCountWarning(paths: number, requested: number, why: string): Engine
   return [{ code: "path_count_adjusted", message: `${why}: ${fmt(paths)} paths instead of the ${fmt(requested)} requested.` }];
 }
 
+/**
+ * The shift of every year's returns: `growth = max(0, growth + f_t × shift)` for each asset (f the
+ * year fraction, so a partial first year gets its share) and the full-year bill return plus the bill
+ * shift, so next year's taxable bond interest follows. Inflation, the price factors and the year-0
+ * bond-interest reference are not touched.
+ */
+function shiftReturns(market: MarketPath, f: number, stocks: number, bonds: number, bills: number): void {
+  const g = market.growth;
+  for (let t = 0; t < market.years; t++) {
+    const ft = t === 0 ? f : 1;
+    const o = t * SIM_ASSET_COUNT;
+    g[o + STOCKS] = Math.max(0, g[o + STOCKS]! + ft * stocks);
+    g[o + BONDS] = Math.max(0, g[o + BONDS]! + ft * bonds);
+    g[o + BILLS] = Math.max(0, g[o + BILLS]! + ft * bills);
+    market.billsFull[t] = market.billsFull[t]! + bills;
+  }
+}
+
 export function compileReturnModel(config: ReturnModelConfig, options: ReturnModelOptions): ReturnModel {
+  const model = compileUnshifted(config, options);
+  const shift = options.returnShift;
+  if (shift === undefined) return model;
+  const stocks = shift.stocksBp / 10000;
+  const bonds = shift.bondsBp / 10000;
+  const bills = shift.billsBp / 10000;
+  return {
+    ...model,
+    fillPath: (k, out) => {
+      model.fillPath(k, out);
+      shiftReturns(out, model.firstYearFraction, stocks, bonds, bills);
+    },
+  };
+}
+
+function compileUnshifted(config: ReturnModelConfig, options: ReturnModelOptions): ReturnModel {
   const { key, years, requestedPaths, allFixedLongevity } = options;
   checkYears(years);
   if (!Number.isInteger(requestedPaths) || requestedPaths < 1) {

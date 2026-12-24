@@ -13,6 +13,7 @@
  * | 3 | `decideSpending` fills the `SpendDecision`; `fillNeeds` |
  * | 3b | the RMD of each pre-tax account (C36); scheduled conversions pro rata to `value − rmd` (C39); `available`; the penalty shares and `rothFree` for the view (C33, C34) |
  * | 4, 5 | `planWithdrawals(view, decision, assess, w)`; the loop's own record call of `assess` |
+ * | 5b | conversion years counted, for the scores |
  * | 6 | the trades applied (flow and rebalance in one list); the yields' basis; the Roth records; the surplus deposited (C24) |
  * | 7 | returns and fund costs; bill interest carried to next year; `cpi[t + 1]` |
  * | 8 | the year recorded; at a first death: the basis reset (C19), the rollover and `mergeRothAtDeath` |
@@ -40,7 +41,7 @@ import { CARRY, assessInto, prepareAssessYear } from "./assess.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
 import { fillNeedsFor, settleSpendingFor } from "./strategies/index.js";
 import { hsaMonthsBefore65 } from "./tax/contributionLimits.js";
-import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
+import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TR, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
 import { addRothContributionFrom, addRothConversionFrom, mergeRothAtDeath, rothRollYear } from "./tax/rothBasis.js";
 import { resetSsState } from "./tax/socialSecurity.js";
 import { noteWarning, resetPathWarnings } from "./tax/warnings.js";
@@ -50,6 +51,7 @@ const TAXABLE = TREATMENT.taxable;
 const PRE_TAX = TREATMENT.pre_tax;
 const ROTH = TREATMENT.roth;
 const CASH = TREATMENT.cash;
+const HSA = TREATMENT.hsa;
 const GROUPS = 4;
 
 // ---------------------------------------------------------------------------------------------
@@ -263,6 +265,10 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   ps.taxesReal = 0;
   ps.payrollReal = 0;
   ps.spendReal = 0;
+  ps.socialSecurityReal = 0;
+  ps.convertedReal = 0;
+  ps.convertingYears = 0;
+  ps.taxFromPreTaxYears = 0;
   ps.conversionsSkipped = 0;
   ps.notConvergedYears = 0;
   ps.totalNominal.fill(Number.NaN);
@@ -306,6 +312,7 @@ function runYear(ps: PathState, t: number, detail: PathDetail | null): void {
   yearAvailable(ps, t);
   prepareAssessYear(ps);
   yearWithdrawals(ps, t);
+  noteConversion(ps, t);
   applyTrades(ps, t);
   applyTaxState(ps);
   saveSurplus(ps, t);
@@ -491,6 +498,8 @@ function yearSpending(ps: PathState, t: number): void {
   fillNeedsFor(decision, ps.settle, ps.outcome);
   ps.need = ps.outcome.need;
   ps.qualifiedMedical = decision.healthcare * f;
+  view.qualifiedMedical = ps.qualifiedMedical;
+  view.bracketTop = ps.taxTable[taxOffset(t, ps.status) + TR.THR0 + ps.run.strategies.orderBracket + 1]! * f;
 }
 
 /** Step 3b: RMDs on the prior year-end balance (× f in year 0 inside the function, C36), then the scheduled conversions (C39). */
@@ -645,6 +654,31 @@ function yearWithdrawals(ps: PathState, t: number): void {
   ps.yearFlags = yearFlags;
 }
 
+/**
+ * Step 5b: whether the year converted, and whether the conversion's tax came from pre-tax money
+ * (score.ts `taxFromPreTaxYears`). Both are counted without a branch: a first conversion year would
+ * otherwise run code the warm-up never saw.
+ */
+function noteConversion(ps: PathState, t: number): void {
+  const run = ps.run;
+  let liquidLeft = 0;
+  let preTax = 0;
+  for (let a = 0; a < run.accountCount; a++) {
+    const tr = run.treatment[a]!;
+    const w = ps.w[a]!;
+    const left = ps.available[a]! - w;
+    liquidLeft += tr === CASH || tr === TAXABLE ? left : 0;
+    preTax += tr === PRE_TAX ? w : 0;
+  }
+  const reserve = run.strategies.cashReserve * ps.cpi[t]!;
+  const converted = ps.convTotal > 0;
+  const taxed = ps.record.tax > CASH_TOL;
+  const drewPreTax = preTax > CASH_TOL;
+  const noneLeft = liquidLeft <= reserve + CASH_TOL;
+  ps.convertingYears += converted ? 1 : 0;
+  ps.taxFromPreTaxYears += converted && taxed && drewPreTax && noneLeft ? 1 : 0;
+}
+
 /** Step 6: the trades (flow and rebalance in one list) and the record call's yields added to basis. */
 function applyTrades(ps: PathState, t: number): void {
   const run = ps.run;
@@ -722,6 +756,7 @@ function yearReturns(ps: PathState, t: number): void {
   ps.interestIn = ps.carry[CARRY.BILL_INTEREST]!;
   let interestOut = 0;
   let endTotal = 0;
+  let endDeferred = 0;
   for (let a = 0; a < A; a++) {
     const o = a * 3;
     const tr = run.treatment[a]!;
@@ -734,11 +769,15 @@ function yearReturns(ps: PathState, t: number): void {
     bal[o + STOCKS] = bal[o + STOCKS]! * gS * fee;
     bal[o + BONDS] = bal[o + BONDS]! * gB * fee;
     bal[o + BILLS] = bal[o + BILLS]! * gC * fee;
-    endTotal += bal[o]! + bal[o + 1]! + bal[o + 2]!;
+    const value = bal[o]! + bal[o + 1]! + bal[o + 2]!;
+    endTotal += value;
+    // Added for every account, 0 for the others: no branch first taken in a rare year.
+    endDeferred += tr === PRE_TAX || tr === HSA ? value : 0;
   }
   ps.carry[CARRY.BILL_INTEREST] = interestOut;
   ps.interestOut = interestOut;
   ps.endTotal = endTotal;
+  ps.endDeferred = endDeferred;
   ps.cpi[t + 1] = ps.cpi[t]! * ps.market.priceFactor[t]!;
 }
 
@@ -763,12 +802,17 @@ function endYear(ps: PathState, t: number): void {
   }
   ps.taxesReal += ps.record.tax / c0;
   ps.payrollReal += ps.payrollTotal / c0;
+  ps.socialSecurityReal += ps.ssTotal / c0;
+  ps.convertedReal += ps.convTotal / c0;
   const sc = ps.pathScalars;
   sc[PATH_SCALAR.END_REAL] = endReal;
   sc[PATH_SCALAR.END_NOMINAL] = endTotal;
   sc[PATH_SCALAR.SHORTFALL_REAL] = ps.shortfallReal;
   sc[PATH_SCALAR.TAXES_REAL] = ps.taxesReal;
   sc[PATH_SCALAR.SPEND_REAL] = ps.spendReal;
+  sc[PATH_SCALAR.END_DEFERRED_REAL] = ps.endDeferred / c1;
+  sc[PATH_SCALAR.SOCIAL_SECURITY_REAL] = ps.socialSecurityReal;
+  sc[PATH_SCALAR.CONVERTED_REAL] = ps.convertedReal;
   // Both candidates are computed before the choice (see yearWithdrawals), and the NaN of an emptied
   // portfolio is `Number.NaN`, read every year: with a constant NaN among its inputs V8 boxed the
   // chosen value (one heap number a year).

@@ -204,7 +204,7 @@ function runHousehold(h: number, sweep: Sweep, monotoneWanted: number): void {
     decideSpending,
     planWithdrawals(view, decision, assess, w) {
       if (sweep.monotoneYears < monotoneWanted && ps !== null) {
-        buildTiers(view, decision, tiers);
+        buildTiers(view, tiers);
         const total = tiers.total;
         if (total > 1) {
           sweep.monotoneYears++;

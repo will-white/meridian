@@ -1,7 +1,7 @@
-import { RetirementProfileDoc, freezeInput, inputHash, resolvePlan, type PlannerEnv, type ResolveContext, type SimInput } from "@meridian/shared";
+import { RetirementProfileDoc, freezeInput, inputHash, resolvePlan, type ResolveContext, type SimInput } from "@meridian/shared";
 import { fixtureProfileDoc, fixtureResolveArgs, fixtureResolveContext, fixtureSimInput as sharedFixtureInput } from "@meridian/shared/src/retirement/testFixtures.js";
 import { describe, expect, it } from "vitest";
-import { DATA_VERSION, ENGINE_VERSION, TAX_DATA_FIRST_YEAR, contributionLimit, listTaxRuleSets, prepare, simulatePath, validateInput } from "./index.js";
+import { DATA_VERSION, contributionLimit, prepare, realPlannerEnv, simulatePath, validateInput } from "./index.js";
 import { withEngineData } from "./testing/engineData.js";
 
 const fixtureSimInput = () => withEngineData(sharedFixtureInput());
@@ -11,15 +11,8 @@ const fixtureSimInput = () => withEngineData(sharedFixtureInput());
 // `prepare` and `validateInput`, and one path simulated on it. The shared resolver never imports the
 // engine (C47); its facts and functions come in through `PlannerEnv`.
 
-/** The real environment, as `app.planner` builds it. */
-const ENV: PlannerEnv = {
-  engineVersion: ENGINE_VERSION,
-  dataVersion: DATA_VERSION,
-  ruleSets: listTaxRuleSets().map((r) => r.id),
-  minStartYear: TAX_DATA_FIRST_YEAR,
-  contributionLimit: (year, age, kind) => contributionLimit(year, age, kind),
-  validateInput,
-};
+/** The real environment, as `app.planner` and the worker build it. */
+const ENV = realPlannerEnv();
 
 function context(o: Partial<ResolveContext> = {}): ResolveContext {
   const { engineVersion: _engineVersion, ...env } = ENV;

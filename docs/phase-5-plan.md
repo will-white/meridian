@@ -85,6 +85,13 @@ Between B1 and A3 the settings can name charges the engine does not compute. Tha
 - *A rule replaces the profile's list unread*: an error in the list (a conversion in the past, two in one year) does not block a plan that does not use it.
 - *Every Colorado plan* on the default rule set now carries `state_schedule_disputed`. The fixture plans of `shared` and `db` have three more warnings; no other expected value changed.
 
+**B3, paired statistics and the comparison (2026-12-24).** `paired.ts` (McNemar, the mean difference with its error, `Z95`, `TIE_Z`), `compare.ts` (`compareRuns`, `planChanges`, `settingsChanges`), `ComparisonResponse` in `api.ts`, and `compareScenarios` in `packages/db/src/services/retirementCompare.ts`. Route 31 itself comes with B5.
+
+- *Contract, for C3.* Three figures of a pair can be missing: `afterTax` and `taxesAndCharges` are null when a run has no such series (every run until lane A stores them), and `seCents` is absent without sampling. `pairs` holds each scenario that pairs with the first, even when another one does not; `pairing.reasons` names the scenario and both values. `higherBp` is the share of futures with the higher amount, which for taxes is the worse one.
+- *Settings with a `kind`* (return model, spending rule, order, conversions) come as one change with both whole values, not leaf by leaf: `settingLabel` cannot word "fill the 12% bracket until 74" from a bracket alone.
+- *Without sampling* any difference in money is distinct, because every case was run; success keeps McNemar's test.
+- *`changes` describes the plans as they are now*, the figures describe the newest finished run. `run.current` false means that the two may not belong together, and the page should say so.
+
 ### Lane C: independent calculator, then web
 
 Owns `packages/retirement/reference/**`, `src/reference.test.ts`, `src/referenceKit.ts`, `src/testing/referenceScenarios.ts` (after B1), and `apps/web/**`.
@@ -171,6 +178,22 @@ Different from `charges.md`:
 **Asked of lane C (or of B1, whoever pushes the files first):** `reference/fixtures/r1` to `r4.input.json` still say `"version": "2026.11.1"`, so `src/reference.test.ts` and `src/gate.test.ts` stop with `data_version_mismatch` until that one line in each reads `2026.12.0`. With the four lines changed locally both suites passed, expected values untouched.
 
 **Asked of lane B:** the literals `2026.11.1` in `packages/shared/src/retirement/testFixtures.ts` can follow at leisure; lane A's suites no longer depend on them (`src/testing/engineData.ts`). `STATE_TAX_MODULES` must equal the data file: CO with `current_law` (disputed) and `flat_4_40`.
+
+**A2, return shift, after-tax wealth and the two other orders (2026-12-24).** `optimizers.md` §3.2, §3.4 and §3.5, with O1 and O15 to O18. The six T41 digests and every figure of R1 to R4 are unchanged; the hashes of nine whole runs (benchmark, fixture with three strategies, R1 to R4) were also compared before and after and are equal.
+
+- `buildTiers(view, tiers)` no longer takes the spending decision: the HSA cap is `view.qualifiedMedical`, which the loop writes from the amount `assess` uses.
+- `bracket_fill` stops its room search after three secant steps, as designed. On a couple of 70 with 40,000 of benefits it ends 11.93 dollars from the bracket's top (the taxable part of the benefits reaches its cap and the senior deduction phases out on the way). The order aims at the bracket; it does not promise it.
+- `SimOutput.endingDeferredRealCents` is optional in the type, because the worker's test builds a `SimOutput` without it; every engine run has it.
+
+**Asked of lane B:** the job hands the whole output to `completeSimRun`, so `ending_deferred_real_cents` is stored from now on. Two of your tests list the stored series and stop until the list has it: `apps/worker/src/jobs/retirementSimulate.engine.test.ts:147` and `apps/api/src/retirementGate.test.ts:105` (one failure there, and four that follow from it). With `ending_deferred_real_cents` added to those two lists (tried locally, not committed: the files are yours) both files pass, 3 and 8 tests.
+
+**A6, `pool.score` and `realPlannerEnv` (2026-12-24).** `src/score.ts`, `SimPool.score(input, { from, to }, opts?)` and the type `PathScores` from `@meridian/retirement/node`; `realPlannerEnv()` from `@meridian/retirement`. O20 passes, and success, ending wealth, federal tax and spending equal a whole run's bit for bit.
+
+- A range outside the run's effective paths, and a part of a historical run, is refused with a `RangeError`; `prepare(input).paths` is the effective count.
+- `charges` and `irmaa` are 0 until A3 fills them.
+- `taxFromPreTaxYears`: `optimizers.md` §2.4 asks that taxable and cash together cannot pay the conversion tax. The loop counts a converting year in which tax was due, pre-tax money left beyond the RMDs, and no taxable money and no cash above the plan's reserve remained: the last dollar spent, and with it the conversion's tax, then came from pre-tax money. A year with taxable money left counts as able to pay, whatever the order took first.
+
+**For lane B:** `apps/api/src/planner.ts` can drop its own `realPlannerEnv` for this one.
 
 ### Lane B
 
