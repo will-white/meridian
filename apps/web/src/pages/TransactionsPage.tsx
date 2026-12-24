@@ -13,6 +13,7 @@ import { amountOfLines, type SplitRequestLine } from "../lib/splits.js";
 import { useDebounced } from "../lib/useDebounced.js";
 import { useLocalToday } from "../lib/useLocalToday.js";
 import { useIsViewer } from "../components/investments/queries.js";
+import { MoreFilters } from "../components/transactions/MoreFilters.js";
 import { RowActions } from "../components/transactions/RowActions.js";
 import { RulePrompt } from "../components/transactions/RulePrompt.js";
 import { SplitEditor } from "../components/transactions/SplitEditor.js";
@@ -33,7 +34,7 @@ interface RegisterFilters {
   to: string;
   /** Set by a plan cell's drill-down: only what the plan counts (on-budget accounts). */
   planScope: boolean;
-  /** Phase 6, set by a report's drill-down: comma-separated ids and buckets, a payee's id or "none", and the goals' transfer legs. */
+  /** Phase 6, set by a report's drill-down or under "More filters": comma-separated ids and buckets, a payee's id or "none", and the goals' transfer legs. */
   accountIds: string;
   tagIds: string;
   payeeId: string;
@@ -88,6 +89,8 @@ export function TransactionsPage() {
   /** The row whose corrections (pair, mark as transfer, delete) are open. */
   const [correcting, setCorrecting] = useState<string | null>(null);
   const viewer = useIsViewer();
+  /** The payee chosen under "More filters", whose name no listed row may carry. */
+  const [pickedPayee, setPickedPayee] = useState<{ id: string; name: string } | null>(null);
 
   const setFilter = (patch: Partial<RegisterFilters>) =>
     setSearchParams(
@@ -205,7 +208,7 @@ export function TransactionsPage() {
       .map((id) => options?.find((o) => o.id === id)?.name ?? "(selected)")
       .join(", ");
   const oneTag = f.tagIds !== "" && !f.tagIds.includes(",");
-  const payeeName = f.payeeId === "" ? null : f.payeeId === "none" ? "none" : (items[0]?.payeeName ?? "(selected payee)");
+  const payeeName = f.payeeId === "" ? null : f.payeeId === "none" ? "none" : (items[0]?.payeeName ?? (pickedPayee?.id === f.payeeId ? pickedPayee.name : "(selected payee)"));
   const bucketList = f.buckets === "" ? [] : f.buckets.split(",");
   const bucketOf = new Map((categories.data ?? []).map((c) => [c.id, c.bucket as string]));
   /** Which lines of a split row the filters are about; null when they are about whole rows. */
@@ -237,8 +240,8 @@ export function TransactionsPage() {
       )}
       <div className="row wrap filters">
         <input placeholder="Search payee, description, notes…" aria-label="Search transactions" value={q} onChange={(e) => setQ(e.target.value)} className="grow" maxLength={SEARCH_MAX_LENGTH} />
-        <select value={f.accountId} onChange={(e) => setFilter({ accountId: e.target.value })} aria-label="Account">
-          <option value="">All accounts</option>
+        <select value={f.accountId} onChange={(e) => setFilter({ accountId: e.target.value, accountIds: "" })} aria-label="Account">
+          <option value="">{f.accountIds !== "" ? "Several accounts" : "All accounts"}</option>
           {(accounts.data ?? []).map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -281,6 +284,7 @@ export function TransactionsPage() {
           to <input type="date" value={f.to} min={f.from || undefined} onChange={(e) => setFilter({ to: e.target.value })} aria-label="To date" />
         </label>
       </div>
+      <MoreFilters values={f} accounts={accounts.data ?? []} tags={tags.data ?? []} set={setFilter} onPayee={setPickedPayee} />
       {(goalName !== null || recurringName !== null || filtered) && (
         <div className="filter-chips">
           {goalName !== null && (
@@ -530,7 +534,7 @@ export function TransactionsPage() {
   );
 }
 
-/** One active filter that has no control of its own, with its remove button. */
+/** One active filter of those under "More filters", with its remove button. */
 function FilterChip({ label, remove, onRemove }: { label: string; remove: string; onRemove: () => void }) {
   return (
     <span className="chip">

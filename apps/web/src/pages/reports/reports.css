@@ -1,8 +1,5 @@
 /* Reports: tabs beside the title, one filter bar, headline figures, a chart with its table under it. */
 .report-filters { align-items: center; }
-.report-choice { position: relative; }
-.report-choice > summary { cursor: pointer; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.report-choice > fieldset { position: absolute; z-index: 5; top: calc(100% + 0.25rem); left: 0; margin: 0; min-width: 14rem; max-width: min(22rem, calc(100vw - 2rem)); max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 0.4rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.75rem; }
 .report-csv { margin-left: auto; padding: 0.45rem 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .report-notes p { margin: 0.15rem 0; }
@@ -18,11 +15,12 @@
 .report-bar { display: block; height: 0.5rem; margin-top: 0.3rem; border-radius: 0 4px 4px 0; min-width: 1px; }
 .report-drill { min-height: 36vh; }
 .report-bar-cell { width: 22%; min-width: 5rem; }
+.report-months { margin: 0.25rem 0 1rem; }
+.report-months > summary { cursor: pointer; }
+.report-months table { width: auto; min-width: 16rem; }
 .report-sankey-scroll { overflow-x: auto; }
 .report-sankey { min-width: 760px; }
 @media (max-width: 800px) {
   .report-csv { margin-left: 0; }
   .report-bar-cell { display: none; }
-  .report-choice > fieldset { position: static; max-width: 100%; }
-  .report-choice[open] { flex: 1 1 100%; }
 }

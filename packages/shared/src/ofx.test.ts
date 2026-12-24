@@ -268,11 +268,14 @@ describe("the tokenizer", () => {
     ["<!-- -->", "no_statement"],
     ["<A>x</A>", "no_statement"],
     ["OFXHEADER:", "no_statement"],
-  ])("5 MB of %s is read or refused in under 2 s", (unit, code) => {
+  ])("5 MB of %s is read or refused in under 2 s of processor time", (unit, code) => {
     const bytes = enc(five(unit));
-    const t0 = performance.now();
+    // The parser is synchronous, so its cost is processor time; the clock on the wall would also
+    // count what other processes take on a busy machine.
+    const before = process.cpuUsage();
     expect(codeOf(bytes)).toBe(code);
-    expect(performance.now() - t0).toBeLessThan(2000);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(2000);
   });
 });
 

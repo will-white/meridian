@@ -5,6 +5,7 @@ import { bucketColor, monthlyAmountOption } from "../../components/charts/report
 import { EChart, useChartTheme } from "../../components/charts/EChart.js";
 import { DrillPanel } from "../../components/plan/DrillPanel.js";
 import { ReportFilters, reportParams, useReport, useReportFilters } from "../../components/reports/ReportFilters.js";
+import { MonthTable } from "../../components/reports/MonthTable.js";
 import { ReportNotes, Stats } from "../../components/reports/ReportNotes.js";
 import { Badge, Card, Empty, LoadErrors } from "../../components/ui.js";
 import { api } from "../../lib/api.js";
@@ -79,7 +80,8 @@ export function SpendingReportPage() {
           {option && (
             <>
               <h2>{title} by month</h2>
-              <EChart option={option} height={220} label={`${title} by month; the figures are in the CSV export and in each month's own report`} />
+              <EChart option={option} height={220} label={`${title} by month; the figures are in the table under it`} />
+              <MonthTable label={title} months={r.months} cents={(selectedRow ?? r.total).monthCents} />
             </>
           )}
           {r.rows.length === 0 && r.uncategorized.count === 0 ? (

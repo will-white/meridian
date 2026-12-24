@@ -5,6 +5,7 @@ import type { CategoryView, SubscriptionsReport } from "@meridian/shared";
 import { bucketColor, monthlyAmountOption } from "../../components/charts/reportOptions.js";
 import { EChart, useChartTheme } from "../../components/charts/EChart.js";
 import { ReportFilters, reportParams, useReport, useReportFilters } from "../../components/reports/ReportFilters.js";
+import { MonthTable } from "../../components/reports/MonthTable.js";
 import { ReportNotes, Stats } from "../../components/reports/ReportNotes.js";
 import { Badge, Card, CurrentOption, Empty, LoadErrors } from "../../components/ui.js";
 import { api, query } from "../../lib/api.js";
@@ -64,7 +65,8 @@ export function SubscriptionsReportPage() {
               {option && (
                 <>
                   <h2>Paid by month</h2>
-                  <EChart option={option} height={220} label="Subscriptions paid by month; the table below has each subscription's figures" />
+                  <EChart option={option} height={220} label="Subscriptions paid by month; the figures are in the table under it" />
+                  <MonthTable label="Paid" months={r.months.map((m) => m.month)} cents={r.months.map((m) => m.cents)} />
                 </>
               )}
               <div className="scroll">

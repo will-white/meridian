@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { MAX_QUERY_IDS, isInputDate, type AccountView, type TagView } from "@meridian/shared";
+import { isInputDate, type AccountView, type TagView } from "@meridian/shared";
 import { api, query } from "../../lib/api.js";
 import { readReportFilters, REPORT_PRESETS, reportParams, type ReportFilters as Filters, type ReportParams, type ReportPreset } from "../../lib/reports.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
+import { Choice } from "../Choice.js";
 import { LoadErrors } from "../ui.js";
 
 /** The filters of the URL, and a setter that keeps everything else in it. */
@@ -28,43 +29,6 @@ export function useReportFilters(fallback: ReportPreset): { filters: Filters; to
 /** A report: the page's object, by its name and the query its CSV link sends too. */
 export function useReport<T>(name: string, params: ReportParams) {
   return useQuery({ queryKey: ["reports", name, params], queryFn: () => api<T>(`/reports/${name}${query(params)}`) });
-}
-
-function Choice({ label, all, options, selected, onChange, disabledReason }: { label: string; all: string; options: ReadonlyArray<{ id: string; name: string }>; selected: string[]; onChange: (ids: string[]) => void; disabledReason?: string }) {
-  if (disabledReason !== undefined) {
-    return (
-      <button type="button" className="secondary" disabled title={disabledReason}>
-        {label}: does not apply
-      </button>
-    );
-  }
-  const names = selected.map((id) => options.find((o) => o.id === id)?.name ?? "(selected)");
-  return (
-    <details className="report-choice">
-      <summary>
-        {label}: {names.length === 0 ? all : names.length <= 2 ? names.join(", ") : `${names.length} selected`}
-      </summary>
-      <fieldset>
-        <legend className="visually-hidden">{label}</legend>
-        {options.map((o) => (
-          <label key={o.id} className="inline">
-            <input
-              type="checkbox"
-              checked={selected.includes(o.id)}
-              disabled={!selected.includes(o.id) && selected.length >= MAX_QUERY_IDS}
-              onChange={(e) => onChange(e.target.checked ? [...selected, o.id] : selected.filter((id) => id !== o.id))}
-            />{" "}
-            {o.name}
-          </label>
-        ))}
-        {selected.length > 0 && (
-          <button type="button" className="link small" onClick={() => onChange([])}>
-            Clear
-          </button>
-        )}
-      </fieldset>
-    </details>
-  );
 }
 
 /**

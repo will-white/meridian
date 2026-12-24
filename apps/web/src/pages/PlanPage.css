@@ -13,6 +13,8 @@
 .plan-scroll {
   position: relative;
   overflow: auto;
+  /* A focused cell scrolls out from under the sticky name column, not only into the box. */
+  scroll-padding-left: var(--plan-name-w);
   height: calc(100vh - 190px);
   min-height: 360px;
   background: var(--panel);
@@ -39,7 +41,7 @@
 .plan-name {
   position: sticky;
   left: 0;
-  z-index: 1;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 0.3rem;
@@ -64,7 +66,11 @@
   min-width: 0;
   border-right: 1px solid var(--line);
   position: relative;
+  /* A stacking context of its own, so that nothing in a cell shows through the name column or the sticky bucket. */
+  z-index: 0;
 }
+/* Its message hangs over the row below. */
+.plan-cell.invalid { z-index: 1; }
 .plan-cell.current { background: var(--plan-current-bg); }
 .plan-cell.overspent { background: var(--plan-warn-bg); }
 /* Subtotals stack like a category cell: planned, then actual and remaining (wrapping when the amounts are long). */
