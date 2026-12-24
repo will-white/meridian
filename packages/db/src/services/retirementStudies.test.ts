@@ -19,7 +19,7 @@ import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { drainFakeRuns, FAKE_ENGINE_VERSION, FAKE_STUDY_CHOICE, fakePlannerEnv, fakeStudyResult, finishFakeStudy } from "../test/retirementFakes.js";
 import { RETIREMENT_SEED_NOW, RETIREMENT_SEED_TODAY, retirementFixtureDoc, seedRetirementFixture, type RetirementSeed } from "../test/retirementSeed.js";
 import type { AuditContext } from "./audit.js";
-import { claimNextJob, failJob } from "./jobs.js";
+import { claimNextJob } from "./jobs.js";
 import { compareScenarios, requestComparisonRuns } from "./retirementCompare.js";
 import { putProfile } from "./retirementProfile.js";
 import { requestRun, requeueStalledSimJobs } from "./retirementRuns.js";
