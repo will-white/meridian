@@ -16,6 +16,7 @@ export * from "./plan.js";
 export * from "./categoryGroups.js";
 export * from "./goals.js";
 export * from "./audit.js";
+export * from "./planUndo.js";
 export * from "./settings.js";
 export * from "./closeMonth.js";
 export * from "./recurring.js";

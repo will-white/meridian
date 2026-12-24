@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseFixed8 } from "./decimal.js";
 import { priceAcrossSplits, type InvestmentTxnInput } from "./lots.js";
 import { modifiedDietz, priceLookup, securitiesFlows, trueTwr } from "./performance.js";
-import { batchUndo, entityRevert, planCellUndoEdits, type UndoableEntry } from "./planHistory.js";
+import { changeStanding, netChanges, type UndoableEntry } from "./planHistory.js";
 import { dayChange, priceStatusOf, valueAccountOn, type ValuationInput, type ValuationSecurity } from "./valuation.js";
 
 /**
@@ -141,49 +141,42 @@ describe("b9-03: undoing a batch of the plan's history", () => {
   });
   const cell = (plannedCents: string | null, source: string | null, extra: Record<string, unknown> = {}) => ({ plannedCents, source, rolloverMode: null, carriedInOverrideCents: null, note: null, ...extra });
 
-  it("a cell changed twice in one batch goes back to its state before the first change; a created cell is cleared", () => {
+  it("a cell changed twice in one batch goes back to its state before the first change; a created cell was not there", () => {
     // Newest first, as GET /audit lists them.
     const entries = [
       entry({ at: "2026-11-13T10:00:03.000Z", entityId: `2026-12:${CAT}`, action: "create", before: null, after: cell("25000", "manual") }),
-      entry({ at: "2026-11-13T10:00:02.000Z", action: "update", before: cell("30000", "manual"), after: cell("25000", "manual") }),
+      entry({ at: "2026-11-13T10:00:02.000Z", action: "update", before: cell("30000", "manual", { note: "car" }), after: cell("25000", "manual", { note: "car" }) }),
       entry({ at: "2026-11-13T10:00:01.000Z", action: "update", before: cell("12000", "average", { note: "car" }), after: cell("30000", "manual", { note: "car" }) }),
     ];
-    expect(planCellUndoEdits(entries)).toEqual([
-      { month: "2026-11", categoryId: CAT, plannedCents: "12000", source: "average", rolloverMode: null, carriedInOverrideCents: null, note: "car" },
-      { month: "2026-12", categoryId: CAT, plannedCents: null, source: "manual", rolloverMode: null, carriedInOverrideCents: null, note: null },
+    expect(netChanges(entries)).toEqual([
+      { entity: "month_plan", entityId: `2026-12:${CAT}`, before: null, after: cell("25000", "manual"), fields: [] },
+      { entity: "month_plan", entityId: `2026-11:${CAT}`, before: cell("12000", "average", { note: "car" }), after: cell("25000", "manual", { note: "car" }), fields: ["plannedCents", "source"] },
     ]);
   });
 
-  it("a frozen recurring value comes back as a typed amount; a rollover pin and a deleted row come back whole", () => {
-    expect(planCellUndoEdits([entry({ action: "update", before: cell("1549", "recurring"), after: cell("1700", "manual") })])[0]).toMatchObject({ plannedCents: "1549", source: "manual" });
-    expect(planCellUndoEdits([entry({ action: "delete", before: cell(null, null, { rolloverMode: "surplus_only" }), after: null })])[0]).toMatchObject({ plannedCents: null, rolloverMode: "surplus_only" });
-  });
-
-  it("an updated goal, setting, category or recurring item is put back through its PATCH with the changed fields only", () => {
-    const goal = entry({ entity: "savings_goal", entityId: GOAL, before: { id: GOAL, name: "Fund", monthlyContributionCents: "50000", status: "active" }, after: { id: GOAL, name: "Fund", monthlyContributionCents: "40000", status: "active" } });
-    expect(entityRevert(goal)).toEqual({ ok: true, request: { method: "PATCH", url: `/goals/${GOAL}`, body: { monthlyContributionCents: "50000" } } });
-    const rollover = entry({ entity: "category", entityId: CAT, before: { id: CAT, name: "Dining", rolloverMode: "none", rolloverFromMonth: null, position: 2 }, after: { id: CAT, name: "Dining", rolloverMode: "surplus_only", rolloverFromMonth: "2026-11", position: 2 } });
-    expect(entityRevert(rollover)).toEqual({ ok: true, request: { method: "PATCH", url: `/categories/${CAT}`, body: { rolloverMode: "none", rolloverFromMonth: null } } });
-    const pause = entry({ entity: "recurring", entityId: REC, before: { id: REC, status: "active", statusReason: null }, after: { id: REC, status: "paused", statusReason: null } });
-    expect(entityRevert(pause)).toEqual({ ok: true, request: { method: "PATCH", url: `/recurring/${REC}`, body: { status: "active" } } });
-  });
-
-  it("what cannot be put back from the history says why, and blocks its whole batch", () => {
-    expect(entityRevert(entry({ entity: "category", entityId: CAT, action: "create", before: null, after: { id: CAT, name: "Coffee" } }))).toEqual({ ok: false, reason: "a new item is removed on its own page" });
-    expect(entityRevert(entry({ entity: "category", entityId: CAT, before: { id: CAT, position: 1 }, after: { id: CAT, position: 2 } }))).toMatchObject({ ok: false, reason: expect.stringMatching(/Manage categories/) });
-    expect(entityRevert(entry({ entity: "recurring", entityId: REC, before: { id: REC, status: "suggested" }, after: { id: REC, status: "active" } }))).toMatchObject({ ok: false, reason: expect.stringMatching(/Recurring page/) });
-    expect(entityRevert(entry({ entity: "rule", entityId: CAT }))).toMatchObject({ ok: false });
-    const mixed = batchUndo([
-      entry({ entity: "category", entityId: CAT, action: "delete", before: { id: CAT, name: "Old" }, after: null }),
-      entry({ action: "delete", before: cell("5000", "manual"), after: null }),
+  it("an entity changed twice ends at its first before; one left as it was found is no change; the entity changed last comes first", () => {
+    const goal = (at: string, before: unknown, after: unknown) => entry({ at, entity: "savings_goal", entityId: GOAL, before, after });
+    const first = goal("2026-11-13T10:00:01.000Z", { name: "Fund", monthlyContributionCents: "10000" }, { name: "Fund", monthlyContributionCents: "20000" });
+    const second = goal("2026-11-13T10:00:03.000Z", { name: "Fund", monthlyContributionCents: "20000" }, { name: "Fund", monthlyContributionCents: "30000" });
+    const pause = entry({ at: "2026-11-13T10:00:02.000Z", entity: "recurring", entityId: REC, before: { status: "active" }, after: { status: "paused" } });
+    expect(netChanges([second, pause, first]).map((c) => [c.entity, c.before, c.fields])).toEqual([
+      ["savings_goal", { name: "Fund", monthlyContributionCents: "10000" }, ["monthlyContributionCents"]],
+      ["recurring", { status: "active" }, ["status"]],
     ]);
-    expect(mixed.blocked).toEqual(["a deleted item is created again on its own page"]);
+    const back = goal("2026-11-13T10:00:04.000Z", { name: "Fund", monthlyContributionCents: "20000" }, { name: "Fund", monthlyContributionCents: "10000" });
+    expect(netChanges([back, first])).toEqual([]);
   });
 
-  it("an entity changed twice in one batch is reverted newest change first, so it ends at its first before", () => {
-    const first = entry({ at: "2026-11-13T10:00:01.000Z", entity: "savings_goal", entityId: GOAL, before: { monthlyContributionCents: "10000" }, after: { monthlyContributionCents: "20000" } });
-    const second = entry({ at: "2026-11-13T10:00:02.000Z", entity: "savings_goal", entityId: GOAL, before: { monthlyContributionCents: "20000" }, after: { monthlyContributionCents: "30000" } });
-    expect(batchUndo([second, first]).requests.map((r) => r.body)).toEqual([{ monthlyContributionCents: "20000" }, { monthlyContributionCents: "10000" }]);
+  it("standing: only the fields the change touched decide whether something changed since", () => {
+    const edit = { before: { name: "Fund", targetCents: "100" }, after: { name: "Fund", targetCents: "200" }, fields: ["targetCents"] };
+    expect(changeStanding(edit, { name: "Renamed since", targetCents: "200" })).toBe("applied");
+    expect(changeStanding(edit, { name: "Fund", targetCents: "300" })).toBe("changed");
+    expect(changeStanding(edit, { name: "Fund", targetCents: "100" })).toBe("undone");
+    expect(changeStanding(edit, null)).toBe("changed");
+    const created = { before: null, after: { name: "Coffee", position: 4 }, fields: [] };
+    expect([changeStanding(created, { name: "Coffee", position: 1 }), changeStanding(created, { name: "Tea", position: 4 }), changeStanding(created, null)]).toEqual(["applied", "changed", "undone"]);
+    const deleted = { before: { name: "Old" }, after: null, fields: [] };
+    expect([changeStanding(deleted, null), changeStanding(deleted, { name: "Old" })]).toEqual(["applied", "undone"]);
   });
 });
 

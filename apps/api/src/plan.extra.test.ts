@@ -3,7 +3,7 @@ import * as OTPAuth from "otpauth";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { monthPlan } from "@meridian/db";
-import { batchUndo, PLAN_HISTORY_ENTITIES, type AuditEntryView, type PlanResponse } from "@meridian/shared";
+import { PLAN_HISTORY_ENTITIES, type AuditEntryView, type PlanResponse } from "@meridian/shared";
 import { PLAN_SEED_TODAY, seedPlanFixture, type PlanSeed } from "@meridian/db/testing";
 import { createTestApp, TEST_DATABASE_URL, type TestApp } from "./test/helpers.js";
 
@@ -150,11 +150,9 @@ describe.skipIf(!TEST_DATABASE_URL)("plan API review probes", () => {
     expect(bad.statusCode).toBe(400);
 
     // Put the settings back for the next test, through the history's own undo.
-    const undo = batchUndo(items.filter((e) => e.batchId === items[0]!.batchId));
-    expect(undo).toEqual({ requests: [{ method: "PATCH", url: "/settings", body: { zeroBased: false } }], cellEdits: [], blocked: [] });
-    const back = await t.call({ method: "PATCH", url: `/api${undo.requests[0]!.url}`, payload: undo.requests[0]!.body });
+    const back = await t.call({ method: "POST", url: "/api/audit/undo", payload: { batchId: items[0]!.batchId, today: TODAY } });
     expect(back.statusCode, back.body).toBe(200);
-    expect(back.json().zeroBased).toBe(false);
+    expect((await t.call({ method: "GET", url: "/api/settings" })).json().zeroBased).toBe(false);
   });
 
   it("b9-03 undoing a fill-right puts every cell of the batch back as it was, in one new audited batch", async () => {
@@ -178,18 +176,9 @@ describe.skipIf(!TEST_DATABASE_URL)("plan API review probes", () => {
       ["2026-12", "31000", "manual"],
     ]);
 
-    const entries = await historyOf(`/api/audit?batchId=${batchId}`);
-    const undo = batchUndo(entries);
-    expect(undo.blocked).toEqual([]);
-    expect(undo.requests).toEqual([]);
-    expect(undo.cellEdits).toEqual([
-      { month: "2026-10", categoryId: C.dining, plannedCents: "20000", source: "manual", rolloverMode: null, carriedInOverrideCents: null, note: null },
-      { month: "2026-11", categoryId: C.dining, plannedCents: null, source: "manual", rolloverMode: null, carriedInOverrideCents: null, note: null },
-      { month: "2026-12", categoryId: C.dining, plannedCents: null, source: "manual", rolloverMode: null, carriedInOverrideCents: null, note: null },
-    ]);
-    const res = await t.call({ method: "PUT", url: "/api/plan/cells", payload: { edits: undo.cellEdits, today: TODAY } });
+    const res = await t.call({ method: "POST", url: "/api/audit/undo", payload: { batchId, today: TODAY } });
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json().changed).toBe(3);
+    expect(res.json().undone).toBe(3);
     expect(await diningCells()).toEqual(before);
     const rows = await t.db.db.select().from(monthPlan).where(eq(monthPlan.categoryId, C.dining));
     expect(rows.map((r) => r.month).sort()).toEqual(["2026-09", "2026-10"]);

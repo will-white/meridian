@@ -953,6 +953,8 @@ export const AuditQuery = z.object({
   batchId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().optional(),
+  /** Never end a page inside a batch: the page runs on to the last listed batch's oldest entry (more than `limit` then). */
+  wholeBatches: QueryBoolean.optional(),
 });
 export const AuditEntryView = z.object({
   id: z.string().uuid(),
@@ -967,6 +969,17 @@ export const AuditEntryView = z.object({
   after: z.unknown().nullable(),
 });
 export const AuditList = z.object({ items: z.array(AuditEntryView), nextCursor: z.string().nullable() });
+/** `POST /api/audit/undo`: put back what one batch of the plan's history changed (audit decision A30). */
+export const AuditUndoBody = z.object({
+  batchId: z.string().uuid(),
+  /** Only this entry's entity (one cell of a fill-right). */
+  entityId: z.string().max(200).optional(),
+  /** Also when the same values changed again since (else 409 `changed_since`). */
+  force: z.boolean().default(false),
+  today: IsoDateInput.optional(),
+});
+/** `batchId` is the undo's own batch; `undone` counts the entities put back. */
+export const AuditUndoResponse = z.object({ batchId: z.string().uuid(), undone: z.number().int() });
 
 // ---- Recurring, subscriptions, alerts ----
 export const ScheduleView = z.object({
@@ -1282,6 +1295,7 @@ export type SubscriptionRow = z.infer<typeof SubscriptionRow>;
 export type SetPlanCellsBody = z.infer<typeof SetPlanCellsBody>;
 export type SetPlanCellsResponse = z.infer<typeof SetPlanCellsResponse>;
 export type AuditList = z.infer<typeof AuditList>;
+export type AuditUndoResponse = z.infer<typeof AuditUndoResponse>;
 export type AuditEntryView = z.infer<typeof AuditEntryView>;
 export type CashFlowProjectionBody = z.infer<typeof CashFlowProjectionBody>;
 export type UpdateHouseholdSettingBody = z.infer<typeof UpdateHouseholdSettingBody>;

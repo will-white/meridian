@@ -227,53 +227,70 @@ export interface UpdateGoalInput {
 }
 
 export async function updateGoal(db: Db, id: string, patch: UpdateGoalInput, ctx: AuditContext & { today: IsoDate }): Promise<GoalRecord> {
-  validateAmounts(patch);
-  await db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(savingsGoal).where(eq(savingsGoal.id, id));
-    if (!existing) throw new PlanError(404, "not_found", "Goal not found");
-    const set: Partial<typeof savingsGoal.$inferInsert> = {};
-    if (patch.name !== undefined) {
-      const name = patch.name.trim();
-      if (!name) throw new PlanError(400, "validation", "Name is required");
-      set.name = name;
-    }
-    if (patch.categoryId !== undefined && patch.categoryId !== existing.categoryId) {
-      await assertGoalCategory(tx, patch.categoryId, id);
-      set.categoryId = patch.categoryId;
-    }
-    if (patch.targetCents !== undefined) set.targetCents = patch.targetCents;
-    if (patch.targetDate !== undefined) set.targetDate = patch.targetDate;
-    if (patch.linkedAccountId !== undefined) {
-      if (patch.linkedAccountId) await assertAccount(tx, patch.linkedAccountId);
-      set.linkedAccountId = patch.linkedAccountId;
-    }
-    if (patch.monthlyContributionCents !== undefined) set.monthlyContributionCents = patch.monthlyContributionCents;
-    if (patch.startMonth !== undefined) set.startMonth = patch.startMonth;
-    if (patch.startingCents !== undefined) set.startingCents = patch.startingCents;
-    if (patch.status !== undefined) set.status = patch.status;
-    // A goal that becomes the active holder of an account (new link, or back to active) must be the only one.
-    const status = patch.status ?? existing.status;
-    const linkedAccountId = patch.linkedAccountId !== undefined ? patch.linkedAccountId : existing.linkedAccountId;
-    if (status === "active" && linkedAccountId && (linkedAccountId !== existing.linkedAccountId || existing.status !== "active")) {
-      await assertAccountFree(tx, linkedAccountId, id);
-    }
-    if (Object.keys(set).length === 0) return;
-    const [after] = await tx
-      .update(savingsGoal)
-      .set({ ...set, updatedAt: new Date() })
-      .where(eq(savingsGoal.id, id))
-      .returning();
-    await writeAudit(tx, { ...ctx, entity: "savings_goal", entityId: id, action: "update", before: goalAuditJson(existing), after: goalAuditJson(after!) });
-  });
+  await db.transaction((tx) => patchGoal(tx, id, patch, ctx));
   return (await getGoal(db, id, { today: ctx.today }))!;
+}
+
+/** `updateGoal` inside the caller's transaction. */
+export async function patchGoal(tx: DbOrTx, id: string, patch: UpdateGoalInput, ctx: AuditContext): Promise<void> {
+  validateAmounts(patch);
+  const [existing] = await tx.select().from(savingsGoal).where(eq(savingsGoal.id, id));
+  if (!existing) throw new PlanError(404, "not_found", "Goal not found");
+  const set: Partial<typeof savingsGoal.$inferInsert> = {};
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (!name) throw new PlanError(400, "validation", "Name is required");
+    set.name = name;
+  }
+  if (patch.categoryId !== undefined && patch.categoryId !== existing.categoryId) {
+    await assertGoalCategory(tx, patch.categoryId, id);
+    set.categoryId = patch.categoryId;
+  }
+  if (patch.targetCents !== undefined) set.targetCents = patch.targetCents;
+  if (patch.targetDate !== undefined) set.targetDate = patch.targetDate;
+  if (patch.linkedAccountId !== undefined) {
+    if (patch.linkedAccountId) await assertAccount(tx, patch.linkedAccountId);
+    set.linkedAccountId = patch.linkedAccountId;
+  }
+  if (patch.monthlyContributionCents !== undefined) set.monthlyContributionCents = patch.monthlyContributionCents;
+  if (patch.startMonth !== undefined) set.startMonth = patch.startMonth;
+  if (patch.startingCents !== undefined) set.startingCents = patch.startingCents;
+  if (patch.status !== undefined) set.status = patch.status;
+  // A goal that becomes the active holder of an account (new link, or back to active) must be the only one.
+  const status = patch.status ?? existing.status;
+  const linkedAccountId = patch.linkedAccountId !== undefined ? patch.linkedAccountId : existing.linkedAccountId;
+  if (status === "active" && linkedAccountId && (linkedAccountId !== existing.linkedAccountId || existing.status !== "active")) {
+    await assertAccountFree(tx, linkedAccountId, id);
+  }
+  if (Object.keys(set).length === 0) return;
+  const [after] = await tx
+    .update(savingsGoal)
+    .set({ ...set, updatedAt: new Date() })
+    .where(eq(savingsGoal.id, id))
+    .returning();
+  await writeAudit(tx, { ...ctx, entity: "savings_goal", entityId: id, action: "update", before: goalAuditJson(existing), after: goalAuditJson(after!) });
+}
+
+/** Put a deleted goal back under its own id (an undo), under the rules a new goal follows. */
+export async function restoreGoal(tx: DbOrTx, row: Omit<StoredGoal, "createdAt" | "updatedAt">, ctx: AuditContext): Promise<void> {
+  await assertGoalCategory(tx, row.categoryId);
+  if (row.linkedAccountId) {
+    await assertAccount(tx, row.linkedAccountId);
+    if (row.status === "active") await assertAccountFree(tx, row.linkedAccountId);
+  }
+  const [after] = await tx.insert(savingsGoal).values(row).returning();
+  await writeAudit(tx, { ...ctx, entity: "savings_goal", entityId: row.id, action: "create", before: null, after: goalAuditJson(after!) });
 }
 
 /** Delete a goal. The category stays; its planned cells revert to stored rows or 0. */
 export async function deleteGoal(db: Db, id: string, ctx: AuditContext): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(savingsGoal).where(eq(savingsGoal.id, id));
-    if (!existing) throw new PlanError(404, "not_found", "Goal not found");
-    await tx.delete(savingsGoal).where(eq(savingsGoal.id, id));
-    await writeAudit(tx, { ...ctx, entity: "savings_goal", entityId: id, action: "delete", before: goalAuditJson(existing), after: null });
-  });
+  await db.transaction((tx) => removeGoal(tx, id, ctx));
+}
+
+/** `deleteGoal` inside the caller's transaction. */
+export async function removeGoal(tx: DbOrTx, id: string, ctx: AuditContext): Promise<void> {
+  const [existing] = await tx.select().from(savingsGoal).where(eq(savingsGoal.id, id));
+  if (!existing) throw new PlanError(404, "not_found", "Goal not found");
+  await tx.delete(savingsGoal).where(eq(savingsGoal.id, id));
+  await writeAudit(tx, { ...ctx, entity: "savings_goal", entityId: id, action: "delete", before: goalAuditJson(existing), after: null });
 }

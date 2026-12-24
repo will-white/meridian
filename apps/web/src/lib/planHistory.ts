@@ -6,7 +6,7 @@ import { ROLLOVER_LABELS, monthLabel } from "./plan.js";
  * Pure helpers for the Plan page's history panel (audit finding b9-conformance-plan-investments-03;
  * Phase 2 plan audit decision A30): the audit entries of the plan's entities grouped into the
  * batches they were written in (one batch per request: a fill-right, a plan-from-average, a goal
- * edit), and a sentence per entry. The undo itself is `batchUndo` in @meridian/shared.
+ * edit), and a sentence per entry. The undo itself is the server's (`POST /audit/undo`).
  */
 
 export interface HistoryBatch {
@@ -18,15 +18,15 @@ export interface HistoryBatch {
   entries: AuditEntryView[];
 }
 
-/** Consecutive entries of one batch form one group (the list is newest first, so a batch's entries are adjacent). */
+/** The list's entries by batch, in the order of each batch's newest entry (pages are asked for with whole batches). */
 export function groupBatches(items: readonly AuditEntryView[]): HistoryBatch[] {
-  const out: HistoryBatch[] = [];
+  const out = new Map<string, HistoryBatch>();
   for (const e of items) {
-    const last = out[out.length - 1];
-    if (last && last.batchId === e.batchId) last.entries.push(e);
-    else out.push({ batchId: e.batchId, at: e.at, username: e.username, entries: [e] });
+    const batch = out.get(e.batchId);
+    if (batch) batch.entries.push(e);
+    else out.set(e.batchId, { batchId: e.batchId, at: e.at, username: e.username, entries: [e] });
   }
-  return out;
+  return [...out.values()];
 }
 
 /** "11/13/26 4:05 PM" in the browser's time zone. */
@@ -137,10 +137,4 @@ export function describeEntry(e: AuditEntryView, names: HistoryNames): string {
   const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k !== "id" && JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
   if (keys.length === 0) return `${subject}: unchanged`;
   return `${subject}: ${keys.map((k) => `${fieldLabel(k)} ${valueText(k, before[k], names)} → ${valueText(k, after[k], names)}`).join("; ")}`;
-}
-
-/** Whether a later entry (newer than the batch) changed something the batch changed: undoing it then also undoes that. */
-export function laterChanges(batch: HistoryBatch, newer: readonly AuditEntryView[]): number {
-  const ids = new Set(batch.entries.map((e) => `${e.entity}:${e.entityId}`));
-  return newer.filter((e) => e.batchId !== batch.batchId && ids.has(`${e.entity}:${e.entityId}`)).length;
 }

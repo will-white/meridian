@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditEntryView } from "@meridian/shared";
 import { MAX_RANGE_MONTHS, defaultRange, resizeRange, shiftRange } from "./plan.js";
-import { describeEntry, groupBatches, laterChanges } from "./planHistory.js";
+import { describeEntry, groupBatches } from "./planHistory.js";
 
 /**
  * Audit batch b9-conformance-plan-investments: the pure web helpers
@@ -76,7 +76,7 @@ describe("b9-03: the plan's history in words", () => {
     expect(describeEntry(e({ entity: "recurring", entityId: "r", before: { name: "Netflix", expectedCents: "-1549", status: "active" }, after: { name: "Netflix", expectedCents: "-1799", status: "paused" } }), names)).toBe(
       "Recurring Netflix: expected amount -$15.49 → -$17.99; status active → paused",
     );
-    expect(describeEntry(e({ entity: "category", entityId: CAT, before: { name: "Dining", rolloverMode: "none", rolloverFromMonth: null }, after: { name: "Dining", rolloverMode: "surplus_only", rolloverFromMonth: "2026-11" } }), names)).toMatch(
+    expect(describeEntry(e({ entity: "category", entityId: CAT, before: { name: "Dining", rolloverMode: "none", rolloverFromMonth: null }, after: { name: "Dining", rolloverMode: "surplus", rolloverFromMonth: "2026-11" } }), names)).toMatch(
       /^Category Dining: rollover .+ → .+; rollover from none → Nov 2026$/,
     );
     expect(describeEntry(e({ entity: "month_plan", entityId: `2026-11:${CAT}`, action: "delete", before: { plannedCents: "25000", source: "average", rolloverMode: null, carriedInOverrideCents: null, note: null }, after: null }), names)).toBe(
@@ -84,7 +84,7 @@ describe("b9-03: the plan's history in words", () => {
     );
   });
 
-  it("groups the newest-first list by request and counts later changes to the same values", () => {
+  it("groups the newest-first list by request, also when two requests were written at the same time", () => {
     const items = [e({ batchId: "b3", entityId: "1" }), e({ batchId: "b2", entity: "month_plan", entityId: `2026-11:${CAT}` }), e({ batchId: "b2", entity: "month_plan", entityId: `2026-12:${CAT}` }), e({ batchId: "b1", entityId: "1" })];
     const batches = groupBatches(items);
     expect(batches.map((b) => [b.batchId, b.entries.length])).toEqual([
@@ -92,7 +92,10 @@ describe("b9-03: the plan's history in words", () => {
       ["b2", 2],
       ["b1", 1],
     ]);
-    expect(laterChanges(batches[2]!, items.slice(0, 3))).toBe(1);
-    expect(laterChanges(batches[1]!, items.slice(0, 1))).toBe(0);
+    const mixed = groupBatches([e({ batchId: "b2" }), e({ batchId: "b1" }), e({ batchId: "b2" })]);
+    expect(mixed.map((b) => [b.batchId, b.entries.length])).toEqual([
+      ["b2", 2],
+      ["b1", 1],
+    ]);
   });
 });
