@@ -8,6 +8,9 @@
 // Box–Muller, independent/lognormal.ts). It imports nothing from src/; reference-sheets.test.ts
 // scans for that.
 //
+// Phase 5 adds R5 (reference/sheets/r5.md): independent/irmaa.ts, aca.ts and stateCo.ts, written from
+// that sheet and its sources by an implementer who has not read packages/retirement/src/tax/charges/.
+//
 // Run it as a script from packages/retirement:
 //   node --import tsx reference/independent.ts            print the summary figures
 //   node --import tsx reference/independent.ts --write    regenerate reference/fixtures/*.expected.*
@@ -33,7 +36,7 @@ import {
 } from "./independent/historical.js";
 import { lognormalParameters, R4_PARAMETERS, runLognormal, UNIFORMS_PER_PATH, type LognormalRun } from "./independent/lognormal.js";
 import { cents, dollars2, money } from "./independent/money.js";
-import { R1, R2 } from "./independent/scenarios.js";
+import { R1, R2, R5, R5_OFF } from "./independent/scenarios.js";
 
 export const FIXTURES_DIR = fileURLToPath(new URL("./fixtures/", import.meta.url));
 export const RETURNS_CSV = fileURLToPath(new URL("../data/us-annual-returns.csv", import.meta.url));
@@ -42,6 +45,8 @@ export { renderCsv };
 
 export const runR1 = (): RunResult => runDeterministic(R1);
 export const runR2 = (): RunResult => runDeterministic(R2);
+export const runR5 = (): RunResult => runDeterministic(R5);
+export const runR5Off = (): RunResult => runDeterministic(R5_OFF);
 
 // ---------------------------------------------------------------------------------------------
 // R3
@@ -236,6 +241,8 @@ export function expectedFiles(opts: { skipR4?: boolean } = {}): Record<string, s
     "r1.expected.csv": renderCsv(runR1()),
     "r2.expected.csv": renderCsv(runR2()),
     "r3.expected.json": json(runR3()),
+    "r5.expected.csv": renderCsv(runR5()),
+    "r5-off.expected.csv": renderCsv(runR5Off()),
   };
   if (opts.skipR4 !== true) files["r4.expected.json"] = json(runR4());
   return files;
@@ -246,6 +253,7 @@ function summaryLine(run: RunResult): string {
     `${run.scenario.id}: ${run.success ? "succeeds" : `fails in ${run.depletionYear}`}`,
     `end ${money(run.endNominal)} nominal, ${money(run.endReal)} today`,
     `lifetime tax today ${money(run.lifetimeTaxReal)}`,
+    `charges today ${money(run.lifetimeChargesReal)}`,
     `funded today ${money(run.lifetimeFundedReal)}`,
     `shortfall today ${money(run.lifetimeShortfallReal)}`,
     `at most ${run.maxEvaluations} tax evaluations a year`,
@@ -259,6 +267,8 @@ function main(argv: readonly string[]): number {
   if (!write && !check) {
     console.log(summaryLine(runR1()));
     console.log(summaryLine(runR2()));
+    console.log(summaryLine(runR5()));
+    console.log(summaryLine(runR5Off()));
     const r3 = runR3();
     for (const run of r3.engineConvention.runs) console.log(`r3 ${run.stockBp} bp: ${run.successPaths} of ${run.paths}`);
     for (const run of r3.trinityConvention.runs) console.log(`r3 Trinity ${run.stockBp} bp: ${run.successCount} of ${run.windows}`);

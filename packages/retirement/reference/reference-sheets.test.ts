@@ -13,15 +13,22 @@ import {
   runR2,
   runR3,
   runR4SpreadRun,
+  runR5,
+  runR5Off,
   R4_LARGE_PATHS,
   R4_SPREAD_PATHS,
   R4_SPREAD_RUNS,
 } from "./independent.js";
+import { acaYear, povertyLine } from "./independent/aca.js";
 import { SHEET_COLUMNS, UNTABULATED } from "./independent/columns.js";
-import type { RunResult } from "./independent/deterministic.js";
+import { runDeterministic, type RunResult } from "./independent/deterministic.js";
 import { DATA_SHA256, parseReturns } from "./independent/historical.js";
+import { irmaaBounds, irmaaMonthly, irmaaTier } from "./independent/irmaa.js";
 import { lawFor } from "./independent/law.js";
 import { boxMuller, lognormalParameters, Mulberry32 } from "./independent/lognormal.js";
+import { money } from "./independent/money.js";
+import { R5 } from "./independent/scenarios.js";
+import { coloradoSchedule, coloradoTax } from "./independent/stateCo.js";
 
 // Phase 4 step 22a: the independent calculator (reference/independent.ts) and the expected files it
 // writes (reference/fixtures/*.expected.*), checked against the reference sheets it was written
@@ -149,14 +156,22 @@ describe("step 22a: nothing under reference/ imports from src/", () => {
     expect(imports).toBeGreaterThan(20);
     expect(offences).toEqual([]);
   });
+
+  it("the charge modules import only each other's folder, so they cannot read a file in data/", () => {
+    for (const name of ["irmaa", "aca", "stateCo"]) {
+      const specs = importSpecifiers(readFileSync(join(REFERENCE, "independent", `${name}.ts`), "utf8"));
+      expect(specs.filter((s) => s !== "./law.js"), name).toEqual([]);
+    }
+  });
 });
 
 // --------------------------------------------------------------------------------------------
-// R1 and R2
+// R1, R2 and R5
 
-const RUNS: ReadonlyArray<readonly ["r1" | "r2", () => RunResult, number, number]> = [
+const RUNS: ReadonlyArray<readonly ["r1" | "r2" | "r5", () => RunResult, number, number]> = [
   ["r1", runR1, 2027, 2047],
   ["r2", runR2, 2027, 2056],
+  ["r5", runR5, 2027, 2042],
 ];
 
 for (const [id, run, first, last] of RUNS) {
@@ -225,7 +240,7 @@ for (const [id, run, first, last] of RUNS) {
     it(`the cash identity and the roll-forward hold on the unrounded rows (${id}.md §2.11)`, () => {
       let previous = result.startTotal;
       for (const r of result.rows) {
-        expect(Math.abs(r.incomeTotal + r.withdrawalsTotal - (r.tax.totalFederalTax + r.funded + r.surplus))).toBeLessThan(1e-6);
+        expect(Math.abs(r.incomeTotal + r.withdrawalsTotal - (r.tax.totalFederalTax + (r.charges?.total ?? 0) + r.funded + r.surplus))).toBeLessThan(1e-6);
         expect(Math.abs(previous + r.surplus - r.withdrawalsTotal + r.growth - r.endTotal)).toBeLessThan(1e-6);
         previous = r.endTotal;
       }
@@ -289,6 +304,183 @@ describe("step 22a: summary figures (§5 of r1.md and r2.md)", () => {
     expect(to2(r.lifetimeFundedReal)).toBe(2_619_679.97);
     expect(to2(r.lifetimeTaxReal)).toBe(105_568.56);
     expect(r.rows.filter((row) => row.shortfall > 0).map((row) => row.year)).toEqual([2056]);
+  });
+});
+
+// --------------------------------------------------------------------------------------------
+// R5: IRMAA, the marketplace and Colorado (r5.md; phase 5 step C1)
+
+describe("phase 5 C1: R5 reaches the five events of charges.md §12", () => {
+  const r = runR5();
+  const row = (year: number) => r.rows.find((x) => x.year === year) as RunResult["rows"][number];
+  const charges = (year: number) => row(year).charges as NonNullable<RunResult["rows"][number]["charges"]>;
+  const aca = (year: number) => charges(year).aca as NonNullable<ReturnType<typeof charges>["aca"]>;
+
+  it("1: 2027 is solved below the 400% limit, 2028 within a dollar of it, 2030 above it", () => {
+    expect(aca(2027).ratio).toBeLessThan(2);
+    const gap = 4 * aca(2028).povertyLine - row(2028).tax.magiAca;
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(1);
+    expect(aca(2028).credit).toBeGreaterThan(11_000);
+    expect(aca(2030).ratio).toBeGreaterThan(4);
+    expect(aca(2030).credit).toBe(0);
+    // 2030 is above because of the solve: its Social Security alone (24,120) is far below the limit.
+    expect(row(2030).incomeTotal).toBeLessThan(4 * aca(2030).povertyLine);
+  });
+
+  it("1: one more dollar of 2028's goal has no answer below the limit (r5.md §3)", () => {
+    const goals = R5.spending.goals.map((g) => (g.year === 2028 ? { ...g, amount: g.amount + 1 } : g));
+    const y = runDeterministic({ ...R5, spending: { ...R5.spending, goals } }).rows[1] as RunResult["rows"][number];
+    expect(money(y.tax.magiAca)).toBe("101710.67");
+    expect(y.charges?.aca?.credit).toBe(0);
+  });
+
+  it("2: the months of 2028 (4 for both, 8 more for person 2) and of 2030 (8, then Medicare for 4)", () => {
+    expect([aca(2028).months, aca(2030).months]).toEqual([12, 8]);
+    const H = 1.025 * 1.02;
+    const [p1, p2] = [(1_100 * H * 3) / 2.952, (1_040 * H * 2.873) / 2.81];
+    expect(Math.abs(aca(2028).premium - (4 * p1 + 12 * p2))).toBeLessThan(1e-8);
+    expect(row(2031).charges?.aca).toBeUndefined();
+  });
+
+  it("3: surcharges in 2028 from the 2026 return and in 2031 from the conversion of 2029", () => {
+    expect([charges(2028).irmaaMagi, charges(2028).irmaaTier]).toEqual([250_000, 1]);
+    // 8 months at 87.50 and 16.10 for person 1 alone; 12 months at 100.00 and 18.40 for each.
+    expect([charges(2028).partB.p1, charges(2028).partB.p2].map((v) => money(v as number))).toEqual(["700.00", "0.00"]);
+    expect(money(charges(2028).partD.p1 as number)).toBe("128.80");
+    expect(row(2029).conversions).toBe(150_000);
+    expect(charges(2031).irmaaMagi).toBe(row(2029).tax.agi);
+    expect(["p1", "p2"].map((p) => money((charges(2031).partB[p] as number) + (charges(2031).partD[p] as number)))).toEqual(["1420.80", "1420.80"]);
+  });
+
+  it("4: the joint table judges 2037 and 2038, the single one 2039", () => {
+    for (const year of [2037, 2038]) {
+      expect(row(year).filing).toBe("single");
+      const magi = charges(year).irmaaMagi as number;
+      expect(charges(year).irmaaTier).toBe(0);
+      expect(irmaaTier(irmaaBounds(year, "single", row(year).cpiStart), magi)).toBe(2);
+    }
+    const magi = charges(2039).irmaaMagi as number;
+    expect(charges(2039).irmaaTier).toBe(1);
+    expect(irmaaTier(irmaaBounds(2039, "joint", row(2039).cpiStart), magi)).toBe(0);
+  });
+
+  it("5: person 2 at 63 and 64 with an AGI on each side of 95,000, both capped at 20,000; then the 65 rule", () => {
+    expect(row(2028).tax.agi).toBeLessThan(95_000);
+    expect(row(2028).withdrawals.pre_tax_2).toBeGreaterThan(20_000);
+    expect(charges(2028).state.retirementSubtraction).toBeCloseTo((row(2028).withdrawals.pre_tax_1 as number) + 20_000, 8);
+    expect(row(2029).tax.agi).toBeGreaterThan(300_000);
+    expect([charges(2029).state.retirementSubtraction, charges(2029).state.additions]).toEqual([44_000, 34_550]);
+    expect(charges(2031).state.retirementSubtraction).toBe(24_000);
+  });
+
+  it("a year with a withdrawal ends with nothing over and nothing missing", () => {
+    for (const y of r.rows) {
+      const c = y.charges as NonNullable<typeof y.charges>;
+      const left = y.incomeTotal + y.withdrawalsTotal - y.floor - y.tax.totalFederalTax - c.total;
+      expect(left).toBeGreaterThan(-1e-7);
+      if (y.surplus === 0) expect(left).toBeLessThan(1e-7);
+    }
+  });
+
+  it("the sheet's IRMAA and poverty tables are the calculator's", () => {
+    const text = sheetText("r5");
+    const [bounds] = tablesStartingWith(text, "| Year | Table | Tier 1 above") as [Table];
+    expect(bounds.rows.length).toBe(16);
+    bounds.rows.forEach((cellsOf, t) => {
+      const [year, filing, ...f] = cellsOf as [string, "joint" | "single", ...string[]];
+      const cpi = (r.rows[t] as RunResult["rows"][number]).cpiStart;
+      expect(irmaaBounds(Number(year), filing, cpi)).toEqual(f.slice(0, 5).map(sheetMoney));
+      const growth = cpi * 1.02 ** t;
+      expect(growth.toFixed(6)).toBe(f[5]);
+      const monthly = irmaaMonthly(1, growth);
+      expect([monthly.partB, monthly.partD]).toEqual([Number(f[6]), Number(f[7])]);
+    });
+    const [lines] = tablesStartingWith(text, "| Year | First person") as [Table];
+    expect(lines.rows.map((c) => c[4])).toEqual(["86,560", "88,720", "90,960", "93,240"]);
+    lines.rows.forEach((c, t) => {
+      const cpi = (r.rows[t] as RunResult["rows"][number]).cpiStart;
+      expect([povertyLine(2027 + t, 1, cpi), povertyLine(2027 + t, 2, cpi)]).toEqual([sheetMoney(c[1] as string), sheetMoney(c[3] as string)]);
+    });
+  });
+
+  it("§5 and §6: the summary figures; r5-off.expected.csv is the plan with nothing charged", () => {
+    const off = runR5Off();
+    expect([r, off].map((x) => [x.success, money(x.endNominal), money(x.endReal), money(x.lifetimeTaxReal), money(x.lifetimeChargesReal)])).toEqual([
+      [true, "2618772.94", "1764070.75", "150902.81", "60666.14"],
+      [true, "2762877.91", "1861143.45", "140549.28", "0.00"],
+    ]);
+    expect(renderCsv(off)).toBe(fixture("r5-off.expected.csv"));
+    // Every column but the charges, in the same order; the spending is the same with and without them.
+    const [on, without] = [parseCsv(fixture("r5.expected.csv")), parseCsv(fixture("r5-off.expected.csv"))];
+    expect(on.header.slice(0, without.header.length)).toEqual(without.header);
+    expect(on.header.slice(without.header.length)[0]).toBe("irmaa_magi");
+    const funded = without.header.indexOf("funded");
+    expect(without.rows.map((x) => x[funded])).toEqual(on.rows.map((x) => x[funded]));
+  });
+});
+
+describe("phase 5 C1: the cases of r5.md §2.11 the plan does not reach", () => {
+  const person = (age: number, benefits = 0, retirementIncome = 0) => ({ age, benefits, retirementIncome });
+
+  it("CO-1 and CO-2: at an AGI of 95,000 all of a 60-year-old's Social Security, a cent above it 20,000", () => {
+    const at = (agi: number) =>
+      coloradoTax({
+        filing: "joint", agi, federalTaxableIncome: 60_000, standardDeduction: 34_900, taxableBenefits: 34_000,
+        people: [person(66, 12_000), person(60, 20_000)],
+      });
+    // 34,000 × 12/32 = 12,750 and × 20/32 = 21,250. 60,000 − 34,000 = 26,000: 925 + 4.2% × 1,000.
+    expect([at(95_000).socialSecuritySubtraction, at(95_000).taxable, money(at(95_000).tax)]).toEqual([34_000, 26_000, "967.00"]);
+    // 60,000 − 12,750 − 20,000 = 27,250: 925 + 4.2% × 2,250.
+    expect([at(95_000.01).socialSecuritySubtraction, at(95_000.01).taxable, money(at(95_000.01).tax)]).toEqual([32_750, 27_250, "1019.50"]);
+  });
+
+  it("CO-3 and CO-4: Social Security uses up the cap of 24,000; one spouse cannot use the other's cap", () => {
+    const single = coloradoTax({
+      filing: "single", agi: 50_000, federalTaxableIncome: 50_000, standardDeduction: 18_700, taxableBenefits: 10_000,
+      people: [person(70, 20_000, 30_000)],
+    });
+    expect([single.socialSecuritySubtraction, single.retirementSubtraction, money(single.tax)]).toEqual([10_000, 14_000, "967.00"]);
+    const couple = coloradoTax({
+      filing: "joint", agi: 83_200, federalTaxableIncome: 50_000, standardDeduction: 33_200, taxableBenefits: 0,
+      people: [person(60, 0, 50_000), person(60)],
+    });
+    expect([couple.retirementSubtraction, money(couple.tax)]).toEqual([20_000, "1135.00"]);
+  });
+
+  it("CO-5: above an AGI of 300,000 the deduction beyond 2,000 is added back; under 55 nothing is subtracted", () => {
+    const at = (agi: number) =>
+      coloradoTax({
+        filing: "joint", agi, federalTaxableIncome: 266_800, standardDeduction: 33_200, taxableBenefits: 0,
+        people: [person(50, 0, 40_000), person(50)],
+      });
+    expect([at(300_000).additions, money(at(300_000).tax)]).toEqual([0, "11414.20"]);
+    expect([at(300_000.01).additions, money(at(300_000.01).tax)]).toEqual([31_200, "12787.00"]);
+  });
+
+  it("the schedule meets column D of DR 1098 at every bracket end", () => {
+    // Each figure is the one before plus the bracket's width times its rate, e.g. 925 + 75,000 × 4.2% = 4,075.
+    expect([25_000, 100_000, 500_000, 750_000, 1_000_000].map((v) => money(coloradoSchedule(v)))).toEqual([
+      "925.00", "4075.00", "21675.00", "40175.00", "59925.00",
+    ]);
+    expect(money(coloradoSchedule(1_100_000))).toBe("68325.00");
+  });
+
+  it("IR-1 and IR-2: up to and including the first bound nothing; the fifth tier starts at its bound", () => {
+    const joint = irmaaBounds(2027, "joint", 1);
+    expect([irmaaTier(joint, 224_000), irmaaTier(joint, 224_000.01)]).toEqual([0, 1]);
+    const m1 = irmaaMonthly(1, 1);
+    expect(money(12 * (m1.partB + m1.partD))).toBe("1189.20");
+    const single = irmaaBounds(2027, "single", 1);
+    expect([499_999.99, 500_000].map((v) => irmaaTier(single, v))).toEqual([4, 5]);
+    expect([4, 5].map((k) => money(irmaaMonthly(k, 1).partB + irmaaMonthly(k, 1).partD))).toEqual(["548.90", "598.80"]);
+  });
+
+  it("AC-1 and AC-2: the credit at exactly 400% and 100% of the poverty line, and none a cent outside", () => {
+    const line = povertyLine(2027, 2, 1);
+    expect(line).toBe(21_640);
+    const credit = (income: number) => money(acaYear([{ months: 12, benchmark: 2_000, enrolled: 1_800 }], income, line).credit);
+    expect([86_560, 86_560.01, 21_640, 21_639.99].map(credit)).toEqual(["15153.57", "0.00", "21600.00", "0.00"]);
   });
 });
 

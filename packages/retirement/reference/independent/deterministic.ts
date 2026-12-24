@@ -1,10 +1,13 @@
-// The deterministic year loop of the reference sheets R1 and R2 (r1.md §2, r2.md §2): fixed
+// The deterministic year loop of the reference sheets R1, R2 and R5 (r1.md, r2.md, r5.md §2): fixed
 // markets, one path, every rule written out by hand from the sheets. Nothing here is shared with
 // packages/retirement/src: the trades, the basis arithmetic, the withdrawal tiers, the gross-up (a
 // bisection of 200 halvings) and the tax are this file's own.
 
+import { acaYear, ageFactor, CREDIT_JUMPS, povertyLine, ratingAge, type AcaYear, type CoveredPerson } from "./aca.js";
+import { irmaaBounds, irmaaMonthly, irmaaTier } from "./irmaa.js";
 import { lawFor, type Filing, type YearLaw } from "./law.js";
 import { socialSecurityChain, monthIndex, type SsPerson, type SsYear } from "./socialSecurity.js";
+import { ADDBACK_AGI, coloradoTax, SS_FULL_AGI, type CoTax } from "./stateCo.js";
 import { federalTax, type TaxDetail, type TaxInput } from "./tax.js";
 
 export type Asset = "stocks" | "bonds" | "bills";
@@ -33,7 +36,7 @@ export interface AccountSpec {
 }
 
 export interface Scenario {
-  readonly id: "r1" | "r2";
+  readonly id: "r1" | "r2" | "r5" | "r5-off";
   readonly startYear: number;
   readonly endYear: number;
   readonly persons: readonly PersonSpec[];
@@ -54,6 +57,15 @@ export interface Scenario {
     readonly goals: ReadonlyArray<{ readonly year: number; readonly amount: number }>;
     /** Healthcare per living person, today's dollars (0 for none). */
     readonly healthcarePerPerson: number;
+    /** Healthcare by the month (r5.md §2.4): two amounts a year, in today's dollars, and the month Medicare starts. */
+    readonly healthcare?: ReadonlyArray<{
+      readonly personId: string;
+      readonly preMedicare: number;
+      readonly medicare: number;
+      readonly medicareFrom: { readonly year: number; readonly month: number };
+    }>;
+    /** Growth of healthcare costs above inflation, a year (r5.md §2.4). */
+    readonly healthcareRealGrowth?: number;
     readonly longTermCare: ReadonlyArray<{ readonly personId: string; readonly reserve: number; readonly lastYears: number }>;
   };
   readonly conversions: ReadonlyArray<{
@@ -70,6 +82,31 @@ export interface Scenario {
   readonly bondSpread: number;
   /** Basis reset share of a joint account at the first death (0.5: not a community-property state). */
   readonly jointBasisShare: number;
+  /** IRMAA, the marketplace and Colorado's tax (r5.md §2.5 to §2.7). Absent: none is charged. */
+  readonly charges?: {
+    /** The returns of the two years before the plan. */
+    readonly priorMagi: ReadonlyArray<{ readonly year: number; readonly filing: Filing; readonly magi: number }>;
+    /** Quotes a month in today's dollars. */
+    readonly marketplace: ReadonlyArray<{
+      readonly personId: string;
+      readonly benchmark: number;
+      readonly enrolled: number;
+      readonly quotedAtAge: number;
+    }>;
+  };
+}
+
+/** One year's charges (r5.md §2.5 to §2.8). */
+export interface ChargesDetail {
+  /** The look-back return's MAGI. */
+  readonly irmaaMagi: number | undefined;
+  readonly irmaaTier: number;
+  readonly partB: Readonly<Record<string, number>>;
+  readonly partD: Readonly<Record<string, number>>;
+  /** Absent in a year without a covered month. */
+  readonly aca: AcaYear | undefined;
+  readonly state: CoTax;
+  readonly total: number;
 }
 
 /** Uniform Lifetime divisors (Publication 590-B, Appendix B, Table III), the ages the sheets list. */
@@ -133,6 +170,7 @@ export interface YearRow {
   readonly withdrawalRate: number;
   readonly portfolioReturn: number;
   readonly startTotal: number;
+  readonly charges: ChargesDetail | undefined;
 }
 
 export interface RunResult {
@@ -148,7 +186,8 @@ export interface RunResult {
   readonly lifetimeShortfallReal: number;
   readonly lifetimeFundedReal: number;
   readonly lifetimeTaxReal: number;
-  /** Largest number of tax evaluations in one year (net(0), net(all) and the bisection). */
+  readonly lifetimeChargesReal: number;
+  /** Largest number of tax evaluations in one year (net(0), net(all) and every bisection). */
   readonly maxEvaluations: number;
 }
 
@@ -260,6 +299,10 @@ export function runDeterministic(s: Scenario): RunResult {
   let lifetimeShortfallReal = 0;
   let lifetimeFundedReal = 0;
   let lifetimeTaxReal = 0;
+  let lifetimeChargesReal = 0;
+  // The return each year is judged by two years later: its filing status and MAGI.
+  const returns = new Map<number, { filing: Filing; magi: number }>();
+  for (const p of s.charges?.priorMagi ?? []) returns.set(p.year, { filing: p.filing, magi: p.magi });
 
   for (let t = 0; t < years; t++) {
     const year = s.startYear + t;
@@ -289,7 +332,18 @@ export function runDeterministic(s: Scenario): RunResult {
     const phase = s.spending.phases.reduce((m, p) => (p.fromYear <= year ? p.multiplier : m), 1);
     const share = s.persons.length === 2 && living.length < 2 ? s.spending.survivorShare : 1;
     const core = s.spending.base * (phase * share) * cpiStart;
-    const healthcare = living.reduce((sum) => sum + s.spending.healthcarePerPerson * cpiStart, 0);
+    const healthPrices = cpiStart * (1 + (s.spending.healthcareRealGrowth ?? 0)) ** t;
+    // Months of the year before Medicare, 0 to 12 (a full year starts at month index 12 × year).
+    const monthsBeforeMedicare = (from: { readonly year: number; readonly month: number }): number =>
+      Math.min(12, Math.max(0, monthIndex(from.year, from.month) - monthIndex(year, 1)));
+    const healthcare =
+      s.spending.healthcare === undefined
+        ? living.reduce((sum) => sum + s.spending.healthcarePerPerson * cpiStart, 0)
+        : s.spending.healthcare.reduce((sum, h) => {
+            if (!alive(h.personId)) return sum;
+            const before = monthsBeforeMedicare(h.medicareFrom);
+            return sum + ((h.preMedicare * before + h.medicare * (12 - before)) / 12) * healthPrices;
+          }, 0);
     const longTermCare = s.spending.longTermCare.reduce((sum, c) => {
       const p = person(c.personId);
       const inCare = alive(p.id) && year > p.lastAliveYear - c.lastYears;
@@ -388,6 +442,43 @@ export function runDeterministic(s: Scenario): RunResult {
     const everything = tiers.reduce((sum, tr) => sum + tr.total, 0);
     const rmdTotal = Object.values(rmd).reduce((sum, v) => sum + v, 0);
 
+    // The charges that do not depend on the withdrawal: IRMAA and the marketplace premium.
+    const medicareFrom = (id: string) => {
+      const h = s.spending.healthcare?.find((v) => v.personId === id);
+      if (h === undefined) throw new RangeError(`${id}: charges need the month Medicare starts`);
+      return h.medicareFrom;
+    };
+    const partB: Record<string, number> = {};
+    const partD: Record<string, number> = {};
+    let irmaaTotal = 0;
+    let lookBack: { filing: Filing; magi: number } | undefined;
+    let tier0to5 = 0;
+    const covered: CoveredPerson[] = [];
+    let line = 0;
+    if (s.charges !== undefined) {
+      lookBack = returns.get(year - 2);
+      for (const p of s.persons) {
+        partB[p.id] = 0;
+        partD[p.id] = 0;
+        if (!alive(p.id)) continue;
+        const before = monthsBeforeMedicare(medicareFrom(p.id));
+        if (before < 12) {
+          if (lookBack === undefined) throw new RangeError(`${year}: no return for ${year - 2}`);
+          tier0to5 = irmaaTier(irmaaBounds(year, lookBack.filing, cpiStart), lookBack.magi);
+          const monthly = irmaaMonthly(tier0to5, healthPrices);
+          partB[p.id] = monthly.partB * (12 - before);
+          partD[p.id] = monthly.partD * (12 - before);
+          irmaaTotal += (partB[p.id] as number) + (partD[p.id] as number);
+        }
+        const quote = s.charges.marketplace.find((q) => q.personId === p.id);
+        if (before > 0 && quote !== undefined) {
+          const scale = (ageFactor(ratingAge(year, p.birthYear, p.birthMonth)) / ageFactor(quote.quotedAtAge)) * healthPrices;
+          covered.push({ months: before, benchmark: quote.benchmark * scale, enrolled: quote.enrolled * scale });
+        }
+      }
+      line = povertyLine(year, living.length, cpiStart);
+    }
+
     // The year's totals for a withdrawal x: trades, investment income and the tax.
     let evaluations = 0;
     const evaluate = (x: number) => {
@@ -425,8 +516,29 @@ export function runDeterministic(s: Scenario): RunResult {
         hsaEarlyBase,
       };
       const tax = federalTax(law, input);
-      const net = incomeTotal + rmdTotal + x - need - tax.totalFederalTax;
-      return { x, drawn, trades, gains, dividends, qualifiedDividends, coupons, tax, net };
+      let net = incomeTotal + rmdTotal + x - need - tax.totalFederalTax;
+      let charges: ChargesDetail | undefined;
+      if (s.charges !== undefined) {
+        const state = coloradoTax({
+          filing,
+          agi: tax.agi,
+          federalTaxableIncome: tax.taxableIncome,
+          standardDeduction: tax.standardDeduction,
+          taxableBenefits: tax.taxableSs,
+          people: living.map((p) => ({
+            age: year - p.birthYear,
+            benefits: ss[p.id] as number,
+            retirementIncome: preTax
+              .filter((a) => ownerOf(a) === p.id)
+              .reduce((sum, a) => sum + (rmd[a.id] ?? 0) + (drawn.byKind.pre_tax[a.id] ?? 0) + (convOut[a.id] ?? 0), 0),
+          })),
+        });
+        const aca = covered.length > 0 ? acaYear(covered, tax.magiAca, line) : undefined;
+        const total = irmaaTotal + (aca === undefined ? 0 : aca.premium - aca.credit) + state.tax;
+        charges = { irmaaMagi: lookBack?.magi, irmaaTier: tier0to5, partB, partD, aca, state, total };
+        net -= total;
+      }
+      return { x, drawn, trades, gains, dividends, qualifiedDividends, coupons, tax, charges, net };
     };
 
     // The gross-up: nothing if net(0) ≥ 0; everything (and a shortfall) if net(everything) ≤ 0;
@@ -436,6 +548,46 @@ export function runDeterministic(s: Scenario): RunResult {
     let shortfall = 0;
     if (chosen.net >= 0) {
       surplus = chosen.net;
+    } else if (s.charges !== undefined) {
+      // With charges net(x) falls at a few incomes (r5.md §2.8). Income rises with x, so each such
+      // income is one withdrawal: find it by bisection, cut [0, everything] there, and take the
+      // first piece whose right end is paid for. Inside a piece net is continuous and rising.
+      type Trial = ReturnType<typeof evaluate>;
+      const jumps: Array<(t: Trial) => boolean> = [
+        ...(covered.length > 0 ? CREDIT_JUMPS.map((m) => (v: Trial) => (m === 4 ? v.tax.magiAca <= m * line : v.tax.magiAca < m * line)) : []),
+        (v: Trial) => v.tax.agi <= SS_FULL_AGI[filing],
+        (v: Trial) => v.tax.agi <= ADDBACK_AGI,
+      ];
+      const halve = (lo0: number, hi0: number, isLow: (t: Trial) => boolean): [number, number] => {
+        let lo = lo0;
+        let hi = hi0;
+        for (let k = 0; k < 200; k++) {
+          const mid = lo + (hi - lo) / 2;
+          if (isLow(evaluate(mid))) lo = mid;
+          else hi = mid;
+        }
+        return [lo, hi];
+      };
+      const start = chosen;
+      const top = evaluate(everything);
+      const cuts = jumps
+        .filter((isLow) => isLow(start) && !isLow(top))
+        .map((isLow) => halve(0, everything, isLow))
+        .sort((a, b) => a[0] - b[0]);
+      const pieces: Array<[number, number]> = [];
+      let from = 0;
+      for (const [last, next] of cuts) {
+        pieces.push([from, last]);
+        from = next;
+      }
+      pieces.push([from, everything]);
+      const piece = pieces.find(([, right]) => evaluate(right).net >= 0);
+      if (piece === undefined) {
+        chosen = top;
+        shortfall = Math.min(need, -top.net);
+      } else {
+        chosen = evaluate(halve(piece[0], piece[1], (v) => v.net < 0)[1]);
+      }
     } else {
       const top = evaluate(everything);
       if (top.net <= 0) {
@@ -508,6 +660,8 @@ export function runDeterministic(s: Scenario): RunResult {
     lifetimeShortfallReal += shortfall / cpiStart;
     lifetimeFundedReal += funded / cpiStart;
     lifetimeTaxReal += chosen.tax.totalFederalTax / cpiStart;
+    lifetimeChargesReal += (chosen.charges?.total ?? 0) / cpiStart;
+    returns.set(year, { filing, magi: chosen.tax.magiIrmaa });
 
     rows.push({
       year,
@@ -548,6 +702,7 @@ export function runDeterministic(s: Scenario): RunResult {
       withdrawalRate: previousTotal !== 0 ? (withdrawalsTotal - surplus) / previousTotal : 0,
       portfolioReturn: endTotal - growthAmount !== 0 ? growthAmount / (endTotal - growthAmount) : 0,
       startTotal: previousTotal,
+      charges: chosen.charges,
     });
 
     // 8. A death at the year end: the basis of taxable accounts moves toward value (r2.md §2.12).
@@ -583,6 +738,7 @@ export function runDeterministic(s: Scenario): RunResult {
     lifetimeShortfallReal,
     lifetimeFundedReal,
     lifetimeTaxReal,
+    lifetimeChargesReal,
     maxEvaluations,
   };
 }
