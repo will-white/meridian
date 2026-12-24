@@ -1,4 +1,4 @@
-import { addUp, deflateYearTable, PLANNER_DISCLAIMER, type PlanBucket, type StrategyConfig, type StrategyEvent, type TaxedIncome, type YearRow, type YearTable, type YearTableAccount } from "@meridian/shared";
+import { addUp, deflateYearTable, PLANNER_DISCLAIMER, roundDivHalfAway, type PlanBucket, type SimSummary, type StrategyConfig, type StrategyEvent, type TaxedIncome, type YearRow, type YearTable, type YearTableAccount } from "@meridian/shared";
 import { money } from "./format.js";
 import { ageLabel, bpExact, BUCKETS, bucketLabel, csvMoney, percentText, priceLevelText, ratioBp } from "./retirementFormat.js";
 
@@ -9,7 +9,7 @@ import { ageLabel, bpExact, BUCKETS, bucketLabel, csvMoney, percentText, priceLe
  * shared bigint `deflateYearTable` (today's dollars); nothing is computed in floats.
  */
 
-export type YearGroupId = "year" | "income" | "spending" | "withdrawals" | "conversions" | "taxes" | "contributions" | "ending" | "rates";
+export type YearGroupId = "year" | "income" | "spending" | "withdrawals" | "conversions" | "taxes" | "charges" | "contributions" | "ending" | "rates";
 
 export interface YearTableColumn {
   id: string;
@@ -18,9 +18,15 @@ export interface YearTableColumn {
   kind: "text" | "money" | "bp" | "level";
   /** Shown only when its group is expanded (the group's first column is its headline). */
   detail: boolean;
-  /** The cell's raw value: cents for money, basis points for bp, the stored level, or text. */
-  value: (row: YearRow) => string;
+  /** The cell's raw value: cents for money, basis points for bp, the stored level, or text; `null` when the run did not model it. */
+  value: (row: YearRow) => string | null;
 }
+
+/** What a cell says when the run did not compute the figure: never 0, which would be a claim (charges.md C11, §10.1). */
+export const NOT_MODELLED_TEXT = "not modelled";
+
+/** The run's own record of which charges it computed (`SimSummary.charges`); absent in a run stored before version 2. */
+export type ChargesModelled = SimSummary["charges"];
 
 /** The groups in display order, with the label of their expand control. */
 export const YEAR_GROUPS: ReadonlyArray<{ id: YearGroupId; label: string }> = [
@@ -30,6 +36,7 @@ export const YEAR_GROUPS: ReadonlyArray<{ id: YearGroupId; label: string }> = [
   { id: "withdrawals", label: "Withdrawals" },
   { id: "conversions", label: "Conversions" },
   { id: "taxes", label: "Taxes" },
+  { id: "charges", label: "State tax and charges" },
   { id: "contributions", label: "Contributions" },
   { id: "ending", label: "Ending balance" },
   { id: "rates", label: "Inflation and return" },
@@ -54,15 +61,16 @@ function bucketsOf(accounts: readonly YearTableAccount[]): PlanBucket[] {
  * healthcare, long-term care, goals, shortfall); withdrawals (total, then by account type, by
  * account, "of which RMD" and the rate); conversions; taxes (the federal total, then ordinary,
  * capital gains, net investment income tax, penalties, and payroll tax, which is not in the total,
- * C37); contributions (total, then employee and employer); ending balance (total, then by account
+ * C37); the charges beside federal tax (total, then IRMAA, the marketplace premium, its credit and
+ * state tax, charges.md §10.1; `null` where the run did not model one); contributions (total, then employee and employer); ending balance (total, then by account
  * type and by account); the inflation index and the year's return. Buckets with no account are
  * left out. Account names come from the feed and are text, never markup.
  */
-export function yearTableColumns(table: Pick<YearTable, "accounts" | "rows">, people?: readonly string[]): YearTableColumn[] {
+export function yearTableColumns(table: Pick<YearTable, "accounts" | "rows">, people?: readonly string[], modelled?: ChargesModelled): YearTableColumn[] {
   const persons = table.rows[0]?.ages.length ?? 0;
   const buckets = bucketsOf(table.accounts);
   const cols: YearTableColumn[] = [];
-  const add = (group: YearGroupId, id: string, label: string, kind: YearTableColumn["kind"], detail: boolean, value: (row: YearRow) => string) =>
+  const add = (group: YearGroupId, id: string, label: string, kind: YearTableColumn["kind"], detail: boolean, value: YearTableColumn["value"]) =>
     cols.push({ id, group, label, kind, detail, value });
 
   add("year", "year", "Year", "text", false, (r) => String(r.year));
@@ -99,6 +107,14 @@ export function yearTableColumns(table: Pick<YearTable, "accounts" | "rows">, pe
   add("taxes", "penalties", "Penalties", "money", true, (r) => sumCents([r.tax.earlyPenaltyCents, r.tax.hsaPenaltyCents]));
   add("taxes", "payroll", "Payroll tax", "money", true, (r) => r.tax.payrollTaxCents);
 
+  const known = chargesKnown(modelled);
+  const charge = (on: boolean, value: (c: NonNullable<YearRow["charges"]>) => string | null) => (r: YearRow) => (on && r.charges !== undefined ? value(r.charges) : null);
+  add("charges", "charges", "Charges total", "money", false, charge(known.any, (c) => c.total));
+  add("charges", "irmaa", "IRMAA", "money", true, charge(known.irmaa, (c) => irmaaCents(c)));
+  add("charges", "marketplace", "Marketplace premium", "money", true, charge(known.aca, (c) => c.marketplacePremium));
+  add("charges", "premium_credit", "Premium tax credit", "money", true, charge(known.aca, (c) => c.premiumTaxCredit));
+  add("charges", "state_tax", "State tax", "money", true, charge(known.state, (c) => (c.state === undefined ? null : c.stateTax)));
+
   add("contributions", "contributions", "Contributions", "money", false, (r) => sumCents([r.contributions.employee, r.contributions.employer]));
   add("contributions", "employee", "Employee", "money", true, (r) => r.contributions.employee);
   add("contributions", "employer", "Employer", "money", true, (r) => r.contributions.employer);
@@ -112,6 +128,16 @@ export function yearTableColumns(table: Pick<YearTable, "accounts" | "rows">, pe
   return cols;
 }
 
+/** Which charges the run computed. Without the run's record only the row can say: a row without charges modelled none. */
+function chargesKnown(modelled: ChargesModelled): { irmaa: boolean; aca: boolean; state: boolean; any: boolean } {
+  if (modelled === undefined) return { irmaa: true, aca: true, state: true, any: true };
+  const known = { irmaa: modelled.irmaa, aca: modelled.aca !== "off", state: modelled.stateTax.modelled };
+  return { ...known, any: known.irmaa || known.aca || known.state };
+}
+
+/** The surcharges of everybody, Part B and Part D together. */
+const irmaaCents = (c: NonNullable<YearRow["charges"]>) => sumCents([...c.irmaaPartB, ...c.irmaaPartD]);
+
 /** The columns shown: every group's headline, and the detail of the expanded groups. */
 export function visibleColumns(columns: readonly YearTableColumn[], expanded: ReadonlySet<YearGroupId> | "all"): YearTableColumn[] {
   return columns.filter((c) => !c.detail || expanded === "all" || expanded.has(c.group));
@@ -120,6 +146,7 @@ export function visibleColumns(columns: readonly YearTableColumn[], expanded: Re
 /** A cell as the page shows it: money as "$1,234.56", rates as "6.85%", the index trimmed. */
 export function cellText(column: YearTableColumn, row: YearRow): string {
   const v = column.value(row);
+  if (v === null) return NOT_MODELLED_TEXT;
   switch (column.kind) {
     case "money":
       return money(v);
@@ -185,6 +212,7 @@ export interface YearTableRequest {
   expanded: ReadonlySet<YearGroupId> | "all";
   people?: readonly string[];
   strategy?: StrategyConfig;
+  modelled?: ChargesModelled;
 }
 
 /**
@@ -194,7 +222,7 @@ export interface YearTableRequest {
  */
 export function yearTableView(table: YearTable, request: YearTableRequest): YearTableView {
   const shown = request.dollars === "today" ? deflateYearTable(table) : table;
-  const columns = visibleColumns(yearTableColumns(shown, request.people), request.expanded);
+  const columns = visibleColumns(yearTableColumns(shown, request.people, request.modelled), request.expanded);
   let firstShortfallYear: number | undefined;
   const rows = shown.rows.map((row): YearRowView => {
     const view: YearRowView = { year: row.year, cells: columns.map((c) => cellText(c, row)), events: row.strategy.events.map((e) => eventLabel(e, request.strategy)) };
@@ -224,17 +252,18 @@ function csvField(text: string, isText: boolean): string {
  * The expanded table as CSV in the unit shown (§5.5 item 6, UI-4): a header of every group's
  * columns, one line per year, then the unit and the disclaimer as the last line. Money is a plain
  * decimal ("1234.56"), rates are percentages with two decimals, the inflation index the stored
- * level. Account and people names are quoted when needed and never start a formula. Lines end
+ * level. A charge the run did not model says so instead of 0. Account and people names are quoted when needed and never start a formula. Lines end
  * with CRLF.
  */
-export function yearTableCsv(table: YearTable, options: { dollars: "today" | "nominal"; people?: readonly string[]; strategy?: StrategyConfig }): string {
+export function yearTableCsv(table: YearTable, options: Omit<YearTableRequest, "expanded">): string {
   const shown = options.dollars === "today" ? deflateYearTable(table) : table;
-  const columns = yearTableColumns(shown, options.people);
+  const columns = yearTableColumns(shown, options.people, options.modelled);
   const header = [...columns.map((c) => csvField(c.label, true)), "Events"].join(",");
   const lines = [header];
   for (const row of shown.rows) {
     const cells = columns.map((c) => {
       const v = c.value(row);
+      if (v === null) return NOT_MODELLED_TEXT;
       if (c.kind === "money") return csvMoney(v);
       if (c.kind === "bp") return bpExact(Number(v));
       return csvField(v, c.kind === "text");
@@ -261,7 +290,7 @@ export interface DrawerLine {
 export interface CashLists {
   /** Income lines and withdrawals by account (RMD marked). */
   sources: DrawerLine[];
-  /** Taxes, payroll tax, contributions, spending and surplus saved. */
+  /** Taxes, charges, payroll tax, contributions, spending and surplus saved. */
   uses: DrawerLine[];
   sourcesTotal: string;
   usesTotal: string;
@@ -288,13 +317,34 @@ export interface TaxLists {
   bracketRateBp: number;
   /** Payroll tax, a separate line (C37). */
   payroll: DrawerLine;
-  footnote: string;
+  /** What of state tax, IRMAA and marketplace help the run did not model; absent when it modelled all. */
+  footnote?: string;
+}
+
+/** A figure of the drawer that is not an amount to add up: "Percent of the poverty line: 250%". */
+export interface DrawerFact {
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+/** The year's charges beside federal tax (charges.md §10.1). */
+export interface ChargeLists {
+  /** Adds up to `totalCents`; the premium tax credit is negative. */
+  lines: DrawerLine[];
+  totalCents: string;
+  irmaa: DrawerFact[];
+  marketplace: DrawerFact[];
+  /** The state's own computation, from its base to its taxable income. */
+  state?: { code: string; lines: DrawerLine[] };
 }
 
 export interface YearDrawer {
   year: number;
   cash: CashLists;
   tax: TaxLists;
+  /** Absent when the run modelled none of them. */
+  charges?: ChargeLists;
 }
 
 /** Rounding cells once each leaves at most a few cents between the two sides of the cash identity (the engine's own test allows 5). */
@@ -372,17 +422,103 @@ function taxedIncomeLines(row: YearRow): { lines: DrawerLine[]; total: string } 
   return { lines, total: agi };
 }
 
+/** "State tax", "State tax and IRMAA", "State tax, IRMAA and marketplace premium help". */
+function listText(items: readonly string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]!}`;
+}
+
+/** What the run left out of the charges, for the note under the tax. */
+function chargesFootnote(row: YearRow, known: ReturnType<typeof chargesKnown>): string | undefined {
+  const c = row.charges;
+  const out: string[] = [];
+  if (c === undefined || !known.state || c.state === undefined) out.push("state tax");
+  if (c === undefined || !known.irmaa) out.push("IRMAA");
+  if (c === undefined || !known.aca) out.push("marketplace premium help");
+  if (out.length === 0) return undefined;
+  const text = listText(out);
+  return `${text[0]!.toUpperCase()}${text.slice(1)} ${out.length === 1 ? "is" : "are"} not modelled in this run.`;
+}
+
+function chargeLists(row: YearRow, known: ReturnType<typeof chargesKnown>, dollars: "today" | "nominal"): ChargeLists | undefined {
+  const c = row.charges;
+  if (c === undefined || !known.any) return undefined;
+  const lines: DrawerLine[] = [];
+  const irmaa: DrawerFact[] = [];
+  const marketplace: DrawerFact[] = [];
+  if (known.irmaa) {
+    lines.push({ label: "IRMAA, Part B", cents: sumCents(c.irmaaPartB) }, { label: "IRMAA, Part D", cents: sumCents(c.irmaaPartD) });
+    irmaa.push({ label: "IRMAA tier", value: c.irmaaTier === 0 ? "none" : `${c.irmaaTier} of 5` });
+    irmaa.push(
+      c.irmaaMagi === undefined
+        ? { label: `Income of ${row.year - 2} that sets it`, value: "not known" }
+        : { label: `Income of ${row.year - 2} that sets it`, value: money(c.irmaaMagi), ...(dollars === "today" ? { detail: `at ${row.year}'s price level` } : {}) },
+    );
+  }
+  if (known.aca) {
+    lines.push({ label: "Marketplace premium", cents: c.marketplacePremium }, { label: "Premium tax credit", cents: (-BigInt(c.premiumTaxCredit)).toString() });
+    if (c.aca !== undefined) {
+      marketplace.push({ label: "Months with marketplace cover", value: String(c.aca.months) });
+      marketplace.push({ label: "Income as a share of the poverty line", value: percentText(c.aca.povertyRatioBp) });
+      if (c.aca.applicableBp !== undefined) marketplace.push({ label: "Share of income paid before the credit", value: bpExact(c.aca.applicableBp) });
+      if (c.aca.magiLimit !== undefined) {
+        marketplace.push({ label: "The credit ends above an income of", value: money(c.aca.magiLimit) });
+        // The limit is a full year's income, so a part year is compared at its yearly rate.
+        const partYear = row.yearFractionPpm < 1_000_000;
+        const income = partYear ? roundDivHalfAway(BigInt(row.tax.magiAcaCents) * 1_000_000n, BigInt(row.yearFractionPpm)) : BigInt(row.tax.magiAcaCents);
+        const room = BigInt(c.aca.magiLimit) - income;
+        marketplace.push({ label: room < 0n ? "Income above the limit" : "Room below the limit", value: money((room < 0n ? -room : room).toString()), ...(partYear ? { detail: "at a full year's income" } : {}) });
+      }
+    }
+  }
+  const out: ChargeLists = { lines, totalCents: c.total, irmaa, marketplace };
+  if (known.state && c.state !== undefined) {
+    const st = c.state;
+    lines.push({ label: `State tax (${st.code})`, cents: c.stateTax });
+    const minus = (cents: string) => (-BigInt(cents)).toString();
+    out.state = {
+      code: st.code,
+      lines: [
+        { label: "Federal taxable income", cents: st.base },
+        ...nonZero([
+          { label: "Added back", cents: st.additions },
+          { label: "Social Security subtracted", cents: minus(st.socialSecuritySubtraction) },
+          { label: "Retirement income subtracted", cents: minus(st.retirementSubtraction) },
+        ]),
+        { label: "State taxable income", cents: st.taxable },
+      ],
+    };
+  }
+  out.lines = nonZero(lines);
+  return out;
+}
+
+/**
+ * The year's charges as uses of cash. The months before spending started store one total, so a first
+ * drawdown year with charges in them shows one line for the rest.
+ */
+function chargeUses(row: YearRow): DrawerLine[] {
+  const c = row.charges;
+  if (c === undefined) return [];
+  const before = BigInt(row.preStart?.charges ?? "0");
+  if (before !== 0n) return [{ label: "State tax and charges (on the months after spending started)", cents: (BigInt(c.total) - before).toString() }];
+  return [
+    { label: "State tax", cents: c.stateTax },
+    { label: "IRMAA (Medicare surcharges)", cents: irmaaCents(c) },
+    { label: "Marketplace premium less its tax credit", cents: (BigInt(c.marketplacePremium) - BigInt(c.premiumTaxCredit)).toString() },
+  ];
+}
+
 /**
  * The drawer of one row, in the row's unit (pass a row of `deflateYearTable` for today's
  * dollars). "Where the money came from and went": income + withdrawals = federal tax (less the tax
- * on income before spending started) + payroll tax + employee contributions + spending + surplus
+ * on income before spending started) + the charges (less those of the same months) + payroll tax + employee contributions + spending + surplus
  * saved + take-home pay before spending started (`YearRow.preStart`). In a drawdown row the two
  * sides are the same total but for each cell's own rounding; that difference (at most
  * `DRAWER_ROUNDING_CENTS`) is absorbed by the largest use (`addUp`), and a larger one is shown as
  * its own line. An accumulation row lists both sides with the note instead (C52). "What you were
  * taxed on" lists the parts of AGI, then AGI, deductions and taxable income, then the tax by component.
  */
-export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], people?: readonly string[]): YearDrawer {
+export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], people?: readonly string[], options: { modelled?: ChargesModelled; dollars?: "today" | "nominal" } = {}): YearDrawer {
   const inc = row.income;
   const sources: DrawerLine[] = nonZero([{ label: "Wages", cents: inc.wages }]);
   inc.socialSecurity.forEach((cents, p) => {
@@ -413,6 +549,7 @@ export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], 
   const tax = BigInt(row.tax.totalFederalCents) - BigInt(pre?.tax ?? "0");
   const useLines: DrawerLine[] = [
     { label: pre === undefined ? "Federal tax" : "Federal tax (on the months after spending started)", cents: tax.toString() },
+    ...chargeUses(row),
     { label: "Payroll tax", cents: row.tax.payrollTaxCents },
     { label: "Employee contributions", cents: row.contributions.employee },
     { label: row.phase === "accumulation" ? "Goals" : "Spending", cents: row.spending.funded },
@@ -474,13 +611,17 @@ export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], 
     totalCents: tx.totalFederalCents,
     bracketRateBp: tx.bracketRateBp,
     payroll: { label: "Payroll tax (Social Security and Medicare on wages; not in the total)", cents: tx.payrollTaxCents },
-    footnote: "State tax, IRMAA and ACA subsidies are not modelled in this version.",
   };
+  const known = chargesKnown(options.modelled);
+  const footnote = chargesFootnote(row, known);
+  if (footnote !== undefined) taxLists.footnote = footnote;
+  const charges = chargeLists(row, known, options.dollars ?? "nominal");
   if (BigInt(tx.agiCents) > 0n) taxLists.effectiveRateBp = ratioBp(tx.totalFederalCents, tx.agiCents)!;
 
   return {
     year: row.year,
     cash: { sources, uses, sourcesTotal: sourcesTotal.toString(), usesTotal: usesSum.toString(), balanced, ...cash },
     tax: taxLists,
+    ...(charges === undefined ? {} : { charges }),
   };
 }

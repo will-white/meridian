@@ -198,7 +198,7 @@ function RunResults({ runId, q, setQ, today, previous, running }: { runId: strin
               ))}
             </ul>
           </Card>
-          <YearTable table={table} scenario={r.scenarioName} percentile={path.data.percentile} dollars={q.dollars} people={names} strategy={strategy} />
+          <YearTable table={table} scenario={r.scenarioName} percentile={path.data.percentile} dollars={q.dollars} people={names} strategy={strategy} modelled={r.summary.charges} />
         </>
       )}
       <LoadErrors of={q.percentile === 50 ? [input, meta, rules] : [input, meta, rules, median]} />

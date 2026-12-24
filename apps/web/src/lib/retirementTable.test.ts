@@ -1,4 +1,4 @@
-import { deflateYearTable, PLANNER_DISCLAIMER, YearTable, type YearRow } from "@meridian/shared";
+import { deflateYearTable, PLANNER_DISCLAIMER, YearTable, type SimSummary, type YearCharges, type YearRow } from "@meridian/shared";
 import { exampleYearRow, exampleYearTable } from "@meridian/shared/src/retirement/testFixtures.js";
 import { describe, expect, it } from "vitest";
 import { R1_YEAR_TABLE } from "./retirementFixtures.js";
@@ -41,6 +41,11 @@ const R1_HEADER = [
   "Net investment income tax",
   "Penalties",
   "Payroll tax",
+  "Charges total",
+  "IRMAA",
+  "Marketplace premium",
+  "Premium tax credit",
+  "State tax",
   "Contributions",
   "Employee",
   "Employer",
@@ -130,10 +135,10 @@ describe("yearTableCsv (strategies-outputs-web §5.5 item 6)", () => {
 describe("yearTableView: columns, tones and chips", () => {
   it("collapsed groups show their headline only; expanding a group adds its detail", () => {
     const collapsed = yearTableView(R1_YEAR_TABLE, { dollars: "nominal", expanded: new Set() });
-    expect(collapsed.columns.map((c) => c.label)).toEqual(["Year", "Ages", "Phase", "Income", "Spending", "Withdrawals", "Roth conversions", "Federal tax", "Contributions", "Ending balance", "Inflation index", "Return"]);
+    expect(collapsed.columns.map((c) => c.label)).toEqual(["Year", "Ages", "Phase", "Income", "Spending", "Withdrawals", "Roth conversions", "Federal tax", "Charges total", "Contributions", "Ending balance", "Inflation index", "Return"]);
     const taxes = yearTableView(R1_YEAR_TABLE, { dollars: "nominal", expanded: new Set(["taxes"]) });
     expect(taxes.columns.filter((c) => c.group === "taxes").map((c) => c.label)).toEqual(["Federal tax", "Ordinary tax", "Capital gains tax", "Net investment income tax", "Penalties", "Payroll tax"]);
-    expect(collapsed.rows[0]!.cells).toEqual(["2027", "65 / 65", "Retirement", "$12,000.00", "$130,000.00", "$122,696.00", "$80,000.00", "$4,696.00", "$0.00", "$1,750,669.20", "1.025", "5.00%"]);
+    expect(collapsed.rows[0]!.cells).toEqual(["2027", "65 / 65", "Retirement", "$12,000.00", "$130,000.00", "$122,696.00", "$80,000.00", "$4,696.00", "not modelled", "$0.00", "$1,750,669.20", "1.025", "5.00%"]);
     // R1's fixed model returns 5% on stocks: growth 83,365.20 ÷ (1,750,669.20 − 83,365.20) = 0.05 → 500 bp.
     // R1 is funded every year with no shortfall, no below-plan year and no event.
     expect(collapsed.rows.every((r) => r.tone === undefined && r.events.length === 0)).toBe(true);
@@ -223,7 +228,9 @@ describe("yearDrawer (§5.5 item 7, C37, C52)", () => {
     expect(d.tax.effectiveRateBp).toBe(381);
     expect(d.tax.bracketRateBp).toBe(1200);
     expect(d.tax.payroll.cents).toBe("0");
-    expect(d.tax.footnote).toBe("State tax, IRMAA and ACA subsidies are not modelled in this version.");
+    // R1 was stored without charges: said, never shown as 0 (charges.md C11).
+    expect(d.tax.footnote).toBe("State tax, IRMAA and marketplace premium help are not modelled in this run.");
+    expect(d.charges).toBeUndefined();
   });
 
   it("R1 2037: the RMDs are marked, and the taxable part of Social Security carries its share", () => {
@@ -356,5 +363,121 @@ describe("yearDrawer (§5.5 item 7, C37, C52)", () => {
     ]);
     expect(socialSecurityPartsText({ spousal: "100", survivor: "200", withheld: "300" })).toBe("includes $1.00 spousal and $2.00 survivor; $3.00 withheld by the earnings test");
     expect(socialSecurityPartsText({ spousal: "0", survivor: "0", withheld: "0" })).toBeUndefined();
+  });
+});
+
+/**
+ * One year's charges, from the worked cases of charges.md: surcharges 1,004.40 + 1,004.40 + 184.80 +
+ * 184.80 = 2,378.40 (I2, §4.3), premium 24,000.00, credit 19,314.94 (A3, §5.4), Colorado 1,811.20
+ * (S1, §6.3). Total 2,378.40 + 24,000.00 − 19,314.94 + 1,811.20 = 8,874.66.
+ */
+const CHARGES: YearCharges = {
+  irmaaPartB: ["100440", "100440"],
+  irmaaPartD: ["18480", "18480"],
+  irmaaTier: 1,
+  irmaaMagi: "22400001",
+  marketplacePremium: "2400000",
+  premiumTaxCredit: "1931494",
+  stateTax: "181120",
+  total: "887466",
+  aca: { months: 12, povertyRatioBp: 25000, applicableBp: 866, magiLimit: "8656000" },
+  state: { code: "CO", base: "9160000", additions: "0", socialSecuritySubtraction: "4250000", retirementSubtraction: "300000", taxable: "4610000" },
+};
+const MODELLED: NonNullable<SimSummary["charges"]> = {
+  irmaa: true,
+  aca: "current_law",
+  stateTax: { state: "CO", modelled: true, ruleSet: "current_law" },
+  lifetimeIrmaaRealP50: "0",
+  lifetimeMarketplaceNetRealP50: "0",
+  lifetimeStateTaxRealP50: "0",
+  lifetimeTotalRealP50: "0",
+};
+/** Withdrawals 48,874.66 pay 40,000.00 of spending and the 8,874.66; the income the limit compares is 54,100. */
+function chargedRow(patch: Partial<YearRow> = {}): YearRow {
+  const base = exampleYearRow();
+  return { ...base, withdrawals: { ...base.withdrawals, byAccount: ["4887466"], byBucket: { ...base.withdrawals.byBucket, roth: "4887466" }, total: "4887466" }, tax: { ...base.tax, magiAcaCents: "5410000" }, charges: CHARGES, ...patch };
+}
+
+describe("state tax, IRMAA and marketplace cover (charges.md §10.1)", () => {
+  const charges = (table: YearTable, modelled?: SimSummary["charges"], dollars: "today" | "nominal" = "nominal") => {
+    const view = yearTableView(table, { dollars, expanded: new Set(["charges"]), ...(modelled === undefined ? {} : { modelled }) });
+    return view.rows.map((r) => view.columns.flatMap((c, i) => (c.group === "charges" ? [r.cells[i]] : [])));
+  };
+  const table = YearTable.parse({ ...exampleYearTable(), rows: [chargedRow()] });
+
+  it("the group's cells by hand, in the page and in the CSV", () => {
+    expect(charges(table, MODELLED)).toEqual([["$8,874.66", "$2,378.40", "$24,000.00", "$19,314.94", "$1,811.20"]]);
+    const [header, line] = yearTableCsv(table, { dollars: "nominal", modelled: MODELLED }).split("\r\n");
+    const at = header!.split(",").indexOf("Charges total");
+    expect(line!.split(",").slice(at, at + 5)).toEqual(["8874.66", "2378.40", "24000.00", "19314.94", "1811.20"]);
+  });
+
+  it("a figure the run did not compute reads 'not modelled', never 0: a run without charges, a switch off, a state without a module", () => {
+    const none = Array<string>(5).fill("not modelled");
+    expect(charges(exampleYearTable())).toEqual([none]);
+    expect(yearTableCsv(exampleYearTable(), { dollars: "today" }).split("\r\n")[1]).toContain(`,${none.join(",")},`);
+    const { state: _s, ...stateless } = CHARGES;
+    const texas = YearTable.parse({ ...exampleYearTable(), rows: [chargedRow({ charges: { ...stateless, stateTax: "0", total: "706346" } })] });
+    expect(charges(texas)[0]!.at(-1)).toBe("not modelled");
+    expect(charges(table, { ...MODELLED, irmaa: false, aca: "off" })).toEqual([["$8,874.66", "not modelled", "not modelled", "not modelled", "$1,811.20"]]);
+    expect(yearDrawer(texas.rows[0]!, texas.accounts).tax.footnote).toBe("State tax is not modelled in this run.");
+    expect(yearDrawer(table.rows[0]!, table.accounts, undefined, { modelled: { ...MODELLED, irmaa: false, aca: "off" } }).tax.footnote).toBe("IRMAA and marketplace premium help are not modelled in this run.");
+  });
+
+  it("the drawer: the charges are uses of cash, and the detail names tier, look-back income, poverty share, room and the state's lines", () => {
+    const d = yearDrawer(table.rows[0]!, table.accounts, undefined, { modelled: MODELLED });
+    // 48,874.66 = 1,811.20 + 2,378.40 + (24,000.00 − 19,314.94 = 4,685.06) + 40,000.00.
+    expect(d.cash.uses).toEqual([
+      { label: "State tax", cents: "181120" },
+      { label: "IRMAA (Medicare surcharges)", cents: "237840" },
+      { label: "Marketplace premium less its tax credit", cents: "468506" },
+      { label: "Spending", cents: "4000000" },
+    ]);
+    expect(d.cash.unexplainedCents).toBeUndefined();
+    expect(d.tax.footnote).toBeUndefined();
+    const c = d.charges!;
+    expect(c.lines.reduce((s, l) => s + BigInt(l.cents), 0n)).toBe(BigInt(c.totalCents));
+    expect(c.irmaa).toEqual([
+      { label: "IRMAA tier", value: "1 of 5" },
+      { label: "Income of 2025 that sets it", value: "$224,000.01" },
+    ]);
+    // 86,560 − 54,100 = 32,460 (A3's year).
+    expect(c.marketplace.map((f) => f.value)).toEqual(["12", "250%", "8.66%", "$86,560.00", "$32,460.00"]);
+    // S1: 91,600 − 42,500 − 3,000 = 46,100.
+    expect(c.state!.lines.slice(0, -1).reduce((s, l) => s + BigInt(l.cents), 0n)).toBe(BigInt(c.state!.lines.at(-1)!.cents));
+    const today = yearDrawer(table.rows[0]!, table.accounts, undefined, { modelled: MODELLED, dollars: "today" });
+    expect(today.charges!.irmaa[1]!.detail).toBe("at 2027's price level");
+  });
+
+  it("a part year's income is compared with the limit at its yearly rate; an income over the limit says by how much; an unknown look-back income says so", () => {
+    // A11: half a year with 27,050 is 54,100 a year, 32,460 below 86,560.
+    const half = yearDrawer(chargedRow({ yearFractionPpm: 500_000, tax: { ...exampleYearRow().tax, magiAcaCents: "2705000" } }), table.accounts).charges!;
+    expect(half.marketplace.at(-1)).toEqual({ label: "Room below the limit", value: "$32,460.00", detail: "at a full year's income" });
+    const { irmaaMagi: _m, ...unknown } = CHARGES;
+    const over = yearDrawer(chargedRow({ charges: { ...unknown, irmaaTier: 0 }, tax: { ...exampleYearRow().tax, magiAcaCents: "9000000" } }), table.accounts).charges!;
+    expect(over.marketplace.at(-1)).toEqual({ label: "Income above the limit", value: "$3,440.00" });
+    expect(over.irmaa.map((f) => f.value)).toEqual(["none", "not known"]);
+  });
+
+  it("charges in the months before spending started are not uses of the drawdown months", () => {
+    // The early months' 6,000.00 pays their own 1,000.00 of charges (take-home is before tax and charges). The later months:
+    // 8,874.66 − 1,000.00 = 7,874.66 of charges and 40,000.00 of spending, withdrawn: 47,874.66.
+    const base = exampleYearRow();
+    const row = chargedRow({
+      income: { ...base.income, wages: "600000", total: "600000" },
+      withdrawals: { ...base.withdrawals, byAccount: ["4787466"], byBucket: { ...base.withdrawals.byBucket, roth: "4787466" }, total: "4787466" },
+      preStart: { takeHome: "600000", tax: "0", charges: "100000" },
+    });
+    const d = yearDrawer(row, table.accounts);
+    expect(d.cash.uses[0]).toEqual({ label: "State tax and charges (on the months after spending started)", cents: "787466" });
+    expect(d.cash.unexplainedCents).toBeUndefined();
+    expect(d.cash.usesTotal).toBe("5387466");
+  });
+
+  it("in today's dollars the lines still add up", () => {
+    const later = YearTable.parse({ ...exampleYearTable(), rows: [chargedRow({ cpiStart: "1.100000000", cpiEnd: "1.127500000" })] });
+    const d = yearDrawer(deflateYearTable(later).rows[0]!, later.accounts, undefined, { dollars: "today" });
+    expect(d.charges!.lines.reduce((s, l) => s + BigInt(l.cents), 0n)).toBe(BigInt(d.charges!.totalCents));
+    expect(d.cash.unexplainedCents).toBeUndefined();
   });
 });

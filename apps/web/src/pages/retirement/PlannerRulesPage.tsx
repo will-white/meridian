@@ -5,6 +5,7 @@ import { percentInputValue } from "../../lib/retirementFormat.js";
 import { bracketRows, flatRows, indexingRows, statusRows, VERIFICATION_TEXT } from "../../lib/retirementRules.js";
 import { NO_LAW_CHANGE_TEXT, pendingLimitsNote, staleTablesNote } from "../../lib/retirementStates.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
+import { ChargeRules } from "../../components/retirement/ChargeRules.js";
 import { useRetirementRules } from "../../components/retirement/queries.js";
 import { Badge, Card, ErrorText } from "../../components/ui.js";
 
@@ -109,6 +110,7 @@ export function PlannerRulesPage() {
           </div>
         </Card>
       )}
+      {r.charges && <ChargeRules charges={r.charges} />}
       <Card title="Rule sets">
         <p className="muted small">Each scenario runs under one of these.</p>
         <ul className="ret-items">

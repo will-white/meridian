@@ -27,6 +27,11 @@ function boundText(bp: number): string {
   return `${Math.trunc(tenths / 10)}.${Math.abs(tenths % 10)}%`;
 }
 
+/** What a run left out of its charges, in words. */
+export function chargesLeftOut(charges: NonNullable<SimSummary["charges"]>): string[] {
+  return [...(charges.stateTax.modelled ? [] : ["state tax"]), ...(charges.irmaa ? [] : ["IRMAA"]), ...(charges.aca === "off" ? ["marketplace premiums"] : [])];
+}
+
 /** The sentence that says what "funded" means under the run's strategy (§5.5 item 2). */
 export function fundedTest(strategy: StrategyKind | string): string {
   if (strategy === "constant_dollar") return "Funded means your planned spending was paid every year.";
@@ -100,6 +105,17 @@ export function summaryView(summary: SimSummary, people?: readonly SummaryPerson
       { label: "10th percentile ending wealth", value: money(summary.endingWealthReal.p10), note: "today's dollars" },
     ],
   };
+  // After the tax heirs would owe on pre-tax and HSA money, and what the plan paid; absent before version 2.
+  if (summary.endingAfterTaxReal !== undefined) {
+    view.tiles.push({ label: "Median ending wealth after heirs' tax", value: money(summary.endingAfterTaxReal.p50), note: summary.heirTaxBp === undefined ? "today's dollars" : `pre-tax money taxed at ${percentText(summary.heirTaxBp)}, today's dollars` });
+  }
+  if (summary.charges !== undefined) {
+    view.tiles.push({ label: "Median lifetime federal tax", value: money(summary.lifetimeTaxesRealP50), note: "today's dollars" });
+    const left = chargesLeftOut(summary.charges);
+    if (left.length < 3) {
+      view.tiles.push({ label: "Median lifetime state tax and charges", value: money(summary.charges.lifetimeTotalRealP50), note: left.length === 0 ? "state tax, IRMAA and net marketplace premiums" : `without ${andList(left)}: not modelled` });
+    }
+  }
   const ci = summary.successCi95Bp;
   // Bounds that read the same (every path funded, in a large run) say nothing.
   if (ci !== undefined && boundText(ci[0]) !== boundText(ci[1])) view.intervalText = `between ${boundText(ci[0])} and ${boundText(ci[1])} with this many paths`;

@@ -14,7 +14,9 @@ import {
   StrategyConfig,
   truncDiv,
   UpdateScenarioBody,
+  type AcaSetting,
   type ClassWeights,
+  type ConversionRule,
   type EffectiveInputsView,
   type GlidePath,
   type HistoricalCohorts,
@@ -30,6 +32,7 @@ import {
   type SimInput,
   type StrategyKind,
   type TaxableRebalance,
+  type WithdrawalOrderConfig,
 } from "@meridian/shared";
 import { money } from "./format.js";
 import { bpToPercentInput, percentToBp } from "./investments.js";
@@ -364,7 +367,31 @@ export interface RunSettingsForm {
   taxableRebalance: TaxableRebalance;
   taxRuleSet: string;
   includePayrollTax: boolean;
+  /** Which accounts pay first (optimizers.md §3.2); the bracket is kept while another order is chosen. */
+  order: WithdrawalOrderConfig["kind"];
+  orderBracket: string;
+  /** Roth conversions: the plan's list, or a rule (§3.1). "" = no such ceiling. */
+  conversions: ConversionRule["kind"];
+  conversionBracket: string;
+  conversionTier: string;
+  underAcaLimit: boolean;
+  conversionShare: string;
+  /** Dollars a year, today's. */
+  conversionLevel: string;
+  /** Blank: the engine's defaults. */
+  conversionFrom: string;
+  conversionLastAge: string;
+  /** Charges beside federal tax (charges.md §9.2). */
+  irmaa: boolean;
+  aca: AcaSetting;
+  stateTax: boolean;
+  stateRuleSet: string;
+  taborRateCut: string;
+  heirTax: string;
 }
+
+/** The second bracket, 12% in the published tables: what a new fill or order starts from. */
+const FIRST_FILL_BRACKET = "1";
 
 /** The return-model cards (§5.4), the historical cohort choice (plan decision 7) and the parametric presets. */
 export const RETURN_MODEL_CHOICES: ReadonlyArray<{ value: Exclude<ModelChoice, "fixed">; label: string; summary: string }> = [
@@ -417,6 +444,10 @@ function strategyFields(current: StrategyConfig): StrategyFields {
  */
 export function runSettingsForm(meta: ReturnModelsMeta, settings: RunSettings = defaultRunSettings()): RunSettingsForm {
   const m = settings.returnModel;
+  const { withdrawalOrder: order, conversions: rule, charges } = settings;
+  const fill = rule.kind === "fill" ? rule : undefined;
+  const window = rule.kind === "schedule" ? {} : rule.window;
+  const text = (n: number | undefined) => (n === undefined ? "" : String(n));
   return {
     paths: String(settings.paths),
     seed: String(settings.seed),
@@ -431,6 +462,22 @@ export function runSettingsForm(meta: ReturnModelsMeta, settings: RunSettings = 
     taxableRebalance: settings.portfolio.taxableRebalance,
     taxRuleSet: settings.taxRuleSet,
     includePayrollTax: settings.tax.includePayrollTax,
+    order: order.kind,
+    orderBracket: order.kind === "bracket_fill" ? String(order.bracket) : FIRST_FILL_BRACKET,
+    conversions: rule.kind,
+    conversionBracket: fill === undefined ? FIRST_FILL_BRACKET : text(fill.bracket),
+    conversionTier: text(fill?.irmaaTier),
+    underAcaLimit: fill?.underAcaLimit ?? false,
+    conversionShare: percentInputValue(fill?.shareBp ?? 10_000),
+    conversionLevel: rule.kind === "level" ? dollarsInputValue(rule.annualCents) : "",
+    conversionFrom: text(window.fromYear),
+    conversionLastAge: text(window.lastAge),
+    irmaa: charges.irmaa,
+    aca: charges.aca,
+    stateTax: charges.stateTax,
+    stateRuleSet: charges.stateRuleSet,
+    taborRateCut: percentInputValue(charges.taborRateCutBp),
+    heirTax: percentInputValue(settings.wealth.heirTaxBp),
   };
 }
 
@@ -478,11 +525,40 @@ function parseStrategy(kind: StrategyKind, f: StrategyFields, errors: FieldError
   }
 }
 
+function parseConversions(form: RunSettingsForm, errors: FieldError[]): unknown {
+  if (form.conversions === "schedule") return { kind: "schedule" };
+  const optional = (field: "conversionFrom" | "conversionLastAge", min: number, max: number, what: string) => {
+    if (form[field].trim() === "") return undefined;
+    const n = parseWholeNumber(form[field], min, max);
+    if (n === null) errors.push({ field, message: `Enter ${what} from ${min} to ${max}, or leave it blank` });
+    return n ?? undefined;
+  };
+  const fromYear = optional("conversionFrom", 1900, 2200, "a year");
+  const lastAge = optional("conversionLastAge", 50, 90, "an age");
+  const window = { ...(fromYear === undefined ? {} : { fromYear }), ...(lastAge === undefined ? {} : { lastAge }) };
+  if (form.conversions === "level") {
+    const amount = form.conversionLevel.trim() === "" ? null : parseDollarsInput(form.conversionLevel);
+    if (amount === null) errors.push({ field: "conversionLevel", message: "Enter an amount in dollars, at most two decimals" });
+    return { kind: "level", annualCents: (amount ?? 0n).toString(), window };
+  }
+  if (form.conversionBracket === "" && form.conversionTier === "") errors.push({ field: "conversionBracket", message: "Choose a bracket or a Medicare surcharge tier to fill up to" });
+  const share = parseSignedPercent(form.conversionShare, 1000, 10_000);
+  if (share === null) errors.push({ field: "conversionShare", message: "Enter a percentage from 10% to 100% with at most two decimals" });
+  return {
+    kind: "fill",
+    ...(form.conversionBracket === "" ? {} : { bracket: Number(form.conversionBracket) }),
+    ...(form.conversionTier === "" ? {} : { irmaaTier: Number(form.conversionTier) }),
+    underAcaLimit: form.underAcaLimit,
+    shareBp: share ?? 10_000,
+    window,
+  };
+}
+
 /**
  * The form as `RunSettings` (§5.4): integers only, checked with the shared schema. What the form
  * does not show is kept from `base` (the asset map, the yield overrides and other tax settings, the
- * withdrawal order, the charges, the conversion rule, a fixed test model). The paths of the historical model are kept as they are: it reports its own
- * count.
+ * return shift, a fixed test model). The paths of the historical model are kept as they are: it reports
+ * its own count.
  */
 export function parseRunSettingsForm(
   form: RunSettingsForm,
@@ -525,6 +601,11 @@ export function parseRunSettingsForm(
   const strategy = parseStrategy(form.strategy, form.strategyFields, errors);
   const reserve = parseDollarsInput(form.cashReserve === "" ? "0" : form.cashReserve);
   if (reserve === null) errors.push({ field: "cashReserve", message: "Enter an amount in dollars, at most two decimals" });
+  const conversions = parseConversions(form, errors);
+  const taborRateCutBp = parseSignedPercent(form.taborRateCut === "" ? "0" : form.taborRateCut, 0, 100);
+  if (taborRateCutBp === null) errors.push({ field: "taborRateCut", message: "Enter a percentage from 0% to 1% with at most two decimals" });
+  const heirTaxBp = parseSignedPercent(form.heirTax, 0, 6000);
+  if (heirTaxBp === null) errors.push({ field: "heirTax", message: "Enter a percentage from 0% to 60% with at most two decimals" });
   if (errors.length > 0) return { ok: false, errors };
 
   const parsed = RunSettings.safeParse({
@@ -534,7 +615,10 @@ export function parseRunSettingsForm(
     returnModel,
     portfolio: { ...base.portfolio, taxableRebalance: form.taxableRebalance },
     strategy,
-    withdrawalOrder: { ...base.withdrawalOrder, cashReserveCents: (reserve ?? 0n).toString() },
+    withdrawalOrder: { kind: form.order, ...(form.order === "bracket_fill" ? { bracket: Number(form.orderBracket) } : {}), cashReserveCents: (reserve ?? 0n).toString() },
+    conversions,
+    charges: { irmaa: form.irmaa, aca: form.aca, stateTax: form.stateTax, stateRuleSet: form.stateRuleSet, taborRateCutBp },
+    wealth: { ...base.wealth, heirTaxBp },
     taxRuleSet: form.taxRuleSet,
     tax: { ...base.tax, includePayrollTax: form.includePayrollTax },
   });

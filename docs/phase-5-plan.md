@@ -223,3 +223,16 @@ Different from `charges.md`:
 - *Built differently from §12.* The calculator cuts at every jump (100%, 133% and 400% of the poverty line, the two Colorado AGI limits), not only at 400%. Benefits start at 67 as §12 says, so nobody aged 55 to 64 has Social Security and the 95,000 limit moves no figure of R5, although 2028 and 2029 lie on both sides of it. Hand cases CO-1 and CO-2 cover it.
 - *For lane A and C2, conventions the sources do not settle* (`r5.md` §2.9): surcharges after 2027 grow with prices and the plan's real health growth; joint IRMAA bounds are indexed and rounded by themselves, not as twice the rounded single bound; the rating age is the age on 1 January; the two poverty figures are rounded separately. If the engine does otherwise, settle it by argument in C2, not by copying.
 - *Inputs, after B1.* `referenceR5Input()` with `fixtures/r5.input.json` and `r5-off.input.json`; `src/reference.test.ts` compares the first field by field with the calculator's own transcription of the sheet. A one-off run of the engine on `r5-off.input.json` agreed with `r5-off.expected.csv` in all 1,328 cells to the cent. R5 itself has not run through the engine; that, and the committed comparison of both, is C2.
+
+**C3, first part: year table, rules page, settings in words (2026-12-24).** Built on B1 and B2; the rules page section and the charge columns fill in when lane A's engine returns them.
+
+- The year table has a group "State tax and charges". Its headline is the total and comes first, as in the table's other groups; `charges.md` lists the total last.
+- A figure the run did not compute reads "not modelled", in the table, the CSV and the year's drawer: a run stored before version 2, a charge switched off, a state without tax rules. The drawer lists the charges as uses of cash and shows how each was found.
+- `settingLabel` puts a changed run setting in words. The run settings' summary and the scenario's history use it.
+
+**C4, profile and run settings (2026-12-24).** The form round-trips a version 2 document and version 2 settings, tested on fixtures and on a live stack (typed, saved, reloaded).
+
+- *Profile.* People: other people on the tax return. Spending: a marketplace price per person, asked of whoever retires before Medicare; when Medicare starts and Part D; the income of the two past returns that set the first two years' surcharge, asked only when somebody is on Medicare by then. The income's help text (Form 1040 line 11a, line 11 before 2025, plus line 2a) was read on the IRS forms of 2023 to 2026.
+- *Run settings.* The three withdrawal orders, the conversion rule with its limits, each charge's switch, the state's rule set, a cut of its rates, and the heirs' rate. Only the return shift is kept without a field: the studies set it.
+- *The notice after the update* shows on the first planner page opened, not on the profile page only, until it is dismissed in that browser or the profile is saved.
+- The assumptions list says "modelled" only for what the run's own summary reports, not for what the settings asked. The order and conversion rows repeat the settings.

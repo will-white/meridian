@@ -1,12 +1,13 @@
 import type { RetirementMeta, RetirementRulesView, SimInput, SimRunDetail } from "@meridian/shared";
 import { shortDate } from "../../lib/format.js";
+import { bracketRates } from "../../lib/retirementRules.js";
 import { describeAssumptions, type AssumptionContext } from "../../lib/retirementAssumptions.js";
 
 /** What the run assumed (§5.5 item 8): the date, versions and warnings always, the whole list when opened. */
 export function AssumptionsPanel({ run, input, meta, rules }: { run: SimRunDetail; input: SimInput; meta: RetirementMeta | undefined; rules: RetirementRulesView | undefined }) {
   const context: AssumptionContext = { summary: run.summary, warnings: run.warnings };
   if (meta !== undefined) context.ruleSets = meta.ruleSets;
-  if (rules !== undefined) Object.assign(context, { lastPublishedYear: rules.lastPublishedYear, notModelled: rules.notModelled } satisfies AssumptionContext);
+  if (rules !== undefined) Object.assign(context, { lastPublishedYear: rules.lastPublishedYear, notModelled: rules.notModelled, rates: bracketRates(rules) } satisfies AssumptionContext);
   const all = describeAssumptions(input, run, context);
   const warnings = [...new Set(all.filter((a) => a.group === "Warnings").map((a) => a.value))];
   const groups = [...new Set(all.map((a) => a.group))].filter((g) => g !== "Warnings");

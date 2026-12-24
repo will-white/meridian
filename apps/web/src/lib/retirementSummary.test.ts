@@ -35,6 +35,19 @@ function r3Like(): SimSummary {
 }
 
 describe("summaryView (strategies-outputs-web §5.5 item 2)", () => {
+  it("a run with charges and an after-tax ending says both; what it left out is named, never shown as 0", () => {
+    const charges = { irmaa: true, aca: "current_law", stateTax: { state: "CO", modelled: true }, lifetimeIrmaaRealP50: "320000", lifetimeMarketplaceNetRealP50: "4000000", lifetimeStateTaxRealP50: "5000000", lifetimeTotalRealP50: "9100000" } as const;
+    const tiles = (patch: Partial<SimSummary>) => summaryView(SimSummary.parse({ ...TEN, ...patch })).tiles.slice(2, -1);
+    expect(tiles({ charges, endingAfterTaxReal: { p10: "0", p50: "90000000", p90: "1", mean: "1" }, heirTaxBp: 2200 })).toEqual([
+      { label: "Median ending wealth after heirs' tax", value: "$900,000.00", note: "pre-tax money taxed at 22%, today's dollars" },
+      { label: "Median lifetime federal tax", value: "$120,000.00", note: "today's dollars" },
+      { label: "Median lifetime state tax and charges", value: "$91,000.00", note: "state tax, IRMAA and net marketplace premiums" },
+    ]);
+    const texas = { ...charges, aca: "off", stateTax: { state: "TX", modelled: false } } as const;
+    expect(tiles({ charges: texas }).at(-1)!.note).toBe("without state tax and marketplace premiums: not modelled");
+    expect(tiles({ charges: { ...texas, irmaa: false } }).map((t) => t.label)).toEqual(["Median lifetime federal tax"]);
+  });
+
   it("the fixture's ten paths: 80% in the warning tone, Wilson's bounds, the test in use, tiles, the failure line and bars, the coarse note", () => {
     const view = summaryView(TEN, [{ birthYear: 1975 }]);
     expect(view.hero).toBe("80%");
