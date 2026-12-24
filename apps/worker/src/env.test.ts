@@ -1,10 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parsePriceProviderId } from "@meridian/shared";
 import {
+  containerCpuLimit,
   describeRetirementConfig,
   loadRetirementConfig,
   readRetirementThreads,
@@ -179,6 +180,40 @@ describe("retirement simulations (inputs-and-data §3.10, §6.3; seams C10)", ()
       expect(r.threads, value).toBe(3);
       expect(r.warning, value).toBe(`RETIREMENT_THREADS="${value}" is not auto, inline or a whole number 1 to 64; using auto (3)`);
     }
+  });
+
+  it("auto starts no more threads than a container's CPU limit, rounded up; a number typed is used as given", () => {
+    // 4 processors give 3 threads; the limit caps them.
+    for (const [limit, threads] of [
+      [0.5, 1],
+      [1, 1],
+      [1.5, 2],
+      [2, 2],
+      [3, 3],
+      [4, 3],
+      [null, 3],
+    ] as const) {
+      expect(readRetirementThreads({}, 4, limit).threads, `limit ${limit}`).toBe(threads);
+      expect(readRetirementThreads({ RETIREMENT_THREADS: "3" }, 4, limit).threads).toBe(3);
+    }
+  });
+
+  it("reads the limit from cgroup v2 or v1, and none from an unlimited or absent one", () => {
+    const root = (files: Record<string, string>): string => {
+      const dir = mkdtempSync(path.join(tmpdir(), "meridian-cgroup-"));
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), text);
+      }
+      return dir;
+    };
+    // `docker run --cpus=1.5` writes a quota of 150000 µs in each 100000 µs.
+    expect(containerCpuLimit(root({ "cpu.max": "150000 100000\n" }))).toBe(1.5);
+    expect(containerCpuLimit(root({ "cpu.max": "max 100000\n" }))).toBeNull();
+    expect(containerCpuLimit(root({ "cpu/cpu.cfs_quota_us": "150000\n", "cpu/cpu.cfs_period_us": "100000\n" }))).toBe(1.5);
+    expect(containerCpuLimit(root({ "cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n" }))).toBeNull();
+    expect(containerCpuLimit(root({ "cpu.max": "\n" }))).toBeNull();
+    expect(containerCpuLimit(root({}))).toBeNull();
   });
 
   it("threads need the bundled thread entry: without dist/simThread.js the simulations run inline, and the boot log says so", () => {

@@ -173,13 +173,39 @@ export interface RetirementConfig {
 }
 
 /**
- * `RETIREMENT_THREADS` (§3.10): unset, empty or `auto` → the engine's `defaultThreads`
- * (`min(8, max(1, parallelism − 1))`); a whole number 1 to 64 as given; `inline` → 0. Anything
- * else falls back to `auto`, with a warning for the boot log.
+ * The processors a container's CPU limit (compose `cpus`, `docker run --cpus`) allows, or null
+ * without one. Node does not count it: `availableParallelism()` was 4 under `--cpus=1` on a
+ * 4-processor machine (measured with 22.23.4). Read where cgroup v2, then v1, shows it inside a container.
  */
-export function readRetirementThreads(env: NodeJS.ProcessEnv = process.env, parallelism: number = availableParallelism()): { threads: number; warning: string | null } {
+export function containerCpuLimit(root = "/sys/fs/cgroup"): number | null {
+  const read = (file: string): string => {
+    try {
+      return readFileSync(`${root}/${file}`, "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+  const [quota, period] = read("cpu.max").split(/\s+/).concat("");
+  const v2 = Number(quota) / Number(period);
+  const v1 = Number(read("cpu/cpu.cfs_quota_us")) / Number(read("cpu/cpu.cfs_period_us"));
+  // "max" (v2) and -1 (v1) are no limit; a missing file gives NaN.
+  return Number.isFinite(v2) && v2 > 0 ? v2 : Number.isFinite(v1) && v1 > 0 ? v1 : null;
+}
+
+/**
+ * `RETIREMENT_THREADS` (§3.10): unset, empty or `auto` → the engine's `defaultThreads`
+ * (`min(8, max(1, parallelism − 1))`), and no more than a container's CPU limit rounded up; a whole
+ * number 1 to 64 as given; `inline` → 0. Anything else falls back to `auto`, with a warning for the
+ * boot log. More threads than the limit cost time: under `--cpus=1` a cold run took 9.9 s on three
+ * threads and 5.6 s on one (docs/phase-6-plan.md, I5). With a given `parallelism` the machine's own limit is not read.
+ */
+export function readRetirementThreads(
+  env: NodeJS.ProcessEnv = process.env,
+  parallelism?: number,
+  cpuLimit: number | null = parallelism === undefined ? containerCpuLimit() : null,
+): { threads: number; warning: string | null } {
   const raw = env["RETIREMENT_THREADS"]?.trim().toLowerCase() ?? "";
-  const auto = defaultThreads(parallelism);
+  const auto = Math.min(defaultThreads(parallelism ?? availableParallelism()), cpuLimit === null ? MAX_THREADS : Math.max(1, Math.ceil(cpuLimit)));
   if (raw === "" || raw === "auto") return { threads: auto, warning: null };
   if (raw === "inline") return { threads: 0, warning: null };
   if (/^\d+$/.test(raw)) {

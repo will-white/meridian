@@ -122,7 +122,7 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 
 | Setting | Default | What |
 | --- | --- | --- |
-| `RETIREMENT_THREADS` | `auto` | Threads for one run. `auto` is one less than the processors, at most 8. A number from 1 to 64 is used as given; `inline` uses the job's own thread. Results do not depend on it. |
+| `RETIREMENT_THREADS` | `auto` | Threads for one run. `auto` is one less than the processors, at most 8, and no more than a CPU limit set on the container. A number from 1 to 64 is used as given; `inline` uses the job's own thread. Results do not depend on it. |
 | `RETIREMENT_RUN_MAX_MS` | `900000` | A run is stopped after this many milliseconds (15 minutes); at most 1800000. |
 | `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
