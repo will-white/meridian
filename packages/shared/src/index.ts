@@ -30,6 +30,7 @@ export * from "./performance.js";
 export * from "./retirement/index.js";
 export * from "./reports.js";
 export * from "./reportsApi.js";
+export * from "./reportsCsv.js";
 export * from "./csvWrite.js";
 export * from "./ofx.js";
 export * from "./ofxApi.js";
