@@ -505,6 +505,14 @@ describe("b8-web-layout-10: the Investments period picker wraps instead of widen
   });
 });
 
+describe("final check: a select in a card's header narrows instead of widening the page", () => {
+  it("the snapshot picker of an account's Holdings held a phone's page 90 px wide", () => {
+    const styles = topLevel(STYLES);
+    expect(decl(styles, ".card-head select", "max-width")).toBe("100%");
+    expect(decl(styles, ".card-actions > *", "min-width")).toBe("0");
+  });
+});
+
 describe("b8-web-layout-11: the phone header is a compact bar", () => {
   it("the shell's rows are the header and the page (a short page does not stretch the header)", () => {
     const phone = mediaBlock(STYLES, "(max-width: 800px)");

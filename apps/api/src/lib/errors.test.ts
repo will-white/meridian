@@ -60,6 +60,21 @@ describe("database errors behind drizzle-orm's DrizzleQueryError", () => {
     expect(log).not.toContain("Failed query");
   });
 
+  it.each([
+    ["the server is stopped", Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), { code: "ECONNREFUSED" })],
+    ["the connection was cut", Object.assign(new Error("write CONNECTION_CLOSED db:5432"), { code: "CONNECTION_CLOSED" })],
+    ["it is shutting down", pgError("57P01", "terminating connection due to administrator command")],
+    ["it is starting up", pgError("57P03", "the database system is starting up")],
+  ])("answers 503 database_unavailable when the database is away: %s (audit b8, final check)", async (_name, cause) => {
+    for (const error of [wrapped(cause), cause]) {
+      const { res, log } = await appThrowing(error);
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ error: "Meridian's database is not answering right now (it may be restarting).", code: "database_unavailable" });
+      expect(log).toContain(cause.message);
+      expect(log).not.toContain("secret-hash");
+    }
+  });
+
   it("keeps a delete refused by rows that still point at the row a 500, as before", async () => {
     const { res } = await appThrowing(wrapped(pgError("23503", 'update or delete on table "category" violates foreign key constraint "transaction_category_id_category_id_fk" on table "transaction"')));
     expect(res.statusCode).toBe(500);

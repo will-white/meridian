@@ -66,6 +66,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
 .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; gap: 1rem; }
+/* A select is as wide as its longest option: on a phone it narrows instead of holding the page wide. */
+.card-head > *, .card-actions > * { min-width: 0; }
+.card-head select { max-width: 100%; }
 .row { display: flex; gap: 0.5rem; align-items: center; }
 .row.wrap, .filters { flex-wrap: wrap; }
 .row.space { justify-content: space-between; }

@@ -29,6 +29,9 @@ export const NETWORK_CHANGE_MESSAGE = "Can't reach Meridian. Check the connectio
 const GATEWAY_MESSAGE = "Meridian is not answering right now (it may be restarting). The app tries again on its own.";
 const GATEWAY_CHANGE_MESSAGE = "Meridian is not answering right now (it may be restarting). Try again in a moment; what you just did may not have been saved.";
 
+/** `ApiError.code` of the API's own 503 while its database is away: the API is up, and nothing it is asked can be answered. */
+export const DATABASE_CODE = "database_unavailable";
+
 /** The connection dropped, or something between the browser and the API answered in its place. */
 const UNREADABLE_MESSAGE = "The answer from Meridian could not be read.";
 
@@ -42,9 +45,9 @@ export interface ApiOptions {
   read?: boolean;
 }
 
-/** The API did not answer: no connection, or a proxy that could not reach it. */
+/** Nothing can be answered for now: no connection, a proxy that could not reach the API, or an API without its database. */
 export function isUnreachable(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === NETWORK_ERROR_STATUS || error.code === GATEWAY_CODE);
+  return error instanceof ApiError && (error.status === NETWORK_ERROR_STATUS || error.code === GATEWAY_CODE || error.code === DATABASE_CODE);
 }
 
 /** An error that says nothing about the request itself: the API did not answer, or failed (a 5xx, e.g. while its database restarts). */
@@ -82,6 +85,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
       if (data.error) {
         message = data.error;
         code = data.code;
+        if (code === DATABASE_CODE) message += read ? " The app tries again on its own." : " Try again in a moment; what you just did may not have been saved.";
       }
     } catch (error) {
       if (cancelled(error)) throw error;

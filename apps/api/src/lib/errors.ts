@@ -41,6 +41,28 @@ function isUnknownReference(error: unknown): boolean {
   return typeof e === "object" && e !== null && e.name === "PostgresError" && e.code === "23503" && typeof e.message === "string" && e.message.startsWith("insert or update");
 }
 
+/** What postgres.js and Node report when no connection to the database can be made, or one is lost. */
+const CONNECTION_CODES = new Set([
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "CONNECT_TIMEOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+]);
+
+/** The database is away, not the request wrong: it is stopped, restarting (57P01 to 57P03, class 08) or full (53300). */
+function isDatabaseAway(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (CONNECTION_CODES.has(code) || /^(08...|57P0[123]|53300)$/.test(code));
+}
+
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: FastifyError | HttpError | PlanError | Error, request, reply) => {
     if (error instanceof HttpError) {
@@ -73,6 +95,11 @@ export function registerErrorHandler(app: FastifyInstance): void {
     const fastifyError = error as FastifyError;
     if (typeof fastifyError.statusCode === "number" && fastifyError.statusCode < 500) {
       return reply.status(fastifyError.statusCode).send({ error: fastifyError.message, code: fastifyError.code ?? "error" });
+    }
+    if (isDatabaseAway(dbError)) {
+      // 503 and its own code, so the app knows to load the page again once the database is back (web lib/recovery.ts).
+      request.log.error({ err: dbError }, "the database is not answering");
+      return reply.status(503).send({ error: "Meridian's database is not answering right now (it may be restarting).", code: "database_unavailable" });
     }
     request.log.error({ err: dbError }, "unhandled error");
     return reply.status(500).send({ error: "Internal error", code: "internal" });

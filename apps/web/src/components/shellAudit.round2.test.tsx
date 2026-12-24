@@ -111,6 +111,10 @@ describe("b8-web-layout-13, second round: a load that failed is an error, never 
     expect(text(html)).not.toMatch(/Loading/);
   });
 
+  it.each(PAGES)("%s has one <h1> (final check: Settings had two)", (path) => {
+    expect(renderAllFailed(<App />, path).match(/<h1/g)).toHaveLength(1);
+  });
+
   it.each(PAGES)("%s before anything has loaded says it is loading and claims nothing about the data", (path) => {
     const html = render(<App />, client(), path);
     expect(html.match(CLAIMS)?.[0]).toBeUndefined();
@@ -318,6 +322,22 @@ describe("b8-web-layout, second round: the app recovers on its own once the API 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(count("/missing")).toBe(1);
     expect(count("/broken")).toBe(3);
+  });
+
+  it("a page that failed because the API's database was away loads once it is back (final check)", async () => {
+    const away = () => Response.json({ error: "Meridian's database is not answering right now (it may be restarting).", code: "database_unavailable" }, { status: 503 });
+    answers = { "/auth/status": away, "/goals": away };
+    const qc = createQueryClient();
+    qc.setQueryData(AUTH_KEY, OWNER);
+    shell(qc);
+    const page = show(qc, "/goals");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(page.getCurrentResult().error?.message).toBe("Meridian's database is not answering right now (it may be restarting). The app tries again on its own.");
+    const change = await api("/goals", { method: "POST", body: {} }).catch((e: unknown) => e as ApiError);
+    expect((change as ApiError).message).toMatch(/may not have been saved\.$/);
+    answers = { "/auth/status": () => Response.json(OWNER), "/goals": () => Response.json([]) };
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(page.getCurrentResult().data).toEqual([]);
   });
 
   it("nothing is asked while the window is hidden; coming back asks at once", async () => {

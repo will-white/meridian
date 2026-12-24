@@ -27,7 +27,7 @@ export function SecuritySettings() {
   const owner = status.data?.role === "owner";
   return (
     <section className="settings-form security" aria-label="Sign-in and security">
-      <h1 className="security-heading">Sign-in and security</h1>
+      <h2 className="security-heading">Sign-in and security</h2>
       <PasswordCard />
       <AuthenticatorCard />
       <PasskeysCard />
