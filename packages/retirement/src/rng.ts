@@ -201,9 +201,15 @@ const F = [
   7.86869131145613259100e-4, 1.84631831751005468180e-5, 1.42151175831644588870e-7, 2.04426310338993978564e-15,
 ] as const;
 
-/** A degree-7 polynomial by Horner from the highest coefficient: v = c[7]; v = v·r + c[i] for i = 6 … 0, written out. */
+/**
+ * A degree-7 polynomial by Horner from the highest coefficient: v = c[7]; v = v·r + c[i] for
+ * i = 6 … 0. A loop, because V8 inlines a function this small everywhere: written out it is called
+ * from the tails, and its result is boxed there.
+ */
 function poly7(c: readonly number[], r: number): number {
-  return ((((((c[7]! * r + c[6]!) * r + c[5]!) * r + c[4]!) * r + c[3]!) * r + c[2]!) * r + c[1]!) * r + c[0]!;
+  let v = c[7]!;
+  for (let i = 6; i >= 0; i--) v = v * r + c[i]!;
+  return v;
 }
 
 /**

@@ -232,17 +232,16 @@ const CLIFF_NEAR = 0.01;
  * The largest amount below the next income step in `[p.lo, p.hi]` into `p.xc` with its net in
  * `p.hxc`, and `p.lo`'s rooms moved there; the steps it reaches are no longer ahead (module
  * comment). Income is continuous and piecewise linear in the amount, and so is the smallest room, so
- * false position closes in quickly. False when `p.lo` has no step ahead below `p.hi`.
+ * false position closes in quickly. The caller has left the smallest room at `p.hi`, below 0, in
+ * `p.room` (`stepAhead`).
  */
-function findStep(p: WithdrawalPlanner): boolean {
+function findStep(p: WithdrawalPlanner): void {
   let a = p.lo;
   let ha = p.hlo;
   let b = p.hi;
-  smallestRoom(p, p.roomsHi);
   const above = p.room;
   smallestRoom(p, p.roomsLo);
   let room = p.room;
-  if (above >= 0) return false;
   let ra = room - CLIFF_AIM;
   let rb = above - CLIFF_AIM;
   let side = 0;
@@ -278,7 +277,16 @@ function findStep(p: WithdrawalPlanner): boolean {
   for (let j = 0; j < STEPS; j++) p.ahead[j] = p.ahead[j] === 1 && p.roomsLo[j]! > reached ? 1 : 0;
   p.xc = a;
   p.hxc = ha;
-  return true;
+}
+
+/**
+ * Whether a step lies between `p.lo` and `p.hi`; the smallest room at `p.hi` into `p.room`. Asked
+ * here and not at the start of `findStep`: most years have none, and a function that mostly returns
+ * at its first lines stays unoptimized for most of a run, where every double it stores is boxed.
+ */
+function stepAhead(p: WithdrawalPlanner): boolean {
+  smallestRoom(p, p.roomsHi);
+  return p.room < 0;
 }
 
 /** The most evaluations spent on finding an income above the poverty line. */
@@ -348,7 +356,8 @@ function fundAbove(p: WithdrawalPlanner): void {
     roomsToLo(p);
     p.ahead[POVERTY] = 1;
   }
-  while (findStep(p)) {
+  while (stepAhead(p)) {
+    findStep(p);
     if (p.hxc >= -CASH_TOL) {
       p.x = p.xc;
       if (p.hxc <= CASH_TOL) return;
