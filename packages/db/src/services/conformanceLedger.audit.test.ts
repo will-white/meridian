@@ -4,7 +4,8 @@ import { isoDateToUtcMs, mapCsvRows, type CsvMappingInput, type IsoDate, type Ma
 import { account, category, connection, importLog, payee, rule, transaction, transactionAlias } from "../schema/index.js";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { PlanError } from "./audit.js";
-import { csvDuplicateIds, importCsvRows, undoCsvImport } from "./csvImport.js";
+import { csvDuplicateIds, importCsvRows } from "./csvImport.js";
+import { undoImport } from "./importUndo.js";
 import { ingestTransactions, type IncomingTransaction } from "./ingest.js";
 import { loadRules, runRules } from "./rules.js";
 import { applyAccountSet } from "./sync.js";
@@ -183,7 +184,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 1 conformance (audit a10-conformance-
       expect(await importCsvRows(t.db, { accountId: acct, rows: await mapped(lines, WITH_ID) })).toMatchObject({ created: 2 });
       const [log] = await t.db.insert(importLog).values({ kind: "csv" }).returning({ id: importLog.id });
       expect(await importCsvRows(t.db, { accountId: acct, rows: await mapped(lines), importLogId: log!.id })).toMatchObject({ created: 0, duplicates: 2 });
-      expect(await undoCsvImport(t.db, log!.id, { userId: null, batchId: "00000000-0000-4000-8000-00000000a10a" })).toEqual({ removed: 0, forgotten: 2 });
+      expect(await undoImport(t.db, log!.id, { userId: null, batchId: "00000000-0000-4000-8000-00000000a10a" })).toEqual({ removed: 0, forgotten: 2, positionsRestored: false, balanceRestored: false });
       expect(await rowsOf(acct)).toHaveLength(2);
     });
   });
@@ -270,7 +271,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 1 conformance (audit a10-conformance-
       expect(await importCsvRows(t.db, { accountId: acct, rows: await mapped([["2026-10-09", "NETFLIX.COM", "-15.49"]]), importLogId: log!.id })).toMatchObject({ created: 1 });
       await t.db.delete(connection).where(eq(connection.id, profile!.id));
       expect((await rowsOf(acct))[0]!.importLogId).toBe(log!.id);
-      expect(await undoCsvImport(t.db, log!.id, { userId: null, batchId: "00000000-0000-4000-8000-00000000a10a" })).toEqual({ removed: 1, forgotten: 0 });
+      expect(await undoImport(t.db, log!.id, { userId: null, batchId: "00000000-0000-4000-8000-00000000a10a" })).toEqual({ removed: 1, forgotten: 0, positionsRestored: false, balanceRestored: false });
       expect(await t.db.select().from(importLog).where(and(eq(importLog.id, log!.id), isNull(importLog.connectionId)))).toHaveLength(1);
     });
   });
