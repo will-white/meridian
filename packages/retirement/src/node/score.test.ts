@@ -6,6 +6,7 @@ import { prepare } from "../prepare.js";
 import type { PathScores } from "../score.js";
 import { simulatePathDetail, simulateRun } from "../simulate.js";
 import { PATH_FLAG } from "../state.js";
+import { CH, CH_REC } from "../tax/charges/index.js";
 import { SO } from "../tax/layout.js";
 import { withEngineData } from "../testing/engineData.js";
 import { account, buildSimInput, cashAccount } from "../testing/index.js";
@@ -84,6 +85,33 @@ describe("the scores against a whole run and a path's detail", () => {
     expect(reports.map((r) => [r.donePaths, r.totalPaths])).toEqual([[250, 500], [500, 500]]);
     expect(s.success.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(before.successPaths);
     expect((await p.run(input)).summary.digest).toBe(before.summary.digest);
+  }, 60_000);
+
+  it("charges and IRMAA are the sums of the path's own years in today's dollars (step A3)", async () => {
+    // Incomes high enough for surcharges: twelve times the pension.
+    const base = fixture(20);
+    const input: SimInput = {
+      ...base,
+      incomes: base.incomes.map((i) => (i.kind === "pension" ? { ...i, annualCents: String(BigInt(i.annualCents) * 12n) } : i)),
+      settings: { ...base.settings, charges: { ...base.settings.charges, irmaa: true, stateTax: true } },
+    };
+    const run = prepare(input);
+    const s = await pool(0).score(input, { from: 0, to: 20 });
+    for (let k = 0; k < 20; k++) {
+      const detail = simulatePathDetail(run, k);
+      let total = 0;
+      let irmaa = 0;
+      for (let t = 0; t < detail.rows; t++) {
+        const c = (slot: number) => detail.charges[t * CH_REC + slot]!;
+        const c0 = yr(detail, t, YR.CPI_START);
+        total += yr(detail, t, YR.OTHER_CHARGES) / c0;
+        irmaa += (c(CH.IRMAA_B_0) + c(CH.IRMAA_B_1) + c(CH.IRMAA_D_0) + c(CH.IRMAA_D_1)) / c0;
+      }
+      expect(s.charges[k]).toBeCloseTo(total, 4);
+      expect(s.irmaa[k]).toBeCloseTo(irmaa, 6);
+    }
+    expect(Math.max(...s.irmaa)).toBeGreaterThan(0);
+    expect(Math.min(...s.charges)).toBeGreaterThan(0);
   }, 60_000);
 
   it("Social Security, conversions and conversion years are the sums of the path's own years", async () => {

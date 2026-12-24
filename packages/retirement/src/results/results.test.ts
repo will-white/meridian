@@ -5,6 +5,7 @@ import { withEngineData } from "../testing/engineData.js";
 import { describe, expect, it } from "vitest";
 import { type EngineResult, aggregate } from "../aggregate.js";
 import { TAX_FUNCTIONS } from "../hooks.js";
+import { YR, YR_REC } from "../loop.js";
 import { W, ZERO_YIELDS } from "../loopTestKit.js";
 import { type PreparedRun, prepare } from "../prepare.js";
 import { simulatePathDetail, simulateRun } from "../simulate.js";
@@ -352,7 +353,8 @@ describe("the inputs fixture: accumulation, transition and retirement rows (C15,
   // Alex retires June 2035 (drawdown from 2035), Sam September 2039; plan from October 2026 (f = 3/12).
   const input: SimInput = { ...fixtureSimInput(), settings: { ...fixtureSimInput().settings, paths: 200 } };
   const run = prepare(input);
-  const table = toYearTable(simulatePathDetail(run, 0), run);
+  const detail = simulatePathDetail(run, 0);
+  const table = toYearTable(detail, run);
   const row = (year: number) => table.rows.find((r) => r.year === year)!;
 
   it("phases by year: accumulation to 2034, transition 2035 to 2038, retirement from 2039", () => {
@@ -388,11 +390,16 @@ describe("the inputs fixture: accumulation, transition and retirement rows (C15,
     const pre = r.preStart!;
     expect(BigInt(pre.takeHome) > 0n).toBe(true);
     expect(BigInt(pre.tax) > 0n).toBe(true);
-    // income + withdrawals = (tax − pre-start tax) + payroll + employee contributions + funded +
-    // surplus + pre-start take-home; each cell is rounded once, so within a few cents.
+    // income + withdrawals = (tax − pre-start tax) + payroll + (charges − pre-start charges) +
+    // employee contributions + funded + surplus + pre-start take-home; each cell is rounded once, so
+    // within a few cents. The fixture charges Colorado's income tax; the charges are the path
+    // detail's until the table carries them (step A7).
+    const y = (slot: number) => detail.year[(2035 - 2026) * YR_REC + slot]!;
+    const charges = BigInt(Math.round((y(YR.OTHER_CHARGES) - y(YR.CHARGES_BASELINE)) * 100));
+    expect(charges > 0n).toBe(true);
     const sources = BigInt(r.income.total) + BigInt(r.withdrawals.total);
     const uses =
-      BigInt(r.tax.totalFederalCents) - BigInt(pre.tax) + BigInt(r.tax.payrollTaxCents) + BigInt(r.contributions.employee) + BigInt(r.spending.funded) + BigInt(r.surplusSaved) + BigInt(pre.takeHome);
+      BigInt(r.tax.totalFederalCents) - BigInt(pre.tax) + BigInt(r.tax.payrollTaxCents) + BigInt(r.contributions.employee) + BigInt(r.spending.funded) + BigInt(r.surplusSaved) + BigInt(pre.takeHome) + charges;
     expect(sources - uses <= 5n && uses - sources <= 5n, `${sources} against ${uses}`).toBe(true);
     for (const other of table.rows) if (other.year !== 2035) expect(other.preStart, `${other.year}`).toBeUndefined();
     // In today's dollars too (deflateYearRow carries the block).

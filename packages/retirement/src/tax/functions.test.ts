@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runsInOwnFile } from "../testIsolation.js";
+import { chargesInto, fillChargeTables, irmaaYearFrom, marketplaceYearInto } from "./charges/index.js";
 import { fillPathTables } from "./compile.js";
 import { contributionLimitsFrom } from "./contributionLimits.js";
 import { federalTaxInto } from "./federalTax.js";
@@ -22,7 +23,7 @@ import { pathTables, taxInput } from "./testKit.js";
 // zero-GC work of engine-and-returns §3.15 the rest, functions.ts).
 
 describe("TAX_FUNCTIONS (seams §2.5)", () => {
-  it("holds the real functions the seams name in their record forms, plus rothFreeAmount (C34) and taxableYieldsInto (C17, C18)", () => {
+  it("holds the real functions the seams name in their record forms, plus rothFreeAmount (C34), taxableYieldsInto (C17, C18) and the four of the charges (charges.md §3)", () => {
     expect(TAX_FUNCTIONS).toEqual({
       fillPathTables,
       federalTaxInto,
@@ -35,6 +36,10 @@ describe("TAX_FUNCTIONS (seams §2.5)", () => {
       employeePayrollTaxInto: employeePayrollTaxFrom,
       contributionLimitsInto: contributionLimitsFrom,
       taxableYieldsInto: taxableYieldsFrom,
+      fillChargeTables,
+      irmaaYearInto: irmaaYearFrom,
+      marketplaceYearInto,
+      chargesInto,
     });
     for (const [name, fn] of Object.entries(TAX_FUNCTIONS)) expect(typeof fn, name).toBe("function");
     expect(Object.isFrozen(TAX_FUNCTIONS)).toBe(true);

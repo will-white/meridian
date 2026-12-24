@@ -25,6 +25,7 @@ import {
 import { type Assessment, type AssessFn, type EngineHooks, type TaxFunctions, type YearView, TAX_FUNCTIONS, createAssessment } from "./hooks.js";
 import { CL_REC, HW, HW_REC, PROG_REC, PT_REC, RB_REC, RW_REC, SO_REC, SS_REC, TAX_IN, TAX_OUT, TAX_REC, TYI_REC, TY_REC, WN_REC } from "./tax/layout.js";
 import { IY_REC } from "./flows.js";
+import { CH_REC, CI_REC, CT_REC } from "./tax/charges/index.js";
 import { CARRY, CARRY_REC, PP_COLUMNS, PP_REC, createAssessFn } from "./assess.js";
 
 export { CARRY, CARRY_REC } from "./assess.js";
@@ -51,8 +52,12 @@ export const PATH_SCALAR = {
   SOCIAL_SECURITY_REAL: 6,
   /** Converted to Roth. */
   CONVERTED_REAL: 7,
+  /** The charges beside the federal tax (charges.md §10.2): IRMAA surcharges, the marketplace premium less its credit, state income tax. */
+  IRMAA_REAL: 8,
+  ACA_NET_REAL: 9,
+  STATE_TAX_REAL: 10,
 } as const;
-export const PATH_SCALAR_REC = 8;
+export const PATH_SCALAR_REC = 11;
 
 /** The mutable implementation of `YearView` the loop writes. */
 export type MutableYearView = { -readonly [K in keyof YearView]: YearView[K] };
@@ -96,6 +101,8 @@ export interface PathState {
   /** The path's indexed tax table (`years × 2 × TAX_REC`) and program table (`years × PROG_REC`). */
   readonly taxTable: Float64Array;
   readonly progTable: Float64Array;
+  /** The path's indexed charge table (`years × CT_REC`). */
+  readonly chargeTable: Float64Array;
   readonly carry: Float64Array;
   /** The spending strategy's state, zeroed per path. */
   readonly strategy: Float64Array;
@@ -200,6 +207,12 @@ export interface PathState {
   readonly preTaxIn: Float64Array;
   readonly preTaxOut: Float64Array;
 
+  /** The year's charge inputs (`CI`), those of its months before `spending.startMonth` in the first drawdown year, and those months' per-person amounts (`PP`) and charges (`CH`). */
+  readonly chargeIn: Float64Array;
+  readonly preChargeIn: Float64Array;
+  readonly prePp: Float64Array;
+  readonly preCharges: Float64Array;
+
   // Per year, the tax input assembly (assess.ts).
   /** Per-person scratch (seams F1): `PP_REC` slots for person 0, person 1 and the household, summed into the `TI` slots. */
   readonly ppFixed: Float64Array;
@@ -247,7 +260,7 @@ export interface PathState {
   /**
    * Accumulation years: the tax and other charges with no RMD and no withdrawal (wages pay them).
    * The first drawdown year with months before `spending.startMonth`: the tax on those months'
-   * income alone (they pay it, engine-01); 0 in other drawdown years.
+   * income alone, and those months' charges (they pay them, engine-01); 0 in other drawdown years.
    */
   taxBaseline: number;
   otherBaseline: number;
@@ -259,6 +272,11 @@ export interface PathState {
   preStartCash: number;
   /** The first drawdown year: the federal tax on the income of its months before `spending.startMonth` alone; 0 otherwise. */
   preStartTax: number;
+  /** The first drawdown year: the charges beside the federal tax of those months; 0 otherwise. */
+  preStartCharges: number;
+  /** The year's IRMAA surcharges, everyone's, and the look-back income (`CARRY.MAGI_2`) that set them. */
+  irmaaTotal: number;
+  irmaaMagi: number;
   /** Hook calls of `assess` this year. */
   calls: number;
   /** Start balances (sum) and the stock share of the year's targets weighted by them (C40). */
@@ -299,6 +317,9 @@ export interface PathState {
   spendReal: number;
   socialSecurityReal: number;
   convertedReal: number;
+  irmaaReal: number;
+  acaNetReal: number;
+  stateTaxReal: number;
   /** Years with a conversion, and those of them whose conversion tax came from pre-tax money (loop.ts `noteConversion`). */
   convertingYears: number;
   taxFromPreTaxYears: number;
@@ -351,6 +372,7 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.so = new Float64Array(SO_REC);
   this.taxTable = new Float64Array(Y * 2 * TAX_REC);
   this.progTable = new Float64Array(Y * PROG_REC);
+  this.chargeTable = new Float64Array(Y * CT_REC);
   this.carry = new Float64Array(CARRY_REC);
   this.carryStart = new Float64Array(CARRY_REC);
   this.strategy = new Float64Array(STRATEGY_STATE_LENGTH);
@@ -414,6 +436,10 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.prePayroll = new Float64Array(PT_REC);
   this.preTaxIn = new Float64Array(TAX_IN);
   this.preTaxOut = new Float64Array(TAX_OUT);
+  this.chargeIn = new Float64Array(CI_REC);
+  this.preChargeIn = new Float64Array(CI_REC);
+  this.prePp = new Float64Array(PP_COLUMNS * PP_REC);
+  this.preCharges = new Float64Array(CH_REC);
   this.ppFixed = new Float64Array(PP_COLUMNS * PP_REC);
   this.pp = new Float64Array(PP_COLUMNS * PP_REC);
   this.taxIn = new Float64Array(TAX_IN);
@@ -452,6 +478,9 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.otherBaseline = 0;
   this.preStartCash = 0;
   this.preStartTax = 0;
+  this.preStartCharges = 0;
+  this.irmaaTotal = 0;
+  this.irmaaMagi = 0;
   this.calls = 0;
   this.portfolio = 0;
   this.stockShare = 0;
@@ -482,6 +511,9 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.spendReal = 0;
   this.socialSecurityReal = 0;
   this.convertedReal = 0;
+  this.irmaaReal = 0;
+  this.acaNetReal = 0;
+  this.stateTaxReal = 0;
   this.convertingYears = 0;
   this.taxFromPreTaxYears = 0;
   this.conversionsSkipped = 0;
@@ -496,8 +528,9 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
 /** The state's money and fraction scalars, which get their double form when the state is made (doubleFields.ts). */
 const STATE_DOUBLES = [
   "f", "billRef", "need", "cashIncome", "employeeTotal", "employerTotal", "contributionExcess", "payrollTotal", "rmdTotal", "convTotal",
-  "qualifiedMedical", "taxBaseline", "otherBaseline", "preStartCash", "preStartTax", "portfolio", "stockShare", "ssTotal", "availableTotal",
+  "qualifiedMedical", "taxBaseline", "otherBaseline", "preStartCash", "preStartTax", "preStartCharges", "irmaaTotal", "irmaaMagi", "portfolio", "stockShare", "ssTotal", "availableTotal",
   "withdrawn", "afterTotal", "endTotal", "endDeferred", "interestIn", "interestOut", "endNominal", "endReal", "shortfallReal", "taxesReal", "payrollReal", "spendReal", "socialSecurityReal", "convertedReal",
+  "irmaaReal", "acaNetReal", "stateTaxReal",
 ] as const satisfies readonly NumberKey<PathStateFields>[];
 
 /** The view's money and fraction scalars (doubleFields.ts). */
@@ -569,6 +602,10 @@ export function createPathState(run: PreparedRun, hooks: EngineHooks, tax: TaxFu
   ps.assess = createAssessFn(ps);
   for (let i = 0; i < P; i++) seedRothFrom(ps.rothStart, i * RB_REC, run.rothBasis0, i, run.rothFunded[i] === 1, run.startYear);
   ps.carryStart[CARRY.LOSS] = run.lossCarryIn;
+  ps.carryStart[CARRY.MAGI_1] = run.charges.priorMagi[0]!;
+  ps.carryStart[CARRY.MAGI_2] = run.charges.priorMagi[1]!;
+  ps.carryStart[CARRY.STATUS_1] = run.charges.priorStatus[0]!;
+  ps.carryStart[CARRY.STATUS_2] = run.charges.priorStatus[1]!;
   // The penalty fractions and shares by person and plan year (tax-rmd-ss §3.7.1, seams C33).
   const hw = new Float64Array(HW_REC);
   const oneDollar = Float64Array.of(1);

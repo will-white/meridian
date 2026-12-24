@@ -26,6 +26,7 @@
  * and tests, and give the same numbers.
  */
 
+import { chargesInto, fillChargeTables, irmaaYearFrom, marketplaceYearInto } from "./charges/index.js";
 import { fillPathTables } from "./compile.js";
 import { contributionLimitsFrom } from "./contributionLimits.js";
 import { federalTaxInto } from "./federalTax.js";
@@ -59,6 +60,14 @@ export interface TaxFunctions {
   readonly contributionLimitsInto: typeof contributionLimitsFrom;
   /** A taxable account's dividends, interest and gain distributions into a `TY` record (taxDrag.ts; seams C17, C18). */
   readonly taxableYieldsInto: typeof taxableYieldsFrom;
+  /** Once per path, after `fillPathTables`: the indexed IRMAA, poverty and premium figures (charges/compile.ts). */
+  readonly fillChargeTables: typeof fillChargeTables;
+  /** The year's IRMAA tier and surcharges by person into a `CI` record, from the carried MAGI and status (charges/irmaa.ts). */
+  readonly irmaaYearInto: typeof irmaaYearFrom;
+  /** The year's marketplace prices a month into a `CI` record (charges/aca.ts). */
+  readonly marketplaceYearInto: typeof marketplaceYearInto;
+  /** IRMAA, the net marketplace premium and state tax of one assessment into a `CH` record (charges/charges.ts). */
+  readonly chargesInto: typeof chargesInto;
 }
 
 /** The real functions. */
@@ -74,4 +83,8 @@ export const TAX_FUNCTIONS: TaxFunctions = Object.freeze({
   employeePayrollTaxInto: employeePayrollTaxFrom,
   contributionLimitsInto: contributionLimitsFrom,
   taxableYieldsInto: taxableYieldsFrom,
+  fillChargeTables,
+  irmaaYearInto: irmaaYearFrom,
+  marketplaceYearInto,
+  chargesInto,
 });

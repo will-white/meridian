@@ -81,6 +81,9 @@ function recordScore(out: PathScores, i: number, ps: PathState): void {
   out.deferred[i] = deferred;
   out.spend[i] = sc[PATH_SCALAR.SPEND_REAL]!;
   out.federalTax[i] = sc[PATH_SCALAR.TAXES_REAL]!;
+  const irmaa = sc[PATH_SCALAR.IRMAA_REAL]!;
+  out.irmaa[i] = irmaa;
+  out.charges[i] = irmaa + sc[PATH_SCALAR.ACA_NET_REAL]! + sc[PATH_SCALAR.STATE_TAX_REAL]!;
   out.socialSecurity[i] = sc[PATH_SCALAR.SOCIAL_SECURITY_REAL]!;
   out.convertedReal[i] = sc[PATH_SCALAR.CONVERTED_REAL]!;
   out.convertingYears[i] = ps.convertingYears;

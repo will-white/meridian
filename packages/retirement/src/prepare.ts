@@ -57,6 +57,7 @@ import { BILLS, BONDS, SIM_ASSET_COUNT, STOCKS, type ReturnModel, compileReturnM
 import { type CompiledMortality, compileMortality } from "./mortality.js";
 import { type RngKey, seedKey } from "./rng.js";
 import { type StrategyTables, prepareStrategies } from "./strategies/prepare.js";
+import { type ChargePlan, compileCharges } from "./chargeYear.js";
 import { type CompiledTaxLaw, type CompileWarning, type FillOptions, compileTaxLaw } from "./tax/compile.js";
 import { birthMonthIndex, isEmployerPlan } from "./tax/penalties.js";
 import { type RmdTables, defaultRmdTables, rmdStartAge } from "./tax/rmd.js";
@@ -152,6 +153,8 @@ export interface PreparedRun {
   readonly taxData: TaxData;
   readonly law: CompiledTaxLaw;
   readonly fillOptions: FillOptions;
+  /** IRMAA, the marketplace and state tax (charges.md): the compiled law, the months they apply and the returns before the plan. */
+  readonly charges: ChargePlan;
   readonly includePayrollTax: boolean;
   /** `TaxSettings.capLossCarryInCents` in dollars: the loss carried into year 0. */
   readonly lossCarryIn: number;
@@ -475,6 +478,7 @@ export function prepare(input: SimInput): PreparedRun {
       ssAdjustment: adj === undefined ? undefined : { fromYear: adj.fromYear, factor: adj.factorBp / BP },
     }),
   );
+  const charges = taxCompile(() => compileCharges(input, clock, incomes.preStart));
   const classDrag = taxCompile(() => compileTaxDrag(taxData, settings.tax.taxDrag));
   const accountDrag = compileAccountTaxDrag(classDrag, classWeights, assetMap, Y, A);
   const ssPeople = ssPersonInputs(input);
@@ -556,6 +560,7 @@ export function prepare(input: SimInput): PreparedRun {
     taxData,
     law,
     fillOptions: { chainedCpiWedge: settings.tax.chainedCpiWedgeBp / BP, realWageGrowth: settings.tax.realWageGrowthBp / BP },
+    charges,
     includePayrollTax: settings.tax.includePayrollTax,
     lossCarryIn: centsToDollars(settings.tax.capLossCarryInCents),
     classDrag,

@@ -10,6 +10,7 @@
  * | 0 | ages, alive, retired, filing status, phase; `rothRollYear` from year 1; the early fractions |
  * | 1 | income streams by month window (`incomeYearInto`); `socialSecurityYear` gives the period's benefits, not scaled again (C21) |
  * | 2 | contributions (`contributionsYearInto`), capped by the tax area's limits (C26); payroll tax on gross wages (C27) |
+ * | 2a | the year's charge inputs (`yearCharges`): months on Medicare and with marketplace cover, premiums, and IRMAA from the income of two years before |
  * | 3 | `decideSpending` fills the `SpendDecision`; `fillNeeds` |
  * | 3b | the RMD of each pre-tax account (C36); scheduled conversions pro rata to `value − rmd` (C39); `available`; the penalty shares and `rothFree` for the view (C33, C34) |
  * | 4, 5 | `planWithdrawals(view, decision, assess, w)`; the loop's own record call of `assess` |
@@ -34,12 +35,14 @@
 import { CASH_TOL } from "./constants.js";
 import { periodMonths, periodStart } from "./clock.js";
 import { EngineInvariantError } from "./errors.js";
-import { CONTRIB, IY, IY_REC, LIMIT, contributionsPreStartInto, contributionsYearInto, conversionsYearInto, incomePreStartInto, incomeYearInto } from "./flows.js";
+import { CONTRIB, INCOME, IY, IY_REC, LIMIT, contributionsPreStartInto, contributionsYearInto, conversionsYearInto, incomePreStartInto, incomeYearInto } from "./flows.js";
 import { BILLS, BONDS, STOCKS } from "./models/index.js";
 import { type PreparedRun, TREATMENT } from "./prepare.js";
-import { CARRY, assessInto, prepareAssessYear } from "./assess.js";
+import { CARRY, PP, PP_COLUMNS, PP_HOUSEHOLD, PP_REC, assessInto, prepareAssessYear } from "./assess.js";
+import { CM_REC, chargeYearInto } from "./chargeYear.js";
 import { PATH_FLAG, PATH_SCALAR, type PathState } from "./state.js";
 import { fillNeedsFor, settleSpendingFor } from "./strategies/index.js";
+import { CH, CH_REC, CI, CI_REC, chargeOffset } from "./tax/charges/index.js";
 import { hsaMonthsBefore65 } from "./tax/contributionLimits.js";
 import { CL, PT, PT_REC, RB_REC, RW, SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TR, TY, TY_REC, WN, progOffset, taxOffset } from "./tax/layout.js";
 import { addRothContributionFrom, addRothConversionFrom, mergeRothAtDeath, rothRollYear } from "./tax/rothBasis.js";
@@ -80,7 +83,7 @@ export const YR = {
   RMD_TOTAL: 11,
   WITHDRAWAL_TOTAL: 12,
   CONVERSIONS: 13,
-  /** The record call: `TO.TOTAL`, other charges (0), `net`. */
+  /** The record call: `TO.TOTAL`, the charges beside it (`CH.TOTAL`), `net`. */
   TAX: 14,
   OTHER_CHARGES: 15,
   NET: 16,
@@ -93,17 +96,22 @@ export const YR = {
   END_TOTAL: 22,
   END_TOTAL_REAL: 23,
   STOCK_SHARE: 24,
-  /** The baseline's tax: an accumulation year's (no RMD, no withdrawal), or in the first drawdown year that of its months before `spending.startMonth`; 0 in other drawdown years. */
+  /** The baseline's federal tax: an accumulation year's (no RMD, no withdrawal), or in the first drawdown year that of its months before `spending.startMonth`; 0 in other drawdown years. */
   TAX_BASELINE: 25,
   /**
    * The first drawdown year: the take-home of its months before `spending.startMonth` (their
    * stream income and benefits less their employee contributions and payroll tax), kept out of
    * the year's net; 0 otherwise. The drawdown cash identity is income + RMD + withdrawals = funded
-   * + (tax − TAX_BASELINE) + other charges + employee + payroll + surplus + PRE_START_CASH.
+   * + (tax − TAX_BASELINE) + (other charges − CHARGES_BASELINE) + employee + payroll + surplus
+   * + PRE_START_CASH.
    */
   PRE_START_CASH: 26,
+  /** The baseline's other charges, as `TAX_BASELINE` for the federal tax. */
+  CHARGES_BASELINE: 27,
+  /** The annual income two years back that set the year's IRMAA tier (`CARRY.MAGI_2`; 0 when unknown). */
+  IRMAA_MAGI: 28,
 } as const;
-export const YR_REC = 27;
+export const YR_REC = 29;
 
 /** Bits of `YR.FLAGS`. */
 export const YEAR_FLAG = {
@@ -111,7 +119,7 @@ export const YEAR_FLAG = {
   FAILED: 1,
   BELOW_PLAN: 2,
   NOT_CONVERGED: 4,
-  /** The year's tax exceeded all the cash there was: the unpaid part is dropped (engine-and-returns §3.11). */
+  /** The year's tax and charges exceeded all the cash there was: the unpaid part is dropped (engine-and-returns §3.11). */
   UNPAID_TAX: 8,
 } as const;
 
@@ -180,6 +188,11 @@ export interface PathDetail {
   readonly spending: Float64Array;
   readonly taxIn: Float64Array;
   readonly taxOut: Float64Array;
+  /** The year's charge inputs (`CI`) and the record call's charges (`CH`). */
+  readonly chargeIn: Float64Array;
+  readonly charges: Float64Array;
+  /** The charges (`CH`) of the first drawdown year's months before `spending.startMonth`; zeros when there are none. */
+  readonly preCharges: Float64Array;
   readonly account: Float64Array;
   /** The record call's taxable yields per account (`TY`). */
   readonly yields: Float64Array;
@@ -213,6 +226,9 @@ export function createPathDetail(run: PreparedRun): PathDetail {
     spending: new Float64Array(Y * SP_REC),
     taxIn: new Float64Array(Y * TAX_IN),
     taxOut: new Float64Array(Y * TAX_OUT),
+    chargeIn: new Float64Array(Y * CI_REC),
+    charges: new Float64Array(Y * CH_REC),
+    preCharges: new Float64Array(CH_REC),
     account: new Float64Array(Y * A * AC_REC),
     yields: new Float64Array(Y * A * TY_REC),
     afterTrades: new Float64Array(Y * A * 3),
@@ -248,6 +264,7 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   cpi.fill(Number.NaN);
   cpi[0] = 1;
   tax.fillPathTables(run.law, market.inflationFull, run.fillOptions, ps.taxTable, ps.progTable);
+  tax.fillChargeTables(run.charges.law, market.priceFactor, ps.progTable, ps.chargeTable);
   // Whole-array copies of states made once per thread (state.ts): this runs once per path, mostly
   // unoptimized, where every double moved one at a time is boxed.
   resetSsState(run.ssPlan, ps.ss);
@@ -267,6 +284,9 @@ export function simulatePath(ps: PathState, pathIndex: number, detail: PathDetai
   ps.spendReal = 0;
   ps.socialSecurityReal = 0;
   ps.convertedReal = 0;
+  ps.irmaaReal = 0;
+  ps.acaNetReal = 0;
+  ps.stateTaxReal = 0;
   ps.convertingYears = 0;
   ps.taxFromPreTaxYears = 0;
   ps.conversionsSkipped = 0;
@@ -306,6 +326,7 @@ function runYear(ps: PathState, t: number, detail: PathDetail | null): void {
   beginYear(ps, t);
   yearIncome(ps, t);
   yearContributions(ps, t);
+  yearCharges(ps, t);
   preStartYear(ps, t);
   yearSpending(ps, t);
   forcedFlows(ps, t);
@@ -410,12 +431,32 @@ function yearContributions(ps: PathState, t: number): void {
 }
 
 /**
+ * Step 2a: the year's charge inputs (charges.md §2.1), none of which depends on the withdrawal:
+ * months on Medicare and with marketplace cover, the family and the premiums, and the IRMAA
+ * surcharges from the income and filing status of two years before.
+ */
+function yearCharges(ps: PathState, t: number): void {
+  const run = ps.run;
+  const plan = run.charges;
+  const ci = ps.chargeIn;
+  const off = chargeOffset(t);
+  chargeYearInto(plan.months, t * CM_REC, plan.otherMembers, run.personCount, ps.alive, ps.age, ps.status, ci);
+  ci[CI.FRACTION] = ps.f;
+  ps.tax.irmaaYearInto(ps.chargeTable, off, ps.carry, ci);
+  ps.tax.marketplaceYearInto(plan.law, ps.chargeTable, off, ci);
+  ps.irmaaTotal = ci[CI.IRMAA_B_0]! + ci[CI.IRMAA_B_1]! + ci[CI.IRMAA_D_0]! + ci[CI.IRMAA_D_1]!;
+  ps.irmaaMagi = ps.carry[CARRY.MAGI_2]!;
+}
+
+/**
  * Step 2b (the Stage A review's engine-01): in the first drawdown year with months before
  * `spending.startMonth`, those months are accumulation months (plan decision 7, seams C52): their
  * stream income and Social Security (a period of their own on the state as the year started),
  * their contributions (at the year's cap scales) and payroll tax on their wages give the take-home
  * `preStartCash`, and the federal tax on their income alone (`preStartTax`, the year's baseline)
- * is theirs. Both stay out of the year's net (assess.ts). 0 in every other year.
+ * is theirs, and so are the charges of those months (`preStartCharges`: their own months on
+ * Medicare and with marketplace cover, state tax on that income). All stay out of the year's net
+ * (assess.ts). 0 in every other year.
  */
 function preStartYear(ps: PathState, t: number): void {
   const run = ps.run;
@@ -471,10 +512,34 @@ function preStartYear(ps: PathState, t: number): void {
     x[TI.YEAR_FRACTION] = ps.f;
     tax.federalTaxInto(ps.taxTable, taxOffset(t, ps.status), x, ps.preTaxOut);
     ps.preStartTax = ps.preTaxOut[TO.TOTAL]!;
+    // Their charges: the per-person amounts the state tax reads, then the months' own inputs.
+    const pp = ps.prePp;
+    for (let k = 0; k < PP_COLUMNS * PP_REC; k++) pp[k] = 0;
+    pp[PP.WAGES] = wages0 > 0 ? wages0 : 0;
+    pp[PP_REC + PP.WAGES] = wages1 > 0 ? wages1 : 0;
+    pp[PP.SS_GROSS] = so[SO.BENEFIT]!;
+    pp[PP_REC + PP.SS_GROSS] = so[SO.BENEFIT + 1]!;
+    for (let s = 0; s < inc.count; s++) {
+      const amount = ps.preAmounts[s]!;
+      if (amount === 0 || inc.kind[s] !== INCOME.PENSION) continue;
+      const owner = inc.person[s]!;
+      const column = owner < 0 ? PP_HOUSEHOLD : ps.alive[owner] === 1 ? owner : 1 - owner;
+      pp[column * PP_REC + PP.PENSION] = pp[column * PP_REC + PP.PENSION]! + amount * inc.taxableShare[s]!;
+    }
+    const plan = run.charges;
+    const ci = ps.preChargeIn;
+    const off = chargeOffset(t);
+    chargeYearInto(plan.preMonths, 0, plan.otherMembers, run.personCount, ps.alive, ps.age, ps.status, ci);
+    ci[CI.FRACTION] = ps.f;
+    tax.irmaaYearInto(ps.chargeTable, off, ps.carry, ci);
+    tax.marketplaceYearInto(plan.law, ps.chargeTable, off, ci);
+    tax.chargesInto(plan.law, ps.chargeTable, off, ci, pp, ps.preTaxOut, x, ps.preCharges);
+    ps.preStartCharges = ps.preCharges[CH.TOTAL]!;
     return;
   }
   ps.preStartCash = 0;
   ps.preStartTax = 0;
+  ps.preStartCharges = 0;
 }
 
 /** Step 3: the view, then the spending decision and the period's need. */
@@ -497,7 +562,9 @@ function yearSpending(ps: PathState, t: number): void {
   ps.hooks.decideSpending(view, ps.strategy, decision);
   fillNeedsFor(decision, ps.settle, ps.outcome);
   ps.need = ps.outcome.need;
-  ps.qualifiedMedical = decision.healthcare * f;
+  // Medicare premiums from 65 are qualified medical costs, and the surcharge is part of them
+  // (Publication 969); marketplace premiums are not.
+  ps.qualifiedMedical = decision.healthcare * f + ps.irmaaTotal;
   view.qualifiedMedical = ps.qualifiedMedical;
   view.bracketTop = ps.taxTable[taxOffset(t, ps.status) + TR.THR0 + ps.run.strategies.orderBracket + 1]! * f;
 }
@@ -719,6 +786,8 @@ function applyTaxState(ps: PathState): void {
   const taxOut = ps.record.taxResult;
   ps.carry[CARRY.LOSS] = taxOut[TO.LOSS_CARRY_OUT]!;
   ps.carry[CARRY.MAGI_2] = ps.carry[CARRY.MAGI_1]!;
+  ps.carry[CARRY.STATUS_2] = ps.carry[CARRY.STATUS_1]!;
+  ps.carry[CARRY.STATUS_1] = ps.status;
   ps.carry[CARRY.MAGI_1] = taxOut[TO.MAGI_IRMAA]! / ps.f;
   noteWarning(ps.wn, WN.EARLY_PENALTY, taxOut[TO.PEN10]! + taxOut[TO.PEN20]!);
 }
@@ -804,6 +873,10 @@ function endYear(ps: PathState, t: number): void {
   ps.payrollReal += ps.payrollTotal / c0;
   ps.socialSecurityReal += ps.ssTotal / c0;
   ps.convertedReal += ps.convTotal / c0;
+  const ch = ps.record.charges;
+  ps.irmaaReal += ps.irmaaTotal / c0;
+  ps.acaNetReal += (ch[CH.PREMIUM]! - ch[CH.CREDIT]!) / c0;
+  ps.stateTaxReal += ch[CH.STATE_TAX]! / c0;
   const sc = ps.pathScalars;
   sc[PATH_SCALAR.END_REAL] = endReal;
   sc[PATH_SCALAR.END_NOMINAL] = endTotal;
@@ -813,6 +886,9 @@ function endYear(ps: PathState, t: number): void {
   sc[PATH_SCALAR.END_DEFERRED_REAL] = ps.endDeferred / c1;
   sc[PATH_SCALAR.SOCIAL_SECURITY_REAL] = ps.socialSecurityReal;
   sc[PATH_SCALAR.CONVERTED_REAL] = ps.convertedReal;
+  sc[PATH_SCALAR.IRMAA_REAL] = ps.irmaaReal;
+  sc[PATH_SCALAR.ACA_NET_REAL] = ps.acaNetReal;
+  sc[PATH_SCALAR.STATE_TAX_REAL] = ps.stateTaxReal;
   // Both candidates are computed before the choice (see yearWithdrawals), and the NaN of an emptied
   // portfolio is `Number.NaN`, read every year: with a constant NaN among its inputs V8 boxed the
   // chosen value (one heap number a year).
@@ -1070,6 +1146,8 @@ function recordFlows(ps: PathState, detail: PathDetail, t: number): void {
   yr[yo + YR.STOCK_SHARE] = ps.stockShare;
   yr[yo + YR.TAX_BASELINE] = ps.taxBaseline;
   yr[yo + YR.PRE_START_CASH] = ps.preStartCash;
+  yr[yo + YR.CHARGES_BASELINE] = ps.otherBaseline;
+  yr[yo + YR.IRMAA_MAGI] = ps.irmaaMagi;
   for (let i = 0; i < P; i++) {
     detail.alive[t * P + i] = ps.alive[i]!;
     detail.age[t * P + i] = ps.age[i]!;
@@ -1079,6 +1157,9 @@ function recordFlows(ps: PathState, detail: PathDetail, t: number): void {
   detail.payroll.set(ps.payroll, t * PT_REC);
   detail.taxIn.set(ps.taxIn, t * TAX_IN);
   detail.taxOut.set(ps.record.taxResult, t * TAX_OUT);
+  detail.chargeIn.set(ps.chargeIn, t * CI_REC);
+  detail.charges.set(ps.record.charges, t * CH_REC);
+  if (t === run.incomes.preStart.t) detail.preCharges.set(ps.preCharges);
   detail.yields.set(ps.yields, t * A * TY_REC);
   const d = ps.decision;
   const o = ps.outcome;
