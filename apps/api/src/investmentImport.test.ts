@@ -394,7 +394,8 @@ describe.skipIf(!TEST_DATABASE_URL)("positions and trades CSV import routes", ()
     const byTxn = new Map(lots.lots.map((l) => [txns.items.find((t) => t.id === l.openedByTxnId)!.externalId, l]));
     expect(byTxn.get("csvid:T1")).toMatchObject({ ticker: "VTI", originalQuantity: "10", quantity: "6.0523", originalCostBasisCents: "250000", costBasisCents: "151307", openedBy: "buy", acquiredDate: "2026-10-01" });
     expect(byTxn.get("csvid:T2")).toMatchObject({ quantity: "10", costBasisCents: "250000" });
-    expect(byTxn.get("csvid:T6")).toMatchObject({ ticker: "ABC", quantity: "5", costBasisCents: "24557", valueCents: null, priceDate: null });
+    // ABC has no close: its price is its own trade's (Phase 3 plan audit decision A20), 5 × 48.123 = 240.615 → 24 062.
+    expect(byTxn.get("csvid:T6")).toMatchObject({ ticker: "ABC", quantity: "5", costBasisCents: "24557", valueCents: "24062", priceDate: "2026-10-02", priceSource: "txn" });
     expect(byTxn.has("csvid:T4")).toBe(false);
     const withClosed = (await A.t.call({ method: "GET", url: `/api/investments/lots?accountId=${Y}&includeClosed=true&today=${TODAY}` })).json() as LotsResponse;
     expect(withClosed.lots.find((l) => l.openedBy === "reinvest")).toMatchObject({ originalQuantity: "0.0523", quantity: "0", closedDate: "2026-10-05", originalCostBasisCents: "1234" });

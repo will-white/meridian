@@ -40,7 +40,7 @@ export function PriceStatusTable({
   const qc = useQueryClient();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [symbolDraft, setSymbolDraft] = useState<{ id: string; value: string } | null>(null);
-  const sorted = sortPriceRows(rows);
+  const sorted = sortPriceRows(rows, configured);
 
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: { priceMode?: PriceSource; providerSymbol?: string | null } }) => api<SecurityView>(`/investments/securities/${id}`, { method: "PATCH", body }),
@@ -141,7 +141,9 @@ export function PriceStatusTable({
                       <PriceStatusChip priceStatus={r.priceStatus} priceDate={r.latestPriceDate} tradingDaysBehind={r.tradingDaysBehind} priceSource={r.latestSource} />
                     </td>
                     <td>
-                      {r.priceMode === "provider" && !isCash ? (
+                      {r.priceMode === "provider" && !isCash && !configured ? (
+                        <span className="muted small">no feed</span>
+                      ) : r.priceMode === "provider" && !isCash ? (
                         <>
                           <span title={r.fetchMessage ?? ""}>
                             <Badge tone={fetchStatusTone(r.fetchStatus)}>{fetchStatusLabel(r.fetchStatus)}</Badge>

@@ -204,6 +204,21 @@ describe.skipIf(!TEST_DATABASE_URL)("reconcile routes", () => {
     expect(((await A.t.call({ method: "GET", url: `/api/reconcile/history?accountId=${B}` })).json() as ReconciliationListResponse).items.map((i) => i.id)).toEqual([view.reconciliationId]);
   });
 
+  it("b9-08, second round: without a price provider a statement preview never says the app's prices are behind", async () => {
+    // BND's last close becomes 10-12, one session before the statement's date. No provider is configured in the tests.
+    const bnd = A.S.securities.bnd;
+    const [gone] = await A.t.db.db.delete(price).where(and(eq(price.securityId, bnd), eq(price.date, "2026-10-13"))).returning();
+    try {
+      const body = { accountId: R, date: "2026-10-13", rows: [], statementTotalCents: "100", today: TODAY };
+      expect(((await preview(body)).json() as ReconcilePreviewResponse).app).toMatchObject({ priceStatus: "implied", stalest: null });
+      A.t.config.priceProvider = "tiingo";
+      expect(((await preview(body)).json() as ReconcilePreviewResponse).app).toMatchObject({ priceStatus: "stale", stalest: { tradingDaysBehind: 1 } });
+    } finally {
+      delete A.t.config.priceProvider;
+      await A.t.db.db.insert(price).values(gone!);
+    }
+  });
+
   it("viewer: the preview is allowed, commit and delete are 403 viewer", async () => {
     const cookies = await viewerCookies(A.t);
     expect((await A.t.app.inject({ method: "GET", url: `/api/reconcile/history?accountId=${B}`, cookies })).statusCode).toBe(200);

@@ -24,6 +24,7 @@ import {
   periodFromParams,
   periodQuery,
   signedMoney,
+  tradingDaysText,
   unlistedCashText,
   valuationDescription,
   type SeriesStep,
@@ -402,7 +403,7 @@ function periodDetail(p: NonNullable<PortfolioAccountView["period"]>): string {
 }
 
 /** The chain's lines behind an account's value (GET /valuation/summary): quantity, price with its status, value. */
-function AccountDetail({ v }: { v: AccountValuationView }) {
+export function AccountDetail({ v }: { v: AccountValuationView }) {
   const lastRec = v.lastReconciliation;
   const stalestLine = v.stalest ? v.lines.find((l) => l.securityId === v.stalest?.securityId) : undefined;
   return (
@@ -417,7 +418,7 @@ function AccountDetail({ v }: { v: AccountValuationView }) {
           {v.stalest && (
             <span className="muted small">
               {" "}
-              stalest {stalestLine?.ticker ?? stalestLine?.name ?? "a security"} {shortDate(v.stalest.priceDate)} ({v.stalest.tradingDaysBehind} trading days behind)
+              stalest {stalestLine?.ticker ?? stalestLine?.name ?? "a security"} {shortDate(v.stalest.priceDate)} ({tradingDaysText(v.stalest.tradingDaysBehind)} behind)
             </span>
           )}
         </span>

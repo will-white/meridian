@@ -390,15 +390,18 @@ export function unexplainedText(unexplainedCents: string | null): string | null 
 
 const STATUS_RANK: Record<PriceStatus, number> = { missing: 1, stale: 2, carried: 3, implied: 4, manual: 5, statement: 6, current: 7, cash: 8 };
 
-/** Lower sorts first: fetch failures, then missing, stale, carried, implied, manual, statement, current, cash. */
-export function priceRowSeverity(row: Pick<SecurityPriceStatusView, "priceStatus" | "fetchStatus" | "priceMode">): number {
-  if (row.priceMode === "provider" && (row.fetchStatus === "error" || row.fetchStatus === "not_found" || row.fetchStatus === "rate_limited")) return 0;
+/**
+ * Lower sorts first: fetch failures, then missing, stale, carried, implied, manual, statement,
+ * current, cash. Without a feed (`configured` false) an old fetch failure is no failure.
+ */
+export function priceRowSeverity(row: Pick<SecurityPriceStatusView, "priceStatus" | "fetchStatus" | "priceMode">, configured = true): number {
+  if (configured && row.priceMode === "provider" && (row.fetchStatus === "error" || row.fetchStatus === "not_found" || row.fetchStatus === "rate_limited")) return 0;
   return STATUS_RANK[row.priceStatus];
 }
 
-export function sortPriceRows<T extends Pick<SecurityPriceStatusView, "priceStatus" | "fetchStatus" | "priceMode" | "ticker" | "name">>(rows: readonly T[]): T[] {
+export function sortPriceRows<T extends Pick<SecurityPriceStatusView, "priceStatus" | "fetchStatus" | "priceMode" | "ticker" | "name">>(rows: readonly T[], configured = true): T[] {
   return [...rows].sort((a, b) => {
-    const d = priceRowSeverity(a) - priceRowSeverity(b);
+    const d = priceRowSeverity(a, configured) - priceRowSeverity(b, configured);
     if (d !== 0) return d;
     const ka = (a.ticker ?? a.name).toUpperCase();
     const kb = (b.ticker ?? b.name).toUpperCase();
@@ -511,7 +514,7 @@ export function countsLine(counts: { current: number; stale: number; notFound: n
 }
 
 export const NOT_CONFIGURED_TEXT =
-  "Price feed not configured: set PRICE_PROVIDER=tiingo and TIINGO_API_KEY in .env (free account, see .env.example) and restart; until then values use statement, positions-implied and manual prices.";
+  "Price feed not configured: set PRICE_PROVIDER=tiingo and TIINGO_API_KEY in .env (free account, see .env.example) and restart; until then values use statement, positions-implied, manual and trade prices.";
 
 export interface PriceHistoryPoints {
   dates: string[];

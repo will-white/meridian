@@ -38,6 +38,7 @@ import {
   priceStatusText,
   priceStatusTone,
   signedMoney,
+  tradingDaysText,
   unlistedCashText,
   splitLabel,
   splitRows,
@@ -162,6 +163,10 @@ describe("fidelity, price status and tones", () => {
     expect(priceStatusText({ priceStatus: "stale", priceDate: null, tradingDaysBehind: 1 })).toBe("stale 1 trading day");
     expect(priceStatusText({ priceStatus: "stale", priceDate: "2026-10-08", tradingDaysBehind: null })).toBe("stale (10/08/26)");
     expect(priceStatusText({ priceStatus: "implied", priceDate: "2026-09-30", tradingDaysBehind: 0 })).toBe("implied as of 09/30/26");
+    // Without a feed a trade's price and an old feed close have the implied status too; the chip names them (b9-08, second round).
+    expect(priceStatusText({ priceStatus: "implied", priceDate: "2026-06-01", tradingDaysBehind: 0, priceSource: "txn" })).toBe("trade price as of 06/01/26");
+    expect(priceStatusText({ priceStatus: "implied", priceDate: "2026-06-01", tradingDaysBehind: 0, priceSource: "provider" })).toBe("feed price as of 06/01/26");
+    expect([tradingDaysText(1), tradingDaysText(3)]).toEqual(["1 trading day", "3 trading days"]);
     expect(priceStatusText({ priceStatus: "statement", priceDate: "2026-10-09", tradingDaysBehind: 0 })).toBe("statement · 10/09/26");
     expect(priceStatusText({ priceStatus: "carried", priceDate: null, tradingDaysBehind: 0 })).toBe("carried from statement");
     expect(priceStatusText({ priceStatus: "cash", priceDate: null, tradingDaysBehind: 0 })).toBe("cash");

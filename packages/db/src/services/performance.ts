@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   addDays,
@@ -6,6 +6,7 @@ import {
   dayDiff,
   isInvestmentAccountType,
   mulToCents,
+  priceLookup,
   valueAccountOn,
   type AccountPerformance,
   type AssetClass,
@@ -32,7 +33,7 @@ import { accountFidelities, type AccountFidelityRecord } from "./accountFidelity
 import { PlanError } from "./audit.js";
 import { fixed8FromDb, qtyFromDb } from "./decimalDb.js";
 import { latestSnapshot } from "./holdings.js";
-import { buildAccountLots } from "./lots.js";
+import { buildAccountLots, toEngineTxn } from "./lots.js";
 import { loadPriceSeries } from "./prices.js";
 import { requireSecurity } from "./securities.js";
 import { getHouseholdSetting } from "./settings.js";
@@ -49,7 +50,7 @@ import { INCEPTION_DATE, listInvestmentAccounts, loadValuationInput, type Loaded
  *   wins); a cash row linked to a bank row that is not a posted transfer is the flow itself
  *   (audit decision A5: the money never vanishes); securities transfers are valued at
  *   market on their date (the row's price, else the latest close on or before it, else the
- *   latest transaction price, else 0); `loadExternalFlows` adds the opening value of every
+ *   latest transaction price, either carried across the account's splits since, else 0); `loadExternalFlows` adds the opening value of every
  *   investment account the chain cannot value at `from` but can by `to` (the engines recompute
  *   those two kinds themselves, so feeding them the full union never double counts).
  * - `loadPerformanceInput`: full-history accounts (derived fidelity) get their securities rows,
@@ -79,22 +80,24 @@ function compareFlows(a: ExternalFlowInput, b: ExternalFlowInput): number {
 /** Days either side of an investment cash row within which an equal-amount ledger transfer is its twin. */
 export const FLOW_DEDUPE_DAYS = 3;
 
-/** The latest close on or before `date` from the price table, else the latest transaction price of the account's rows (§3.6, no look-ahead). */
+/**
+ * The §3.6 price of one share on `date` (no look-ahead): the latest close on or before it from the
+ * price table, else the latest transaction price of the account's rows, carried across the
+ * account's splits since (the engine's own `priceLookup`, over one security).
+ */
 async function marketPriceOn(db: DbOrTx, accountId: string, securityId: string, date: IsoDate): Promise<Fixed8 | null> {
   const [close] = await db
-    .select({ close: price.close })
+    .select({ date: price.date, close: price.close, source: price.source })
     .from(price)
     .where(and(eq(price.securityId, securityId), lte(price.date, date)))
     .orderBy(desc(price.date))
     .limit(1);
-  if (close) return fixed8FromDb(close.close);
-  const [txn] = await db
-    .select({ price: investmentTxn.price })
+  const rows = await db
+    .select()
     .from(investmentTxn)
-    .where(and(eq(investmentTxn.accountId, accountId), eq(investmentTxn.securityId, securityId), lte(investmentTxn.date, date), isNotNull(investmentTxn.price)))
-    .orderBy(desc(investmentTxn.date), desc(investmentTxn.sequence), desc(investmentTxn.id))
-    .limit(1);
-  return txn ? qtyFromDb(txn.price) : null;
+    .where(and(eq(investmentTxn.accountId, accountId), eq(investmentTxn.securityId, securityId), lte(investmentTxn.date, date), or(isNotNull(investmentTxn.price), eq(investmentTxn.type, "split"))));
+  const points = close ? [{ date: close.date, close: fixed8FromDb(close.close), source: close.source }] : [];
+  return priceLookup([{ securityId, points }], rows.map(toEngineTxn))(securityId, date)?.close ?? null;
 }
 
 /**
