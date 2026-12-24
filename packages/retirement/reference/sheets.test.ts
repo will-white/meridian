@@ -77,7 +77,7 @@ function years(t: Table): number[] {
 
 describe("reference sheets (step 5)", () => {
   it("are all present", () => {
-    for (const name of ["r1", "r2", "r3", "r4", "hand-cases"]) expect(sheet(name).length).toBeGreaterThan(1000);
+    for (const name of ["r1", "r2", "r3", "r4", "r5", "hand-cases"]) expect(sheet(name).length).toBeGreaterThan(1000);
   });
 
   for (const [id, first, last, accounts] of [
@@ -128,6 +128,27 @@ describe("reference sheets (step 5)", () => {
       });
     });
   }
+
+  it("r5: one row per plan year in every table, and the charges close the cash identity", () => {
+    const text = sheet("r5");
+    const t = (name: string) => table(text, `r5.${name}`);
+    const [income, withdrawals, tax, health, state, ending] = [t("income"), t("withdrawals"), t("tax"), t("health"), t("state"), t("ending")];
+    const span = Array.from({ length: 16 }, (_, k) => 2027 + k);
+    for (const x of [income, withdrawals, tax, health, state, ending]) expect(years(x)).toEqual(span);
+    for (const x of [income, withdrawals, tax, state, ending]) checkCells(x);
+    let previous = 2_070_000;
+    span.forEach((_, k) => {
+      const at = (x: Table, name: string) => columns(x)(x.rows[k] ?? [], name);
+      const surcharges = ["Part B 1", "Part B 2", "Part D 1", "Part D 2"].reduce((sum, name) => sum + at(health, name), 0);
+      const total = at(withdrawals, "Withdrawals total");
+      const surplus = at(income, "Surplus saved");
+      near(surcharges + at(health, "Premium") - at(health, "Credit") + at(state, "State tax"), at(state, "Charges total"));
+      near(at(state, "Base"), at(tax, "Taxable income"));
+      near(at(income, "Income total") + total, at(tax, "Total federal tax") + at(state, "Charges total") + at(income, "Floor") + surplus);
+      near(previous + surplus - total + at(ending, "Growth"), at(ending, "End total"));
+      previous = at(ending, "End total");
+    });
+  });
 
   it("r3 and r4 carry their expected-value tables, marked as unconfirmed", () => {
     for (const id of ["r3", "r4"]) {

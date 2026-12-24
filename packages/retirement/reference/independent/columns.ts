@@ -1,20 +1,23 @@
-// The expected CSV files of R1 and R2: one row per plan year, every money column of the sheets'
+// The expected CSV files of R1, R2 and R5: one row per plan year, every money column of the sheets'
 // tables (r1.md §4, r2.md §4) plus the columns their §2.11 lists as 0 (or equal to another column)
 // in every year, so that the engine comparison of step 22 covers them too.
 //
 // Cells: money in dollars with two decimals and no thousands separator (sheets §2.12 / §2.13
 // rounding); basis points as integers; price levels as the shortest round-trip form of the double
 // (JavaScript String()); ages and filing as the sheets print them.
+//
+// A run with charges (R5) has their columns at the end, after every column R1 and R2 have. A cell
+// is empty where the figure does not exist in that year: no covered month, or no credit at that income.
 
-import { ASSETS, BUCKETS, type RunResult, type YearRow } from "./deterministic.js";
+import { ASSETS, BUCKETS, type ChargesDetail, type RunResult, type YearRow } from "./deterministic.js";
 import { basisPoints, money } from "./money.js";
 
-export type CellKind = "money" | "bp" | "cpi" | "text" | "year";
+export type CellKind = "money" | "bp" | "cpi" | "text" | "year" | "count" | "money?" | "bp?";
 
 export interface Column {
   readonly key: string;
   readonly kind: CellKind;
-  readonly value: (row: YearRow) => number | string;
+  readonly value: (row: YearRow) => number | string | undefined;
 }
 
 export function columnsFor(run: RunResult): Column[] {
@@ -105,7 +108,38 @@ export function columnsFor(run: RunResult): Column[] {
     { key: "withdrawal_rate_bp", kind: "bp", value: (r) => basisPoints(r.withdrawalRate) },
     { key: "portfolio_return_bp", kind: "bp", value: (r) => basisPoints(r.portfolioReturn) },
   ];
-  return cols;
+  return s.charges === undefined ? cols : [...cols, ...chargeColumns(run)];
+}
+
+function chargeColumns(run: RunResult): Column[] {
+  const col = (key: string, kind: CellKind, pick: (c: ChargesDetail) => number | undefined): Column => ({
+    key,
+    kind,
+    value: (r) => {
+      if (r.charges === undefined) throw new RangeError(`${r.year}: no charges`);
+      return pick(r.charges);
+    },
+  });
+  const people = run.scenario.persons;
+  return [
+    col("irmaa_magi", "money?", (c) => c.irmaaMagi),
+    col("irmaa_tier", "count", (c) => c.irmaaTier),
+    ...people.map((p) => col(`irmaa_part_b_${p.id}`, "money", (c) => c.partB[p.id] ?? 0)),
+    ...people.map((p) => col(`irmaa_part_d_${p.id}`, "money", (c) => c.partD[p.id] ?? 0)),
+    col("aca_months", "count", (c) => c.aca?.months ?? 0),
+    col("marketplace_premium", "money", (c) => c.aca?.premium ?? 0),
+    col("aca_poverty_ratio_bp", "bp?", (c) => c.aca?.ratio),
+    col("aca_applicable_bp", "bp?", (c) => c.aca?.share),
+    col("aca_magi_limit", "money?", (c) => (c.aca === undefined ? undefined : 4 * c.aca.povertyLine)),
+    col("premium_tax_credit", "money", (c) => c.aca?.credit ?? 0),
+    col("state_base", "money", (c) => c.state.base),
+    col("state_additions", "money", (c) => c.state.additions),
+    col("state_ss_subtraction", "money", (c) => c.state.socialSecuritySubtraction),
+    col("state_retirement_subtraction", "money", (c) => c.state.retirementSubtraction),
+    col("state_taxable", "money", (c) => c.state.taxable),
+    col("state_tax", "money", (c) => c.state.tax),
+    col("charges_total", "money", (c) => c.total),
+  ];
 }
 
 function cell(c: Column, row: YearRow): string {
@@ -117,7 +151,12 @@ function cell(c: Column, row: YearRow): string {
       return String(v);
     case "bp":
     case "year":
+    case "count":
       return String(v);
+    case "money?":
+      return v === undefined ? "" : money(v as number);
+    case "bp?":
+      return v === undefined ? "" : String(basisPoints(v as number));
     case "text":
       return String(v);
   }
@@ -135,7 +174,7 @@ export function renderCsv(run: RunResult): string {
  * Where each column of the sheets' tables (`<!-- table: id -->`) is found in the CSV. A sheet
  * column absent here is a mistake the test reports.
  */
-export const SHEET_COLUMNS: Readonly<Record<"r1" | "r2", Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
+export const SHEET_COLUMNS: Readonly<Record<"r1" | "r2" | "r5", Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
   r1: {
     "r1.income": {
       Year: "year", Ages: "ages", cpiStart: "cpi_start", "SS A": "ss_p1", "SS B": "ss_p2", Pension: "pension",
@@ -192,6 +231,44 @@ export const SHEET_COLUMNS: Readonly<Record<"r1" | "r2", Readonly<Record<string,
       "Portfolio return bp": "portfolio_return_bp",
     },
   },
+  r5: {
+    "r5.income": {
+      Year: "year", Ages: "ages", Filing: "filing", cpiStart: "cpi_start", "SS p1": "ss_p1", "SS p2": "ss_p2",
+      "Income total": "income_total", Planned: "planned", Healthcare: "healthcare", Goals: "goals", Floor: "floor",
+      Core: "core", "Surplus saved": "surplus_saved",
+    },
+    "r5.withdrawals": {
+      Year: "year", Taxable: "wd_taxable", "Pre-tax 1": "wd_pre_tax_1", "Pre-tax 2": "wd_pre_tax_2",
+      "Pre-tax bucket": "wd_bucket_pre_tax", "RMD 1": "rmd_pre_tax_1", "RMD 2": "rmd_pre_tax_2", "RMD total": "rmd_total",
+      "Withdrawals total": "wd_total", Conversions: "conversions",
+    },
+    "r5.tax": {
+      Year: "year", "Realized gains": "realized_gains", Dividends: "dividends", Coupons: "coupons",
+      "Provisional income": "provisional_income", "Taxable SS": "taxable_ss", AGI: "agi",
+      "Standard deduction": "standard_deduction", "Senior deduction": "senior_deduction", "Taxable income": "taxable_income",
+      "Ordinary taxable": "ordinary_taxable", "Gains at 0%": "gains_at_0", "Gains at 15%": "gains_at_15",
+      "Ordinary tax": "ordinary_tax", "Capital gains tax": "capital_gains_tax", "Total federal tax": "total_federal_tax",
+      "MAGI ACA": "magi_aca", "Bracket rate bp": "bracket_rate_bp", "Next gain rate bp": "next_gain_rate_bp",
+    },
+    "r5.health": {
+      Year: "year", "Look-back MAGI": "irmaa_magi", Tier: "irmaa_tier", "Part B 1": "irmaa_part_b_p1", "Part B 2": "irmaa_part_b_p2",
+      "Part D 1": "irmaa_part_d_p1", "Part D 2": "irmaa_part_d_p2", "Covered months": "aca_months",
+      Premium: "marketplace_premium", "Poverty ratio bp": "aca_poverty_ratio_bp", "Applicable bp": "aca_applicable_bp",
+      "MAGI limit": "aca_magi_limit", Credit: "premium_tax_credit",
+    },
+    "r5.state": {
+      Year: "year", Base: "state_base", Additions: "state_additions", "SS subtraction": "state_ss_subtraction",
+      "Retirement subtraction": "state_retirement_subtraction", Taxable: "state_taxable", "State tax": "state_tax",
+      "Charges total": "charges_total",
+    },
+    "r5.ending": {
+      Year: "year", Taxable: "end_taxable", "Basis stocks": "basis_taxable_stocks", "Basis bonds": "basis_taxable_bonds",
+      "Taxable basis": "basis_taxable", "Pre-tax 1": "end_pre_tax_1", "Pre-tax 2": "end_pre_tax_2",
+      "Pre-tax bucket": "end_bucket_pre_tax", "Roth 2": "end_roth_2", "End total": "end_total", cpiEnd: "cpi_end",
+      "End total real": "end_total_real", Growth: "growth", "Withdrawal rate bp": "withdrawal_rate_bp",
+      "Portfolio return bp": "portfolio_return_bp",
+    },
+  },
 };
 
 /**
@@ -200,7 +277,7 @@ export const SHEET_COLUMNS: Readonly<Record<"r1" | "r2", Readonly<Record<string,
  */
 export type Untabulated = "zero" | { readonly equals: string } | { readonly text: string };
 
-export const UNTABULATED: Readonly<Record<"r1" | "r2", Readonly<Record<string, Untabulated>>>> = {
+export const UNTABULATED: Readonly<Record<"r1" | "r2" | "r5", Readonly<Record<string, Untabulated>>>> = {
   r1: {
     filing: { text: "joint" }, // married filing jointly in every year (r1.md §1)
     wages: "zero", rental: "zero", other_income: "zero", employee_contributions: "zero", employer_contributions: "zero",
@@ -223,5 +300,16 @@ export const UNTABULATED: Readonly<Record<"r1" | "r2", Readonly<Record<string, U
     gains_at_20: "zero", niit: "zero", penalty_10: "zero", penalty_20: "zero", capital_loss_carryover: "zero",
     end_bucket_cash: { equals: "end_cash" }, end_bucket_taxable: { equals: "end_taxable" }, end_bucket_hsa: { equals: "end_hsa_2" },
     basis_taxable_bills: "zero",
+  },
+  r5: {
+    pension: "zero", wages: "zero", rental: "zero", other_income: "zero", employee_contributions: "zero",
+    employer_contributions: "zero", payroll_tax: "zero", long_term_care: "zero", shortfall: "zero",
+    funded: { equals: "floor" },
+    wd_bucket_cash: "zero", wd_bucket_hsa: "zero", wd_bucket_taxable: { equals: "wd_taxable" }, wd_roth_2: "zero",
+    wd_bucket_roth: "zero", interest_carried: "zero", qualified_dividends: { equals: "dividends" },
+    magi_irmaa: { equals: "agi" }, income_tax: { equals: "total_federal_tax" },
+    gains_at_20: "zero", niit: "zero", penalty_10: "zero", penalty_20: "zero", capital_loss_carryover: "zero",
+    end_bucket_cash: "zero", end_bucket_hsa: "zero", end_bucket_taxable: { equals: "end_taxable" },
+    end_bucket_roth: { equals: "end_roth_2" }, basis_taxable_bills: "zero",
   },
 };
