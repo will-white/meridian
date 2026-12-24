@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import type { DbOrTx } from "../index.js";
 import { tag, transactionTag } from "../schema/index.js";
 
@@ -53,4 +53,9 @@ export async function tagsForTransactions(tx: DbOrTx, transactionIds: readonly s
   }
   for (const list of out.values()) list.sort();
   return out;
+}
+
+/** Every tag, by name. */
+export async function listTags(db: DbOrTx): Promise<Array<{ id: string; name: string }>> {
+  return db.select({ id: tag.id, name: tag.name }).from(tag).orderBy(asc(tag.name), asc(tag.id));
 }

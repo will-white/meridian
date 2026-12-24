@@ -7,6 +7,7 @@ import {
   deleteTransaction,
   enqueueJob,
   getTransaction,
+  listTags,
   listTransactions,
   pairTransactionsByHand,
   setTransactionSplits,
@@ -21,6 +22,7 @@ import {
   OkResponse,
   PairTransactionBody,
   SetTransactionSplitsBody,
+  TagView,
   TransactionList,
   TransactionQuery,
   TransactionView,
@@ -51,9 +53,17 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
       ...(q.goalId !== undefined ? { goalId: q.goalId } : {}),
       ...(q.recurringId !== undefined ? { recurringId: q.recurringId } : {}),
       ...(q.planScope !== undefined ? { planScope: q.planScope } : {}),
+      ...(q.accountIds !== undefined ? { accountIds: q.accountIds } : {}),
+      ...(q.tagIds !== undefined ? { tagIds: q.tagIds } : {}),
+      ...(q.payeeId !== undefined ? { payeeId: q.payeeId === "none" ? null : q.payeeId } : {}),
+      ...(q.buckets !== undefined ? { buckets: q.buckets } : {}),
+      ...(q.goalTransfers !== undefined ? { goalTransfers: q.goalTransfers } : {}),
     });
     return { items: result.items.map(toTransactionView), nextCursor: result.nextCursor };
   });
+
+  /** Phase 6: every tag by name, for the filters of the register and the reports. */
+  r.get("/tags", { schema: { response: { 200: z.array(TagView) } } }, async () => listTags(app.db));
 
   // Audit a8-ledger-ui-09, second round: the register asks before it offers "always do this".
   r.get("/transactions/:id/always-rule", { schema: { params: UuidParams, querystring: AlwaysRuleQuery, response: { 200: AlwaysRuleCheck } } }, async (request) => {

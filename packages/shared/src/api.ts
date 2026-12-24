@@ -19,7 +19,7 @@ import {
 } from "./enums.js";
 import { RetirementCard } from "./retirement/card.js";
 import { RuleActions, RuleConditions } from "./rules.js";
-import { CentsInput, CentsString, IsoDateInput, IsoDateString, MAX_LIST_ITEMS, MAX_SPLIT_TERM, MonthInput, MonthString, NonNegCentsInput, NonNegCentsString } from "./wire.js";
+import { CentsInput, CentsString, IsoDateInput, IsoDateString, MAX_LIST_ITEMS, MAX_SPLIT_TERM, MonthInput, MonthString, NonNegCentsInput, NonNegCentsString, UuidList } from "./wire.js";
 
 /**
  * Request and response contracts shared by the API and the web app. Cents are decimal strings.
@@ -468,6 +468,15 @@ export const TransactionView = z.object({
   transferPartner: TransferPartnerView.nullable(),
 });
 export type TransactionView = z.infer<typeof TransactionView>;
+/** `?buckets=bills,spending`: a comma-separated list of buckets, each once. */
+export const BucketList = z
+  .string()
+  .max(100)
+  .transform((s) => [...new Set(s.split(",").map((v) => v.trim()).filter((v) => v.length > 0))])
+  .pipe(z.array(Bucket).min(1).max(4));
+/** A tag, for the filters of the register and the reports (`GET /api/tags`). */
+export const TagView = z.object({ id: z.string().uuid(), name: z.string() });
+export type TagView = z.infer<typeof TagView>;
 export const TransactionQuery = z.object({
   q: z.string().max(200).optional(),
   accountId: z.string().uuid().optional(),
@@ -489,6 +498,15 @@ export const TransactionQuery = z.object({
    * category, and a goal's transfer legs in its linked account whatever that account's budget flag.
    */
   planScope: QueryBoolean.optional(),
+  /** Phase 6: rows of any of these accounts, and rows with any of these tags, as the reports filter. */
+  accountIds: UuidList.optional(),
+  tagIds: UuidList.optional(),
+  /** Phase 6: rows of one payee; "none" = rows without a payee. */
+  payeeId: z.union([z.literal("none"), z.string().uuid()]).optional(),
+  /** Phase 6: rows with a line in a category of one of these buckets (comma-separated). */
+  buckets: BucketList.optional(),
+  /** Phase 6: the transfer legs that count in a goal (the reports' "Transfers to goals"). */
+  goalTransfers: QueryBoolean.optional(),
 });
 export type TransactionQuery = z.infer<typeof TransactionQuery>;
 export const TransactionList = z.object({ items: z.array(TransactionView), nextCursor: z.string().nullable() });

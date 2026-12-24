@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, gte, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   addDays,
   addMonths,
@@ -27,11 +27,11 @@ import {
   type MonthKey,
 } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
-import { account, category, investmentTxn, recurring, split, transaction } from "../schema/index.js";
+import { account, category, investmentTxn, recurring, transaction } from "../schema/index.js";
 import { latestBalances } from "./dashboard.js";
 import { classifiedLines, holdingCostBasis, holdingsOf, investmentContext, type ContextAccount, type CoveredBasis, type InvestmentContext } from "./investmentViews.js";
 import { loadFlowRows } from "./performance.js";
-import { loadCategoryActuals } from "./plan.js";
+import { loadCategoryActuals, loadUncategorized } from "./plan.js";
 import { firstDataDates } from "./valuation.js";
 
 /**
@@ -207,28 +207,17 @@ async function ledgerWindow(db: DbOrTx, today: IsoDate): Promise<{ from: MonthKe
   return { from, to, monthsWithData, lo, countedLo: firstDay > lo ? (firstDay < hi ? firstDay : hi) : lo, hi };
 }
 
-/** B7: uncategorized non-transfer rows of on-budget accounts in [lo, hi), split by sign (the plan's `loadUncategorized` predicate). */
+/** B7: what no category holds in [lo, hi), split by sign: the plan's own figure (`loadUncategorized`). */
 async function uncategorized(db: DbOrTx, lo: IsoDate, hi: IsoDate): Promise<RetirementBaseline["spending"]["uncategorized"]> {
-  if (lo >= hi) return { count: 0, outflowCents: "0", inflowCents: "0" };
-  const [row] = await db
-    .select({
-      count: sql<number>`count(*)::int`,
-      outflow: sql<bigint>`coalesce(sum(case when ${transaction.amountCents} < 0 then -${transaction.amountCents} else 0 end), 0)::bigint`,
-      inflow: sql<bigint>`coalesce(sum(case when ${transaction.amountCents} > 0 then ${transaction.amountCents} else 0 end), 0)::bigint`,
-    })
-    .from(transaction)
-    .innerJoin(account, eq(account.id, transaction.accountId))
-    .where(
-      and(
-        isNull(transaction.categoryId),
-        eq(transaction.isTransfer, false),
-        eq(account.onBudget, true),
-        gte(transaction.date, lo),
-        lt(transaction.date, hi),
-        notExists(db.select({ one: sql`1` }).from(split).where(eq(split.transactionId, transaction.id))),
-      ),
-    );
-  return { count: row?.count ?? 0, outflowCents: (row?.outflow ?? 0n).toString(), inflowCents: (row?.inflow ?? 0n).toString() };
+  let count = 0;
+  let outflow = 0n;
+  let inflow = 0n;
+  for (const m of lo < hi ? await loadUncategorized(db, lo, hi) : []) {
+    count += m.count;
+    outflow += m.outflowCents;
+    inflow += m.inflowCents;
+  }
+  return { count, outflowCents: outflow.toString(), inflowCents: inflow.toString() };
 }
 
 /** B7: spending by bills and spending category (bucket-natural, a refund reduces it), take-home pay and the investment income shown beside it. */
