@@ -4,6 +4,7 @@
 #   restore.sh [--yes] <backup.sql.gz.enc>                  replace the app's database (POSTGRES_DB)
 #   restore.sh --target-db <name> <backup.sql.gz.enc>       restore into a new database <name>; nothing else is touched
 #   restore.sh --check <backup.sql.gz.enc>                  restore into a throwaway database, report what it holds, drop it
+#                                                           (and drop copies a killed check left over a day ago)
 #   restore.sh --drop-kept <db>_before_<time>               drop the database a restore replaced and kept
 #
 # On the server, run it in the backup container, which has the tools, the settings and the
@@ -126,7 +127,11 @@ if [ -n "$drop_kept" ]; then
 fi
 
 stamp=$(date -u +%Y%m%d%H%M%S)
-[ "$check" = 1 ] && [ -z "$target_db" ] && target_db="${RESTORE_CHECK_PREFIX:-meridian_restorecheck_}${stamp}"
+check_prefix=""
+if [ "$check" = 1 ] && [ -z "$target_db" ]; then
+  check_prefix="${RESTORE_CHECK_PREFIX:-meridian_restorecheck_}"
+  target_db="${check_prefix}${stamp}"
+fi
 if [ -n "$target_db" ]; then
   valid_name "$target_db" || die "the target database name may use letters, digits and _ only (at most 63)"
   staging="$target_db"
@@ -152,6 +157,20 @@ end=$(decrypt_stream | tail -n 20)
 [ -z "$(problems)" ] || die "$file does not read back: $(problems)- nothing was changed"
 printf '%s\n' "$end" | grep -qx -- '-- PostgreSQL database dump complete' || die "$file is not a complete dump (no end marker) - nothing was changed"
 psql_admin -Atc "select 1" > /dev/null || die "cannot reach Postgres at $PGHOST:$PGPORT as $POSTGRES_USER - nothing was changed"
+
+# A check that was killed leaves its copy of the whole database behind. Its name holds when it was
+# made: drop those over a day old, named exactly the prefix and 14 digits, and nothing else.
+if [ -n "$check_prefix" ]; then
+  cutoff=$(date -u -d "@$(($(date -u +%s) - 86400))" +%Y%m%d%H%M%S)
+  psql_admin -Atc "select datname from pg_database
+      where left(datname, length('$check_prefix')) = '$check_prefix'
+        and substr(datname, length('$check_prefix') + 1) ~ '^20[0-9]{12}\$'
+        and substr(datname, length('$check_prefix') + 1) < '$cutoff'" \
+    | while read -r orphan; do
+        [ "$orphan" != "$POSTGRES_DB" ] || continue
+        if psql_admin -c "DROP DATABASE \"$orphan\"" > /dev/null; then say "dropped \"$orphan\", left behind by an earlier check"; else say "could not drop \"$orphan\", left behind by an earlier check; drop it by hand"; fi
+      done
+fi
 
 if [ -z "$target_db" ]; then
   db_exists "$POSTGRES_DB" && replacing=1 || replacing=0

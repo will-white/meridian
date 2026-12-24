@@ -282,9 +282,12 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
 
   it("a7-backup-deploy-secrets-14: backup files and directories are readable by their owner only", () => {
     const { root, file } = goodBackup();
-    for (const dir of [root, path.join(root, "daily"), path.join(root, "monthly"), path.join(root, "status")]) {
+    for (const dir of [root, path.join(root, "daily"), path.join(root, "monthly")]) {
       expect((statSync(dir).mode & 0o777).toString(8), dir).toBe("700");
     }
+    // Phase 6 (docs/design/phase-6/polish.md §4.2): the web container, another user, reads the status files.
+    expect((statSync(path.join(root, "status")).mode & 0o777).toString(8)).toBe("755");
+    for (const name of files(path.join(root, "status"))) expect((statSync(path.join(root, "status", name)).mode & 0o777).toString(8), name).toBe("644");
     expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
     expect((statSync(path.join(root, "monthly", path.basename(file))).mode & 0o777).toString(8)).toBe("600");
   });
@@ -530,5 +533,191 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(bad.status).toBe(1);
     expect(readFileSync(path.join(root, "status", "restore-check"), "utf8")).toMatch(/^\d+ failed .*does not read back/);
     expect(await userCount(source.databaseName)).toBe(1);
+  });
+
+  describe("the monthly restore check (Phase 6, I1)", () => {
+    const DAY = 86_400;
+    const epoch = (iso: string) => Date.parse(iso) / 1000;
+    const statusOf = (root: string, name: string) => {
+      const file = path.join(root, "status", name);
+      return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+    };
+    const putStatus = (root: string, name: string, at: number, text: string) => {
+      mkdirSync(path.join(root, "status"), { recursive: true });
+      writeFileSync(path.join(root, "status", name), `${at} ${text}\n`);
+    };
+    /**
+     * backup.sh with stand-ins: tonight's backup and the restore check are scripts that log the
+     * simulated time they ran at. `backup` and `check` are shell run by them (n = how many times
+     * this one has run, now = the simulated time); the check records as restore-check.sh does.
+     */
+    const nightly = (root: string, start: string, stopAt: number, { backup = "exit 0", check = "ok" }: { backup?: string; check?: string } = {}) => {
+      const dir = newDir("scripts");
+      const clock = fakeClock(root, start, stopAt);
+      const log = path.join(dir, "checks");
+      writeFileSync(log, "");
+      // The loop runs "$0" again for each backup; the copy sends that call (no argument) to the stand-in.
+      const script = readFileSync(BACKUP, "utf8").replace("set -u\n", () => `set -u\n[ $# -gt 0 ] || { n=$(($(cat "${dir}/n" 2>/dev/null || echo 0) + 1)); echo $n > "${dir}/n"; ${backup}; }\n`);
+      writeFileSync(path.join(dir, "backup.sh"), script);
+      writeFileSync(
+        path.join(dir, "restore-check.sh"),
+        [
+          `now=$(date -u +%s); echo "$now" >> "${log}"; n=$(grep -c . "${log}"); S="$BACKUP_ROOT/status"`,
+          `ok() { echo "$now ok stub" > "$S/restore-check-ok"; echo "$now ok stub" > "$S/restore-check"; exit 0; }`,
+          `failed() { echo "$now failed stub" > "$S/restore-check"; exit 1; }`,
+          check,
+        ].join("\n"),
+      );
+      const result = run(path.join(dir, "backup.sh"), ["--nightly"], baseEnv(root, { PATH: pathWith([], clock.fakes) }));
+      const checksAt = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((t) => new Date(Number(t) * 1000).toISOString().slice(0, 10));
+      return { result, checksAt, nights: clock.backupsAt().map((at) => at.slice(0, 10)) };
+    };
+    /** The healthcheck as it answers at `at`. */
+    const healthAt = (root: string, at: number, extra: Record<string, string> = {}) => {
+      const real = which("date");
+      return run(BACKUP, ["--health"], baseEnv(root, { PATH: pathWith([], { date: `if [ "$2" = "-d" ]; then exec ${real} "$@"; fi\nexec ${real} -u -d "@${at}" "$2"` }), ...extra }));
+    };
+
+    it("runs after the first backup and then once a month, across New Year in UTC", () => {
+      const root = newDir("monthly");
+      // 2026-12-29 12:00: the nights are 30, 31 December, 1, 2 January. Due on the 30th (never run) and on 1 January.
+      const run1 = nightly(root, "2026-12-29T12:00:00Z", 5);
+      expect(run1.nights).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+      expect(run1.checksAt, run1.result.stderr).toEqual(["2026-12-30", "2027-01-01"]);
+    });
+
+    it("is not due in a month that has a check already, one run by hand included, and the year counts", () => {
+      const done = newDir("done");
+      putStatus(done, "restore-check-ok", epoch("2026-10-01T09:00:00Z"), "ok by hand");
+      expect(nightly(done, "2026-10-12T12:00:00Z", 4).checksAt).toEqual([]);
+      // The same month of the year before is another month.
+      const lastYear = newDir("last-year");
+      putStatus(lastYear, "restore-check-ok", epoch("2025-10-13T09:00:00Z"), "ok");
+      expect(nightly(lastYear, "2026-10-12T12:00:00Z", 4).checksAt).toEqual(["2026-10-13"]);
+      // Off on the first of the month: the first night after it catches up.
+      const off = newDir("off");
+      putStatus(off, "restore-check-ok", epoch("2026-10-01T02:01:00Z"), "ok");
+      expect(nightly(off, "2026-11-09T12:00:00Z", 4).checksAt).toEqual(["2026-11-10"]);
+    });
+
+    it("a failed check is repeated every night until one passes", () => {
+      const root = newDir("retry");
+      const { checksAt, result } = nightly(root, "2026-10-12T12:00:00Z", 6, { check: `[ "$n" -lt 3 ] && failed; ok` });
+      expect(checksAt).toEqual(["2026-10-13", "2026-10-14", "2026-10-15"]);
+      expect(result.stderr.match(/restore check exited 1/g)).toHaveLength(2);
+    });
+
+    it("runs when the backup was made but not copied (exit 3), and not after a failed backup", () => {
+      const copied = nightly(newDir("uncopied"), "2026-10-12T12:00:00Z", 3, { backup: "exit 3" });
+      expect(copied.checksAt).toEqual(["2026-10-13"]);
+      const failing = nightly(newDir("failing"), "2026-10-12T12:00:00Z", 4, { backup: '[ "$n" -lt 3 ] && exit 1; exit 0' });
+      expect(failing.nights).toEqual(["2026-10-13", "2026-10-14", "2026-10-15"]);
+      expect(failing.checksAt).toEqual(["2026-10-15"]);
+    });
+
+    it("a check that is cut off is recorded as failed, and the loop goes on", () => {
+      const root = newDir("killed");
+      const { checksAt } = nightly(root, "2026-10-12T12:00:00Z", 4, { check: "kill -KILL $$" });
+      expect(checksAt).toEqual(["2026-10-13", "2026-10-14", "2026-10-15"]);
+      expect(statusOf(root, "restore-check")).toMatch(/^\d+ failed the restore check did not finish \(exit 137\)$/);
+      expect(statusOf(root, "restore-check-ok")).toBeNull();
+    });
+
+    it("restore-check-since is written once, so a container restarted every week is still reported overdue", () => {
+      const root = newDir("since");
+      const first = epoch("2026-10-01T12:00:00Z");
+      for (let week = 0; week <= 5; week++) {
+        const at = first + week * 7 * DAY;
+        // Restarted: the first sleep already ends it, so no night passes.
+        nightly(root, new Date(at * 1000).toISOString(), 1);
+        putStatus(root, "last-success", at, "meridian-x.sql.gz.enc");
+        expect(statusOf(root, "started")).toBe(`${at} nightly mode`);
+        expect(statusOf(root, "restore-check-since")).toBe(`${first} monthly restore checks`);
+        expect(healthAt(root, at + 60).status, `week ${week}`).toBe(0);
+      }
+      // Day 40 is still inside the limit; after day 41's backup it is not, however recent the start.
+      const day = (n: number) => first + n * DAY;
+      putStatus(root, "last-success", day(40), "meridian-x.sql.gz.enc");
+      expect(healthAt(root, day(40)).status).toBe(0);
+      nightly(root, new Date(day(41) * 1000).toISOString(), 1);
+      putStatus(root, "last-success", day(41), "meridian-x.sql.gz.enc");
+      const overdue = healthAt(root, day(41));
+      expect(overdue.status).toBe(1);
+      expect(overdue.stdout).toContain("no restore check has succeeded for over 40 days");
+      expect(healthAt(root, day(41), { BACKUP_RESTORE_CHECK_MAX_AGE_DAYS: "45" }).status).toBe(0);
+    });
+
+    it("the healthcheck fails on a failed check, on one too long ago, and on a status it cannot read", () => {
+      const now = epoch("2026-10-13T12:00:00Z");
+      const root = newDir("health");
+      putStatus(root, "last-success", now - 3600, "meridian-x.sql.gz.enc");
+      putStatus(root, "restore-check-since", now - 200 * DAY, "monthly restore checks");
+      putStatus(root, "restore-check-ok", now - 35 * DAY, "ok meridian-y.sql.gz.enc");
+      putStatus(root, "restore-check", now - 35 * DAY, "ok meridian-y.sql.gz.enc");
+      expect(healthAt(root, now).status).toBe(0);
+      putStatus(root, "restore-check", now - DAY, "failed meridian-z.sql.gz.enc: it does not read back");
+      const failed = healthAt(root, now);
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain("the last restore check failed: meridian-z.sql.gz.enc: it does not read back");
+      // 41 days since the last that passed.
+      putStatus(root, "restore-check", now - 41 * DAY, "ok meridian-y.sql.gz.enc");
+      putStatus(root, "restore-check-ok", now - 41 * DAY, "ok meridian-y.sql.gz.enc");
+      expect(healthAt(root, now).stdout).toContain("no restore check has succeeded for over 40 days");
+      // Unreadable: not healthy.
+      writeFileSync(path.join(root, "status", "restore-check-ok"), "garbage\n");
+      expect(healthAt(root, now).status).toBe(1);
+      putStatus(root, "restore-check-ok", now - DAY, "ok meridian-y.sql.gz.enc");
+      writeFileSync(path.join(root, "status", "restore-check"), "");
+      expect(healthAt(root, now).status).toBe(1);
+    });
+
+    it("status files of an earlier version are opened to the app when the container starts", () => {
+      const root = newDir("modes");
+      putStatus(root, "last-success", epoch("2026-10-12T02:00:00Z"), "meridian-x.sql.gz.enc");
+      chmodSync(path.join(root, "status", "last-success"), 0o600);
+      chmodSync(path.join(root, "status"), 0o700);
+      nightly(root, "2026-10-12T12:00:00Z", 1);
+      const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+      expect(mode(path.join(root, "status"))).toBe("755");
+      expect(mode(root)).toBe("700");
+      for (const name of files(path.join(root, "status"))) expect(mode(path.join(root, "status", name)), name).toBe("644");
+    });
+
+    it("the real scripts: a scheduled check restores the night's encrypted backup and records it, and a later failure keeps when it last worked", async () => {
+      const root = newDir("real");
+      const clock = fakeClock(root, "2026-10-12T12:00:00Z", 2);
+      const result = run(BACKUP, ["--nightly"], baseEnv(root, { PATH: pathWith([], clock.fakes) }));
+      expect(result.stdout, result.stderr).toContain("Restore check passed");
+      const okLine = `${epoch("2026-10-13T02:00:00Z")} ok meridian-20261013T020000Z.sql.gz.enc`;
+      expect(statusOf(root, "restore-check")).toContain(okLine);
+      expect(statusOf(root, "restore-check-ok")).toBe(statusOf(root, "restore-check"));
+      for (const name of ["restore-check", "restore-check-ok", "restore-check-since", "started", "last-success", "offsite"]) {
+        expect((statSync(path.join(root, "status", name)).mode & 0o777).toString(8), name).toBe("644");
+      }
+      expect(run(RESTORE_CHECK, [], baseEnv(root, { BACKUP_PASSPHRASE: "wrong" })).status).toBe(1);
+      expect(statusOf(root, "restore-check")).toMatch(/^\d+ failed /);
+      expect(statusOf(root, "restore-check-ok")).toContain(okLine);
+    });
+
+    it("a check first drops copies killed checks left over a day ago, and no other database", async () => {
+      const { root } = goodBackup();
+      const prefix = `${source.databaseName}_rc_`;
+      const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY * 1000).toISOString().replace(/\D/g, "").slice(0, 14);
+      const orphan = `${prefix}${stamp(2)}`;
+      const keep = [`${prefix}${stamp(0.5)}`, `${prefix}${stamp(3)}1`, `${prefix}${stamp(3).slice(0, 13)}`, `${prefix}x${stamp(3)}`, `${prefix}20260101_copy`, `x${prefix}${stamp(3)}`, `${source.databaseName}_before_${stamp(3)}`, `${prefix.replaceAll("_", "x")}${stamp(3)}`];
+      for (const name of [orphan, ...keep]) await admin.unsafe(`create database "${name}"`);
+      try {
+        const live = `${prefix}${stamp(4)}`; // Named like one, but the database the app uses.
+        await admin.unsafe(`create database "${live}"`);
+        const result = run(RESTORE_CHECK, [], baseEnv(root, { POSTGRES_DB: live }));
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+        expect(result.stdout.match(/left behind by an earlier check/g)).toHaveLength(1);
+        const left = (await admin<{ datname: string }[]>`select datname from pg_database`).map((r) => r.datname);
+        expect(left).not.toContain(orphan);
+        for (const name of [...keep, live]) expect(left, name).toContain(name);
+      } finally {
+        for (const name of [orphan, ...keep, `${prefix}${stamp(4)}`]) await admin.unsafe(`drop database if exists "${name}"`);
+      }
+    });
   });
 });
