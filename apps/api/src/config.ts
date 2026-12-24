@@ -80,6 +80,13 @@ export function parseTrustProxy(value: string | undefined): string[] {
   return lowered;
 }
 
+/** The limits of deploy/backup.sh --health when .env sets none. */
+export const DEFAULT_BACKUP_MAX_AGE_HOURS = 26;
+export const DEFAULT_RESTORE_CHECK_MAX_AGE_DAYS = 40;
+
+/** A whole number from 1; unset or empty (`NAME=` in .env) is the default, as in the shell scripts that read the same setting. */
+const positiveOrDefault = (fallback: number) => z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(1).default(fallback));
+
 const Env = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   /** Interface to listen on. Loopback unless told otherwise; the Docker image sets 0.0.0.0 so the proxy container can reach it. */
@@ -101,6 +108,10 @@ const Env = z.object({
   PRICE_PROVIDER: z.string().optional(),
   PRICE_FETCH_HOUR: z.coerce.number().int().min(0).max(23).default(18),
   PRICE_CATCHUP_HOUR: z.string().default("6"),
+  /** The backup container's status folder, mounted read-only (deploy/services.yml); unset without one. */
+  BACKUP_STATUS_DIR: z.string().trim().optional(),
+  BACKUP_HEALTH_MAX_AGE_HOURS: positiveOrDefault(DEFAULT_BACKUP_MAX_AGE_HOURS),
+  BACKUP_RESTORE_CHECK_MAX_AGE_DAYS: positiveOrDefault(DEFAULT_RESTORE_CHECK_MAX_AGE_DAYS),
 });
 
 /** `PRICE_CATCHUP_HOUR`: an hour 0..23, or `off` (null) when the morning catch-up is disabled. */
@@ -137,6 +148,12 @@ export interface ApiConfig {
   priceFetchHour?: number;
   /** Household-local hour of the conditional catch-up; null = off (display only). */
   priceCatchupHour?: number | null;
+  /** Where the backup container records its state (`BACKUP_STATUS_DIR`); undefined without one. */
+  backupStatusDir?: string | undefined;
+  /** Hours without a verified backup before it is overdue (`BACKUP_HEALTH_MAX_AGE_HOURS`). */
+  backupMaxAgeHours?: number;
+  /** Days without a passed restore check before it is overdue (`BACKUP_RESTORE_CHECK_MAX_AGE_DAYS`). */
+  restoreCheckMaxAgeDays?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -162,5 +179,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     priceProvider: parsePriceProviderId(parsed.PRICE_PROVIDER),
     priceFetchHour: parsed.PRICE_FETCH_HOUR,
     priceCatchupHour: parseCatchupHour(parsed.PRICE_CATCHUP_HOUR),
+    backupStatusDir: parsed.BACKUP_STATUS_DIR || undefined,
+    backupMaxAgeHours: parsed.BACKUP_HEALTH_MAX_AGE_HOURS,
+    restoreCheckMaxAgeDays: parsed.BACKUP_RESTORE_CHECK_MAX_AGE_DAYS,
   };
 }

@@ -41,6 +41,26 @@ describe("deploy files: where the API listens and which proxy it trusts", () => 
     expect(web).toMatch(/^\s+expose:\n\s+- "3000"/m);
   });
 
+  it("the web container mounts the backups' status folder, read-only, and nothing else of the backups (Phase 6 I3)", () => {
+    const web = composeService(compose, "web");
+    const volumes = /^ {4}volumes:\n((?: {6}.*\n?)+)/m.exec(web)?.[1]?.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- "));
+    expect(volumes).toEqual(["- ./backups/status:/backup-status:ro"]);
+    expect(settings(web)["BACKUP_STATUS_DIR"]).toBe("/backup-status");
+    // The backup container writes that folder; both read the same limits from .env.
+    const backup = composeService(compose, "backup");
+    expect(backup).toMatch(/^\s+- \.\/backups:\/backups$/m);
+    for (const name of ["BACKUP_HEALTH_MAX_AGE_HOURS", "BACKUP_RESTORE_CHECK_MAX_AGE_DAYS"]) for (const service of [web, backup]) expect(service).toMatch(new RegExp(`^\\s+- ${name}$`, "m"));
+    for (const name of ["db", "worker", "proxy"]) expect(composeService(compose, name), name).not.toContain("backups");
+    const secrets = { SESSION_SECRET: "0123456789abcdef0123456789abcdef", SECRETS_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", DATABASE_URL: "postgres://x" };
+    // An empty line in .env is the default, as in backup.sh.
+    const config = loadConfig({ ...secrets, BACKUP_STATUS_DIR: "/backup-status", BACKUP_HEALTH_MAX_AGE_HOURS: "", BACKUP_RESTORE_CHECK_MAX_AGE_DAYS: "50" });
+    expect([config.backupStatusDir, config.backupMaxAgeHours, config.restoreCheckMaxAgeDays]).toEqual(["/backup-status", 26, 50]);
+    expect(loadConfig(secrets).backupStatusDir).toBeUndefined();
+    const script = repo("deploy/backup.sh");
+    expect(script).toContain("${BACKUP_HEALTH_MAX_AGE_HOURS:-26}");
+    expect(script).toContain("${BACKUP_RESTORE_CHECK_MAX_AGE_DAYS:-40}");
+  });
+
   it("only Caddy publishes ports, and the worker has no network settings of the API", () => {
     const proxy = composeService(compose, "proxy");
     expect(proxy).toMatch(/ports:\n\s+- "80:80"\n\s+- "443:443"/);

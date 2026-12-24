@@ -63,7 +63,10 @@ export function Layout() {
       <main className="content" id="content" tabIndex={-1}>
         {unreachable && (
           <p className="shell-notice warn" role="status">
-            {status.error instanceof Error ? status.error.message : NETWORK_ERROR_MESSAGE}
+            {status.error instanceof Error ? status.error.message : NETWORK_ERROR_MESSAGE}{" "}
+            <button type="button" className="link" onClick={() => void status.refetch()} disabled={status.isFetching}>
+              Retry
+            </button>
           </p>
         )}
         {/* Still signed in: a sign-out that failed must not pass for one that worked (audit b8-web-layout-13). */}

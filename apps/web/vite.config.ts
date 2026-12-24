@@ -13,16 +13,29 @@ export default defineConfig({
       registerType: "prompt",
       injectRegister: false,
       manifest: {
+        // `id` keeps an installed app the same app if the start page ever moves.
+        id: "/",
+        start_url: "/",
+        scope: "/",
+        lang: "en",
         name: "Meridian",
         short_name: "Meridian",
         description: "Self-hosted household finance",
         theme_color: "#0f172a",
         background_color: "#0f172a",
         display: "standalone",
-        icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+        // The PNGs are drawn from icon.svg; the maskable one has its mark inside the central 80 %
+        // and a background to the edge, because a launcher cuts it to its own shape.
+        icons: [
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+          { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+        ],
       },
       workbox: {
-        // The API is never cached: money data must always be live. Navigations to the API or to a
+        // The API is never cached: money data must always be live (no `runtimeCaching`; the API also
+        // sends `no-store`, and src/lib/pwa.test.ts checks both sides of this). Navigations to the API or to a
         // build file go to the server, which answers them as it does without a worker (a JSON
         // 404 rather than the shell; src/lib/shellRoutes.ts).
         navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,

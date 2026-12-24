@@ -219,17 +219,20 @@ describe("b8-web-layout-01: a failed background refetch of the auth status keeps
     await failRefetch(qc, AUTH_KEY, NETWORK());
     expect(qc.getQueryState(AUTH_KEY)?.status).toBe("error");
     const html = render(<App />, qc, "/accounts");
-    expect(text(html)).not.toContain("The API is unreachable");
+    expect(html).not.toContain("auth-card");
     expect(html).toContain('href="/dashboard"');
     expect(html).toContain("<h1>Accounts</h1>");
     expect(text(html)).toContain("Can't reach Meridian");
+    expect(html).toMatch(/<button[^>]*>Retry<\/button>/);
   });
 
   it("shows the full-screen message, with a way to try again, only when no status was ever loaded", async () => {
     const qc = client();
     await failRefetch(qc, AUTH_KEY, NETWORK());
     const html = render(<App />, qc, "/accounts");
-    expect(text(html)).toContain("The API is unreachable");
+    // Phase 6 (docs/design/phase-6/polish.md §3): what someone away from home reads when the installed app opens.
+    expect(html).toContain("auth-card");
+    expect(text(html)).toContain("Can't reach Meridian. Check that you are on the home network or connected to Tailscale");
     expect(html).toMatch(/<button[^>]*>Try again<\/button>/);
     expect(html).not.toContain('href="/dashboard"');
   });

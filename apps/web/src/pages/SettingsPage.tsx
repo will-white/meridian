@@ -10,6 +10,8 @@ import { bpToPpInput, dollarsToCents, ppToBp } from "../lib/investments.js";
 import { securityLabel } from "../lib/investmentForms.js";
 import { Card, CurrentOption, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
+import { BackupsCard } from "../components/settings/BackupsCard.js";
+import { InstallCard } from "../components/settings/InstallCard.js";
 import { SecuritySettings } from "../components/settings/SecuritySettings.js";
 import "./SettingsPage.css";
 
@@ -116,7 +118,7 @@ function zoneList(): string[] {
  * the cash-flow threshold and primary account, the default projection horizon
  * and the IANA time zone that defines "today" for the worker. The server
  * validates the time zone and the primary account; its message is shown as is.
- * Below it: sign-in and security (password, authenticator, sessions, household
+ * Below it: the state of the backups, how to install the app, and sign-in and security (password, authenticator, sessions, household
  * members, sign-in activity), which is not part of the household form.
  */
 export function SettingsPage() {
@@ -338,6 +340,11 @@ export function SettingsPage() {
           <ErrorText error={save.error} />
         </form>
       )}
+      {/* The installation itself: nothing here is a setting of the household. */}
+      <div className="settings-form">
+        <BackupsCard />
+        <InstallCard />
+      </div>
       {/* Outside the household form: every member manages their own sign-in, the owner also the household's members. */}
       <SecuritySettings />
     </>
