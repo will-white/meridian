@@ -176,7 +176,7 @@ describe("T41 the first row is the same for any chunking and any thread count (L
     expect(reference.timing.threads).toBe(0);
   }, 120_000);
 
-  for (const threads of [1, 2, 3]) {
+  for (const threads of [1, 2, 3, 4]) {
     it(`T41 (d) a pool of ${threads} thread${threads === 1 ? "" : "s"}, with chunks of 7, 250 and 333, gives the same output as threads 0`, async () => {
       const pool = createSimPool({ threads });
       pools.push(pool);
