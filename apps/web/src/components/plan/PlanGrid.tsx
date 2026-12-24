@@ -32,6 +32,8 @@ interface MenuState {
   rowIndex: number;
   col: number;
   anchor: DOMRect;
+  /** What opened it: the cell's "⋯" button, or its input (Ctrl+Shift+A). */
+  opener: HTMLElement;
   section?: MenuSection | undefined;
 }
 
@@ -260,7 +262,7 @@ export function PlanGrid(props: PlanGridProps) {
         focusCell(target.rowIndex, target.col);
         return true;
       },
-      openMenu: (rowIndex, col, anchor, section) => setMenu({ rowIndex, col, anchor: anchor.getBoundingClientRect(), section }),
+      openMenu: (rowIndex, col, anchor, section) => setMenu({ rowIndex, col, anchor: anchor.getBoundingClientRect(), opener: anchor, section }),
       drill: (rowIndex, col) => {
         const row = rows[rowIndex];
         const month = months[col];
@@ -271,7 +273,21 @@ export function PlanGrid(props: PlanGridProps) {
   );
 
   const onUncategorized = useCallback((month: string) => onDrill({ kind: "uncategorized", month }), [onDrill]);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const onMenuClose = useCallback(
+    (byKey: boolean) => {
+      if (byKey) menu?.opener.focus();
+      setMenu(null);
+    },
+    [menu],
+  );
+  /**
+   * After an action the focus goes to the cell's "⋯" button, not to its input: an input that takes
+   * the focus starts a draft from the value on screen, and would write it back over the new one.
+   */
+  const closeMenu = useCallback(() => {
+    menu?.opener.closest(".plan-cell")?.querySelector<HTMLElement>(".plan-menu-btn")?.focus();
+    setMenu(null);
+  }, [menu]);
   const menuRow = menu ? rows[menu.rowIndex] : undefined;
   const menuMonth = menu ? months[menu.col] : undefined;
   const menuCell = menu && menuRow ? menuRow.cells[menu.col] : undefined;
@@ -371,7 +387,7 @@ export function PlanGrid(props: PlanGridProps) {
           canEdit={locks[menu.col] === null}
           canSetRollover={!readOnly}
           busy={busy}
-          onClose={closeMenu}
+          onClose={onMenuClose}
           onFillRight={() => {
             const edits = fillRightEdits(menuRow, months, menu.col);
             if (edits.length > 0) onEdits(edits);

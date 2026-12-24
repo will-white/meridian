@@ -20,7 +20,8 @@ export interface CellMenuProps {
   /** The category's rollover can be changed (false for a viewer). */
   canSetRollover: boolean;
   busy: boolean;
-  onClose: () => void;
+  /** `byKey`: closed with Escape, so the focus belongs back where the menu was opened. A click elsewhere takes its own. */
+  onClose: (byKey: boolean) => void;
   onFillRight: () => void;
   onPlanFromAverage: (months: 3 | 6 | 12) => void;
   onClear: () => void;
@@ -42,10 +43,10 @@ export function CellMenu(props: CellMenuProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onClose(true);
     };
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
