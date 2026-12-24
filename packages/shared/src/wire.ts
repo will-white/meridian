@@ -54,6 +54,17 @@ export const MonthInput = z
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "YYYY-MM")
   .refine(yearInRange, `a month between ${MIN_INPUT_YEAR}-01 and ${MAX_INPUT_YEAR}-12`);
 
+/** The most ids one comma-separated query list may name. */
+export const MAX_QUERY_IDS = 50;
+/**
+ * `?accountIds=a,b` on a report's GET: a comma-separated list of uuids, parsed to string[].
+ * Duplicates are removed (in any letter case) before the 1 to 50 ids are counted.
+ */
+export const UuidList = z
+  .string()
+  .transform((s) => [...new Set(s.split(",").map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0))])
+  .pipe(z.array(z.string().uuid()).min(1).max(MAX_QUERY_IDS));
+
 /** The longest list (or map) a request may carry; every contract's own limit is at or below it. */
 export const MAX_LIST_ITEMS = 5000;
 /** The largest side of a split ratio (new:old) a caller or a trade file may state; far inside an integer column. */

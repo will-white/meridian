@@ -30,10 +30,12 @@ import { planRoutes } from "./routes/plan.js";
 import { priceRoutes } from "./routes/prices.js";
 import { reconcileRoutes } from "./routes/reconcile.js";
 import { recurringRoutes } from "./routes/recurring.js";
+import { reportsRoutes } from "./routes/reports.js";
 import { retirementRoutes } from "./routes/retirement.js";
 import { ruleRoutes } from "./routes/rules.js";
 import { securityRoutes } from "./routes/securities.js";
 import { settingsRoutes } from "./routes/settings.js";
+import { systemRoutes } from "./routes/system.js";
 import { transactionRoutes } from "./routes/transactions.js";
 import { userRoutes } from "./routes/users.js";
 import { valuationRoutes } from "./routes/valuation.js";
@@ -115,6 +117,9 @@ export async function buildApp({ db, config, logger, now, authNow, planner }: Bu
       await api.register(investmentViewRoutes);
       // Phase 4: the retirement planner (docs/design/phase-4/inputs-and-data.md §4.7, tax-rmd-ss §4.4).
       await api.register(retirementRoutes, { prefix: "/retirement" });
+      // Phase 6: reports and the installation's own state (docs/design/phase-6/polish.md §1.8, §4).
+      await api.register(reportsRoutes, { prefix: "/reports" });
+      await api.register(systemRoutes, { prefix: "/system" });
     },
     { prefix: "/api" },
   );

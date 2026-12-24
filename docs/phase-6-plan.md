@@ -105,6 +105,10 @@ One section per lane; each lane writes only in its own.
 
 ### Lane R
 
+**R0, scaffold.** Migration `0016_phase6_indexes` with the three indexes; the empty modules of `packages/shared` and the reports service, exported; `reportsRoutes` at `/api/reports` and `systemRoutes` at `/api/system`, registered without a route in them; `/reports` in the app and the navigation, a page that says no report is available until R4; "Import CSV" is now "Import".
+
+- `UuidList` removes duplicates in any letter case before it counts to 50, and returns lower-case ids. `QueryUuidList` of the Phase 3 contracts stays as it is.
+
 ### Lane O
 
 ### Lane I

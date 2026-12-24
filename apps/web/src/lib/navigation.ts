@@ -12,11 +12,12 @@ export const NAV_LINKS: ReadonlyArray<readonly [string, string]> = [
   ["/recurring", "Recurring"],
   ["/subscriptions", "Subscriptions"],
   ["/cashflow", "Cash flow"],
+  ["/reports", "Reports"],
   ["/alerts", "Alerts"],
   ["/rules", "Rules"],
   ["/payees", "Payees"],
   ["/connections", "Connections"],
-  ["/import", "Import CSV"],
+  ["/import", "Import"],
   ["/settings", "Settings"],
 ];
 

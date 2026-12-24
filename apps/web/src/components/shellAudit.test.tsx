@@ -638,7 +638,8 @@ describe("b8-web-layout-14: titles, landmarks and a skip link", () => {
     expect(pageTitle("/investments")).toBe("Portfolio · Investments · Meridian");
     expect(pageTitle("/investments/holdings")).toBe("Holdings · Investments · Meridian");
     expect(pageTitle(`/investments/accounts/${U(1)}`)).toBe("Account · Investments · Meridian");
-    expect(pageTitle("/import")).toBe("Import CSV · Meridian");
+    expect(pageTitle("/import")).toBe("Import · Meridian");
+    expect(pageTitle("/reports")).toBe("Reports · Meridian");
     expect(pageTitle("/nope")).toBe("Meridian");
   });
 

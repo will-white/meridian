@@ -118,13 +118,18 @@ export const transaction = pgTable(
   ],
 );
 
-export const split = pgTable("split", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  transactionId: uuid("transaction_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
-  categoryId: uuid("category_id").references(() => category.id, { onDelete: "set null" }),
-  amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
-  memo: text("memo"),
-});
+export const split = pgTable(
+  "split",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id").references(() => category.id, { onDelete: "set null" }),
+    amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+    memo: text("memo"),
+  },
+  // Deleting a transaction or a category looks its splits up through the foreign key (phase-6 design §5.2).
+  (t) => [index("split_transaction_idx").on(t.transactionId), index("split_category_idx").on(t.categoryId)],
+);
 
 /** Ordered rules: conditions (payee/description/amount/account/day) -> actions (set payee, category, tags, transfer). */
 export const rule = pgTable("rule", {
@@ -149,7 +154,8 @@ export const transactionTag = pgTable(
     transactionId: uuid("transaction_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
     tagId: uuid("tag_id").notNull().references(() => tag.id, { onDelete: "cascade" }),
   },
-  (t) => [primaryKey({ columns: [t.transactionId, t.tagId] })],
+  // The key leads with the transaction; deleting or filtering by a tag needs its own index.
+  (t) => [primaryKey({ columns: [t.transactionId, t.tagId] }), index("transaction_tag_tag_idx").on(t.tagId)],
 );
 
 /**

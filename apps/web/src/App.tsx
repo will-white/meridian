@@ -27,6 +27,7 @@ import { PricesPage } from "./pages/investments/PricesPage.js";
 import { RealizedPage } from "./pages/investments/RealizedPage.js";
 import { ReconcilePage } from "./pages/investments/ReconcilePage.js";
 import { SecuritiesPage } from "./pages/investments/SecuritiesPage.js";
+import { ReportsPage } from "./pages/reports/ReportsPage.js";
 import { PlannerRulesPage } from "./pages/retirement/PlannerRulesPage.js";
 import { ProfilePage } from "./pages/retirement/ProfilePage.js";
 import { ResultsPage } from "./pages/retirement/ResultsPage.js";
@@ -79,6 +80,7 @@ export function App() {
         <Route path="/subscriptions" element={<SubscriptionsPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/cashflow" element={<CashFlowPage />} />
+        <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
         <Route path="/accounts" element={<AccountsPage />} />

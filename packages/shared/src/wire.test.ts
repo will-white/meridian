@@ -16,6 +16,7 @@ import {
   MonthString,
   NonNegCentsInput,
   NonNegCentsString,
+  UuidList,
 } from "./wire.js";
 
 const ok = (schema: z.ZodTypeAny, value: unknown) => schema.safeParse(value).success;
@@ -53,6 +54,25 @@ describe("what a caller may send", () => {
     expect(ok(NonNegCentsString, "18446744073709551615")).toBe(true);
     expect(ok(IsoDateString, "0203-11-05")).toBe(true);
     expect(ok(MonthString, "9999-12")).toBe(true);
+  });
+});
+
+describe("UuidList", () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  it("splits, trims and removes duplicates, in the order sent", () => {
+    expect(UuidList.parse(id(2))).toEqual([id(2)]);
+    expect(UuidList.parse(` ${id(2)} , ${id(1)},${id(2)},`)).toEqual([id(2), id(1)]);
+    const letters = "abcdefab-0000-4000-8000-000000000001";
+    expect(UuidList.parse(`${letters},${letters.toUpperCase()}`)).toEqual([letters]);
+  });
+  it("takes 1 to 50 different ids and nothing else", () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => id(i)).join(",");
+    expect(UuidList.parse(ids(50))).toHaveLength(50);
+    expect(UuidList.parse(`${ids(50)},${id(0)}`)).toHaveLength(50);
+    for (const bad of [ids(51), "", " , ", "not-a-uuid", `${id(1)},x`]) expect(ok(UuidList, bad), bad.slice(0, 40)).toBe(false);
+  });
+  it("is a bounded input", () => {
+    expect(looseWireFields(z.object({ accountIds: UuidList.optional() }))).toEqual([]);
   });
 });
 
