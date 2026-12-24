@@ -312,6 +312,15 @@ export function cashStatText(cashCents: string, residualCents: string): { totalC
 }
 
 /**
+ * The Holdings Securities stat: the listed positions without the cash among them, which the Cash
+ * stat shows. `holdingsCents` counts reported cash rows, so with it the two would add up to more
+ * than the total.
+ */
+export function securitiesStatCents(holdingsCents: string, cashCents: string): string {
+  return (BigInt(holdingsCents) - BigInt(cashCents)).toString();
+}
+
+/**
  * The household's investment accounts for an account filter, from GET /accounts (never from a
  * filtered response, which lists only the chosen account): open ones, plus a closed one when it
  * is the one selected.
