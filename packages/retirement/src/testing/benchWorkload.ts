@@ -77,3 +77,34 @@ export function benchWorkloadInput(returnModel: ReturnModelConfigInput = BENCH_M
     seed,
   });
 }
+
+/**
+ * The same workload with the charges of Phase 5 on (Colorado, a marketplace plan before Medicare,
+ * IRMAA), and with `fill` a yearly conversion to the lowest of the 22% bracket, no IRMAA surcharge
+ * and the marketplace credit's limit. The amounts are this file's choice.
+ */
+export function chargedBenchInput(input: SimInput, fill = false): SimInput {
+  return {
+    ...input,
+    household: { ...input.household, state: "CO" },
+    spending: {
+      ...input.spending,
+      healthcare: input.household.people.map((p) => ({
+        personId: p.id,
+        preMedicareAnnualCents: "0",
+        preMedicareFrom: "2026-11",
+        medicareFrom: `${p.birthYear + 65}-01`,
+        medicareAnnualCents: "500000",
+        realGrowthBp: 100,
+        inBase: false,
+        medicarePartD: true,
+        marketplace: { benchmarkMonthlyCents: "110000", enrolledMonthlyCents: "110000", quotedAtAge: 60 },
+      })),
+    },
+    settings: {
+      ...input.settings,
+      charges: { ...input.settings.charges, irmaa: true, aca: "current_law", stateTax: true },
+      ...(fill ? { conversions: { kind: "fill", bracket: 2, irmaaTier: 0, underAcaLimit: true, shareBp: 10_000, window: {} } } : {}),
+    },
+  };
+}

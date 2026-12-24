@@ -26,6 +26,7 @@ import { type Assessment, type AssessFn, type EngineHooks, type TaxFunctions, ty
 import { CL_REC, HW, HW_REC, PROG_REC, PT_REC, RB_REC, RW_REC, SO_REC, SS_REC, TAX_IN, TAX_OUT, TAX_REC, TYI_REC, TY_REC, WN_REC } from "./tax/layout.js";
 import { IY_REC } from "./flows.js";
 import { CH_REC, CI_REC, CT_REC } from "./tax/charges/index.js";
+import { type FillState, createFillState } from "./conversionRule.js";
 import { CARRY, CARRY_REC, PP_COLUMNS, PP_REC, createAssessFn } from "./assess.js";
 
 export { CARRY, CARRY_REC } from "./assess.js";
@@ -145,6 +146,9 @@ export interface PathState {
   readonly conv: Float64Array;
   /** The conversion each person makes this year (after the death skip and the cap), the Roth record's input. */
   readonly convTake: Float64Array;
+  /** The scalars of the year's conversion by a rule, and the Roth records before it (conversions.ts). */
+  readonly fill: FillState;
+  readonly rothBefore: Float64Array;
   /** Gross wages of each person this year and the employee contributions to pre-tax and HSA accounts (after the caps). */
   readonly grossWages: Float64Array;
   readonly preTaxDeferral: Float64Array;
@@ -395,6 +399,8 @@ const PathStateObject = function PathStateObject(this: PathStateFields, run: Pre
   this.ssRate = new Float64Array(P);
   this.conv = person();
   this.convTake = person();
+  this.fill = createFillState();
+  this.rothBefore = new Float64Array(2 * RB_REC);
   this.grossWages = person();
   this.preTaxDeferral = person();
   this.value = perAccount();

@@ -400,7 +400,8 @@ export function compileContributions(
 /**
  * The scheduled conversions of a frozen input. `rothTarget[i]` is person i's Roth account (or −1).
  * Errors: `person_missing`, `conversion_invalid` (a year outside the plan, two entries for one
- * person and year), `conversion_no_roth` (a person with a conversion and no Roth account).
+ * person and year), `conversion_no_roth` (a person with a conversion and no Roth account). Empty
+ * when the settings convert by a rule (conversionRule.ts), which the list never joins.
  */
 export function compileConversions(input: SimInput, clock: PlanClock, rothTarget: Int16Array): ConversionTables {
   const Y = clock.years;
@@ -409,7 +410,8 @@ export function compileConversions(input: SimInput, clock: PlanClock, rothTarget
   const nominal = new Float64Array(P * Y);
   const target = new Int16Array(P).fill(-1);
   const seen = new Set<string>();
-  for (const v of input.rothConversions) {
+  const list = input.settings.conversions.kind === "schedule" ? input.rothConversions : [];
+  for (const v of list) {
     const i = personIndexOf(input, v.personId, `the conversion of ${v.year}`);
     const t = v.year - clock.startYear;
     if (t < 0 || t >= Y) throw new EngineInputError("conversion_invalid", `the conversion of ${v.year} for ${v.personId} is outside the plan's years ${clock.startYear} to ${clock.startYear + Y - 1}`);
@@ -422,7 +424,7 @@ export function compileConversions(input: SimInput, clock: PlanClock, rothTarget
     if (v.dollars === "today") real[i * Y + t] = amount;
     else nominal[i * Y + t] = amount;
   }
-  return { count: input.rothConversions.length, years: Y, personCount: P, target, real, nominal };
+  return { count: list.length, years: Y, personCount: P, target, real, nominal };
 }
 
 /**

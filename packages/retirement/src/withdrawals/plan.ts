@@ -199,7 +199,8 @@ function findLimit(p: WithdrawalPlanner): void {
  * The year's amount into `p.x` once `p.lo` is known to leave it short (`p.hlo < −TOL`, its room in
  * `p.roomLo`) and more than `p.lo` exists: the module comment from `hT` on.
  */
-function fundAbove(p: WithdrawalPlanner, total: number): void {
+function fundAbove(p: WithdrawalPlanner): void {
+  const total = p.tiers.total;
   p.x = total;
   netAt(p);
   const hT = p.hx;
@@ -228,8 +229,9 @@ const BRACKET_CALLS = 3;
 const BRACKET_TOL = 1;
 
 /** `h(p.x)` into `p.bracketGap`: `p.x` dollars from the penalty-free pre-tax accounts alone (the tiers are built with room 0, so they are position 5). */
-function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView, preTax: number): void {
+function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView): void {
   const A = view.accountCount;
+  const preTax = p.tiers.cap[TIER.ROTH_FREE]!;
   const ac = p.tiers.accountCap;
   const share = preTax > 0 ? p.x / preTax : 0;
   for (let a = 0; a < A; a++) p.w[a] = ac[TIER.ROTH_FREE * A + a]! * share;
@@ -251,7 +253,7 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   buildTiers(view, tiers);
   const preTax = tiers.cap[TIER.ROTH_FREE]!;
   p.x = 0;
-  bracketGapAt(p, view, preTax);
+  bracketGapAt(p, view);
   p.hlo = p.hx;
   p.roomLo = p.room;
   let gap = p.bracketGap;
@@ -260,7 +262,7 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   let x = gap < preTax ? gap : preTax;
   for (let k = 0; k < BRACKET_CALLS; k++) {
     p.x = x;
-    bracketGapAt(p, view, preTax);
+    bracketGapAt(p, view);
     const h = p.bracketGap;
     const near = h <= BRACKET_TOL && h >= -BRACKET_TOL;
     if (near || (h > 0 && x >= preTax)) break;
@@ -288,7 +290,7 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
   buildTiers(view, tiers);
   const total = tiers.total;
   const tol = CASH_TOL;
-  let x: number;
+  // Each branch leaves the amount in `p.x`: a local that starts from a literal 0 in one of them would be an object, one a call.
   if (targetYear) {
     p.released = Number.NaN;
     if (!fills) {
@@ -297,11 +299,10 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
       p.hlo = p.hx;
       p.roomLo = p.room;
     }
-    if (p.hlo >= -tol || !(total > 0)) x = 0;
+    if (p.hlo >= -tol || !(total > 0)) p.x = 0;
     else {
       p.lo = 0;
-      fundAbove(p, total);
-      x = p.x;
+      fundAbove(p);
     }
   } else {
     let rmd = 0;
@@ -313,18 +314,15 @@ export function planWithdrawalsWith(p: WithdrawalPlanner, view: WithdrawalView, 
     p.x = wd;
     netAt(p);
     const h1 = p.hx;
-    if (h1 >= -tol || wd >= total) x = wd;
-    else {
+    if (!(h1 >= -tol || wd >= total)) {
       p.lo = wd;
       p.hlo = h1;
       p.roomLo = p.room;
-      fundAbove(p, total);
-      x = p.x;
+      fundAbove(p);
     }
   }
-  tiers.amount = x;
+  tiers.amount = p.x;
   fillTiers(tiers, w);
-  p.x = x;
   p.assess = NO_ASSESS;
   return p.converged === 1;
 }

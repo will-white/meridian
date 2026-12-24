@@ -7,7 +7,7 @@ import { prepare } from "../prepare.js";
 import { float64Bits } from "../selftest.js";
 import { createProductionState, simulateChunk, simulateRun } from "../simulate.js";
 import { simulatePath as simulatePathInto } from "../loop.js";
-import { account, buildSimInput } from "../testing/index.js";
+import { BENCH_MODELS, account, benchWorkloadInput, buildSimInput, chargedBenchInput } from "../testing/index.js";
 import { type SimPool, createSimPool, runSimulation } from "./index.js";
 
 // T41 (engine-and-returns §7): golden runs, and chunk and thread invariance (L5).
@@ -188,4 +188,25 @@ describe("T41 the first row is the same for any chunking and any thread count (L
       expect(pool.liveWorkers).toBe(threads);
     }, 120_000);
   }
+});
+
+describe("Phase 5: a run with every charge and a conversion fill (chargedBenchInput)", () => {
+  it("gives the same output on 0, 1 and 3 threads and for any chunking", async () => {
+    const input = chargedBenchInput(benchWorkloadInput(BENCH_MODELS.bootstrap, 500), true);
+    const reference = await runSimulation(input, { threads: 0 });
+    const run = prepare(input);
+    const one = simulateRun(run, createProductionState(run));
+    summariesEqual(one, simulateRun(run, createProductionState(run), 7));
+    // The rule is at work: without it the same paths pay other taxes.
+    const plain = prepare(chargedBenchInput(benchWorkloadInput(BENCH_MODELS.bootstrap, 500)));
+    expect(sameArray(one.taxesReal, simulateRun(plain, createProductionState(plain)).taxesReal)).toBe(false);
+    for (const threads of [1, 3]) {
+      const pool = createSimPool({ threads });
+      try {
+        outputsEqual(reference, await pool.run(input, { chunkPaths: 7 }), `${threads} threads`);
+      } finally {
+        await pool.close();
+      }
+    }
+  }, 120_000);
 });
