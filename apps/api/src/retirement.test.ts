@@ -14,6 +14,7 @@ import {
   RetirementProfileDoc,
   RunPathResponse,
   RunRequestResponse,
+  AuditList,
   ScenarioView,
   SimInput,
   SimRunDetail,
@@ -530,6 +531,17 @@ describe.skipIf(!TEST_DATABASE_URL)("case 36: the error codes of the §4.8 table
     expectError(await p.t.call({ method: "PATCH", url: `${R}/runs/${firstRun}`, payload: { pinned: true } }), 409, "pin_limit");
     // A note alone is fine.
     expect((await p.t.call({ method: "PATCH", url: `${R}/runs/${firstRun}`, payload: { note: "kept" } })).statusCode).toBe(200);
+  });
+
+  it("a deleted scenario is listed by GET /audit?action=delete and comes back by its revert route", async () => {
+    const made = parsed(ScenarioView, await p.t.call({ method: "POST", url: `${R}/scenarios`, payload: { name: "Second thoughts" } }));
+    expect((await p.t.call({ method: "DELETE", url: `${R}/scenarios/${made.id}` })).statusCode).toBe(200);
+    const list = parsed(AuditList, await p.t.call({ method: "GET", url: "/api/audit?entity=scenario&action=delete" }));
+    expect(list.items.every((e) => e.action === "delete")).toBe(true);
+    const deletion = list.items.find((e) => e.entityId === made.id)!;
+    const back = parsed(ScenarioView, await p.t.call({ method: "POST", url: `${R}/scenarios/${made.id}/revert`, payload: { auditId: deletion.id, expectedRevision: 0 } }));
+    expect(back).toMatchObject({ id: made.id, name: "Second thoughts", isDefault: false });
+    expect((await p.t.call({ method: "DELETE", url: `${R}/scenarios/${made.id}` })).statusCode).toBe(200);
   });
 
   it("409 revert_invalid: a history entry that is not a change of the profile", async () => {

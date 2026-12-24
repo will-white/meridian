@@ -34,17 +34,24 @@
  * ```
  * h(x) = bracketTop − ORD_TAXABLE + UNUSED_DEDUCTION
  * h(0) ≤ 0: X = 0                              (its call is a target year's net(0))
- * x = h(0), clamped to the pre-tax money; at most 3 evaluations, stopping at |h| ≤ 1:
- *     x = x + h ÷ slope of the last two points  (a slope below 0.2 counts as 1)
+ * x = h(0), or all the pre-tax money when that is less
+ * h(x) ≥ 0 with all of it: X = x
+ * (a, b) = (0, x), h(a) > 0 > h(b); at most BRACKET_CALLS evaluations, stopping at |h| ≤ 0.01:
+ *     x = false position on h (Illinois halving; the midpoint outside (a, b))
+ *     h(x) > 0: a = x, else b = x
+ * cut short: X = a, the largest amount found under the top
  * ```
  *
- * The slope is above 1 where more income makes more of the benefits taxable. Sales that follow can
- * add a little ordinary income, so the bracket is a target of the order, not a promise.
+ * The slope of the taxable income is above 1 where more income makes more of the benefits taxable
+ * or the senior deduction smaller, so `h(0)` is at or past the top. Sales that follow can add a
+ * little ordinary income, so the bracket is a target of the order, not a promise.
  *
  * **Income steps** (Phase 5 charges.md §7). The marketplace credit ends at a limit of annual income:
  * one dollar above it `net` falls by the whole remaining credit. Colorado's tax steps up at 300,000
- * of AGI and, for some people of 55 to 64, at 75,000 or 95,000. So `net(total) ≤ TOL` does not say
- * that no smaller amount pays the year, and an amount found past a step may not be the smallest.
+ * of AGI and, for some people of 55 to 64, at 75,000 or 95,000. The credit also ends below the
+ * poverty line, which a larger amount can cross downward when it sells at a loss. So `net(total) ≤
+ * TOL` does not say that no smaller amount pays the year, and an amount found past a step may not be
+ * the smallest.
  * `assess` reports the income left below each step (its room). With `x` the amount found so far
  * (`solve(lo, total)`, or `total` when even that is short), while a step lies between `lo` and `x`:
  *
@@ -61,6 +68,13 @@
  *
  * No step pays the year below it: `w = fill(x)`. A year whose amount lies below every step costs no
  * extra call.
+ *
+ * An income can also rise over the poverty line and fall below it again before `x` (gains are sold
+ * first, then losses). Where it is below the line at `lo` and at `x`, `findAboveLine` climbs toward
+ * the most income between them, and stops at the first amount above the line: when that pays the
+ * year, `w = fill(solve(lo, it))`, else `lo` moves there and the line is a step ahead of it. An income
+ * that dips below the line and is above it again at `x` shows no step: that a smaller amount, before
+ * the dip, pays the year can then be missed.
  *
  * When no amount pays the year, everything is taken, as without a limit. The hook returns whether the
  * year ended as this contract says; false only when the solver ran out of calls.
@@ -120,8 +134,9 @@ export interface WithdrawalPlanner extends SolveState {
   hxc: number;
 }
 
-/** The income steps: the marketplace credit's limit and the state's two (`CH.STATE_SS_ROOM`, `CH.STATE_ADDBACK_ROOM`). */
-const STEPS = 3;
+/** The income steps: the marketplace credit's limit, the state's two (`CH.STATE_SS_ROOM`, `CH.STATE_ADDBACK_ROOM`) and the poverty line (`CH.POVERTY_ROOM`), which is crossed downward. */
+const STEPS = 4;
+const POVERTY = 3;
 
 const NO_ASSESS: AssessFn = () => undefined;
 
@@ -183,6 +198,7 @@ function notePoint(p: WithdrawalPlanner): void {
   rooms[0] = p.probe.cliffRoom;
   rooms[1] = charges[CH.STATE_SS_ROOM]!;
   rooms[2] = charges[CH.STATE_ADDBACK_ROOM]!;
+  rooms[POVERTY] = charges[CH.POVERTY_ROOM]!;
   const pays = p.hx >= -CASH_TOL;
   for (let k = 0; k < STEPS; k++) paid[k] = pays ? rooms[k]! : paid[k]!;
 }
@@ -211,9 +227,8 @@ const CLIFF_NEAR = 0.01;
 /**
  * The largest amount below the next income step in `[p.lo, p.hi]` into `p.xc` with its net in
  * `p.hxc`, and `p.lo`'s rooms moved there; the steps it reaches are no longer ahead (module
- * comment). Income is continuous, piecewise linear and not decreasing in the amount, and so is the
- * smallest room the other way round, so false position closes in quickly. False when `p.lo` has no
- * step ahead below `p.hi`.
+ * comment). Income is continuous and piecewise linear in the amount, and so is the smallest room, so
+ * false position closes in quickly. False when `p.lo` has no step ahead below `p.hi`.
  */
 function findStep(p: WithdrawalPlanner): boolean {
   let a = p.lo;
@@ -262,6 +277,42 @@ function findStep(p: WithdrawalPlanner): boolean {
   return true;
 }
 
+/** The most evaluations spent on finding an income above the poverty line. */
+const LINE_CALLS = 7;
+
+/**
+ * An amount in `(p.lo, p.hi)` whose income is above the poverty line into `p.x`, with its net in
+ * `p.hx` and its rooms in `p.rooms`; false when none was found. The income there has at most one
+ * peak in practice (module comment), so the larger part beside the best amount yet is halved.
+ */
+function findAboveLine(p: WithdrawalPlanner): boolean {
+  let a = p.lo;
+  let b = p.hi;
+  let m = (a + b) / 2;
+  p.x = m;
+  if (p.calls >= p.limit) return false;
+  netAt(p);
+  let best = p.rooms[POVERTY]!;
+  for (let k = 1; k < LINE_CALLS && best < 0 && p.calls < p.limit; k++) {
+    const upper = (m + b) / 2;
+    const lower = (a + m) / 2;
+    const up = b - m > m - a;
+    const y = up ? upper : lower;
+    p.x = y;
+    netAt(p);
+    const room = p.rooms[POVERTY]!;
+    const better = room > best;
+    // The peak is beside the better of the two: the part beyond the other one goes.
+    const below = up ? m : y;
+    const above = up ? y : m;
+    a = up === better ? below : a;
+    b = up === better ? b : above;
+    m = better ? y : m;
+    best = better ? room : best;
+  }
+  return best >= 0;
+}
+
 /**
  * The year's amount into `p.x` once `p.lo` is known to leave it short (`p.hlo < −TOL`, its rooms in
  * `p.roomsLo`) and more than `p.lo` exists: the module comment from `hT` on.
@@ -280,6 +331,19 @@ function fundAbove(p: WithdrawalPlanner): void {
   }
   const found = p.x;
   p.hi = found;
+  if (p.roomsLo[POVERTY]! < 0 && p.roomsHi[POVERTY]! < 0 && findAboveLine(p)) {
+    if (p.hx >= -CASH_TOL) {
+      if (p.hx <= CASH_TOL) return;
+      p.hi = p.x;
+      p.hhi = p.hx;
+      solve(p, netAt);
+      return;
+    }
+    p.lo = p.x;
+    p.hlo = p.hx;
+    roomsToLo(p);
+    p.ahead[POVERTY] = 1;
+  }
   while (findStep(p)) {
     if (p.hxc >= -CASH_TOL) {
       p.x = p.xc;
@@ -295,8 +359,9 @@ function fundAbove(p: WithdrawalPlanner): void {
   p.x = found;
 }
 
-const BRACKET_CALLS = 3;
-const BRACKET_TOL = 1;
+/** The most evaluations of the bracket search beside `h(0)`, and the distance from the top that is near enough, in dollars. */
+const BRACKET_CALLS = 20;
+const BRACKET_TOL = 0.01;
 
 /** `h(p.x)` into `p.bracketGap`: `p.x` dollars from the penalty-free pre-tax accounts alone (the tiers are built with room 0, so they are position 5). */
 function bracketGapAt(p: WithdrawalPlanner, view: WithdrawalView): void {
@@ -328,22 +393,43 @@ function findBracketRoom(p: WithdrawalPlanner, view: WithdrawalView, targetYear:
   roomsToLo(p);
   let gap = p.bracketGap;
   if ((targetYear && p.hx >= -CASH_TOL) || !(gap > 0) || !(preTax > 0)) return;
-  let last = 0;
+  // `a` stays under the top and `b` past it. Every candidate is computed before the choice between them (solve.ts).
+  let a = 0;
+  let b = preTax;
+  let hb = 0;
+  let side = 0;
   let x = gap < preTax ? gap : preTax;
-  for (let k = 0; k < BRACKET_CALLS; k++) {
+  for (let k = 0; k < BRACKET_CALLS && p.calls < p.limit; k++) {
     p.x = x;
     bracketGapAt(p, view);
     const h = p.bracketGap;
     const near = h <= BRACKET_TOL && h >= -BRACKET_TOL;
-    if (near || (h > 0 && x >= preTax)) break;
-    const slope = (gap - h) / (x - last);
-    const next = x + h / (slope >= 0.2 ? slope : 1);
-    last = x;
-    gap = h;
-    x = next > 0 ? (next < preTax ? next : preTax) : 0;
-    if (x === last) break;
+    if (near || (h > 0 && x >= preTax)) {
+      a = x;
+      break;
+    }
+    const halfGap = gap / 2;
+    const halfHb = hb / 2;
+    if (h > 0) {
+      a = x;
+      gap = h;
+      hb = side === 1 ? halfHb : hb;
+      side = 1;
+    } else {
+      b = x;
+      hb = h;
+      gap = side === -1 ? halfGap : gap;
+      side = -1;
+    }
+    const width = b - a;
+    if (width <= CASH_TOL / 2) break;
+    // With nothing found past the top yet (`hb` = 0) the next trial is `b`, all the pre-tax money.
+    const next = a + (width * gap) / (gap - hb);
+    const midpoint = (a + b) / 2;
+    const inside = next > a && next < b;
+    x = inside ? next : hb < 0 ? midpoint : b;
   }
-  tiers.bracketRoom = x;
+  tiers.bracketRoom = a;
 }
 
 /** The planner's form of `planWithdrawals`: the year's tiers, the contract of the module comment, `w` written; false when the solver ran out of calls. */

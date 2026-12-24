@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defaultRunSettings, RetirementProfileDoc, ScenarioSummary, ScenarioView, type RetirementProfileDocInput } from "@meridian/shared";
 import { auditLog, scenario, simRun } from "../schema/index.js";
@@ -170,6 +170,38 @@ describe.skipIf(!TEST_DATABASE_URL)("the scenario service (inputs case 23)", () 
     await expect(revertScenario(t.db, retire58.id, { auditId: profileRow!.id, expectedRevision: 5 }, q, ctx())).rejects.toMatchObject({ status: 409, code: "revert_invalid" });
   });
 
+  it("a deleted scenario comes back from its history: same id, place, changes and settings, not the default", async () => {
+    const doc = edit((await getProfile(t.db, q)).doc!, (d) => (d.people.p1.retirementAge = 61));
+    const made = await createScenario(t.db, { name: "Work longer", notes: "One more", doc, profileRevision, settings: { ...defaultRunSettings(), seed: 9 } }, q, ctx());
+    const gone = async () => (await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, made.id), eq(auditLog.action, "delete"))).orderBy(desc(auditLog.at)).limit(1))[0]!.id;
+    const restore = (auditId: string, expectedRevision = 0) => revertScenario(t.db, made.id, { auditId, expectedRevision }, q, ctx());
+    await deleteScenario(t.db, made.id, ctx());
+    const deletion = await gone();
+
+    // Only its own deletion brings it back, and only when asked for as a restore.
+    const [created] = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, made.id), eq(auditLog.action, "create")));
+    await expect(restore(created!.id)).rejects.toMatchObject({ status: 409, code: "revert_invalid" });
+    await expect(restore(deletion, 1)).rejects.toMatchObject({ status: 404, code: "not_found" });
+    await expect(revertScenario(t.db, retire58.id, { auditId: deletion, expectedRevision: 0 }, q, ctx())).rejects.toMatchObject({ status: 409, code: "revert_invalid" });
+    // Its name was taken meanwhile.
+    const taker = await createScenario(t.db, { name: "work LONGER" }, q, ctx());
+    await expect(restore(deletion)).rejects.toMatchObject({ status: 409, code: "name_taken" });
+    await deleteScenario(t.db, taker.id, ctx());
+
+    const back = await restore(deletion);
+    expect(back).toMatchObject({ id: made.id, name: "Work longer", notes: "One more", isDefault: false, archived: false, position: made.position, overrides: made.overrides, inputHash: made.inputHash, latestRun: null });
+    expect(back.settings.seed).toBe(9);
+    await expect(restore(deletion)).rejects.toMatchObject({ status: 409, code: "revision_conflict" });
+    const [last] = await t.db.select().from(auditLog).where(eq(auditLog.entityId, made.id)).orderBy(desc(auditLog.at)).limit(1);
+    expect(last).toMatchObject({ action: "create", before: null, after: { name: "Work longer", position: made.position } });
+
+    // An archived one comes back archived.
+    await updateScenario(t.db, made.id, { expectedRevision: back.revision, archived: true }, q, ctx());
+    await deleteScenario(t.db, made.id, ctx());
+    expect((await restore(await gone())).archived).toBe(true);
+    await deleteScenario(t.db, made.id, ctx());
+  });
+
   it("copyFromId copies the overrides and settings; the list is in position order, archived ones on request", async () => {
     const copy = await createScenario(t.db, { name: "Copy of 58", copyFromId: retire58.id }, q, ctx());
     expect(copy.overrides).toEqual({ people: { p1: { retirementAge: 58 } } });
@@ -191,5 +223,10 @@ describe.skipIf(!TEST_DATABASE_URL)("the scenario service (inputs case 23)", () 
     const archived = await updateScenario(t.db, made[0]!, { expectedRevision: 1, archived: true }, q, ctx());
     await createScenario(t.db, { name: "Fiftieth" }, q, ctx());
     await expect(updateScenario(t.db, made[0]!, { expectedRevision: archived.revision, archived: false }, q, ctx())).rejects.toMatchObject({ status: 409, code: "too_many_scenarios" });
+    // So is bringing a deleted one back.
+    await deleteScenario(t.db, made[1]!, ctx());
+    await createScenario(t.db, { name: "In its place" }, q, ctx());
+    const [deletion] = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, made[1]!), eq(auditLog.action, "delete")));
+    await expect(revertScenario(t.db, made[1]!, { auditId: deletion!.id, expectedRevision: 0 }, q, ctx())).rejects.toMatchObject({ status: 409, code: "too_many_scenarios" });
   });
 });

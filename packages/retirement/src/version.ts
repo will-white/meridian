@@ -13,7 +13,10 @@ import manifestJson from "../data/manifest.json" with { type: "json" };
 import { sha256Hex } from "./sha256.js";
 
 /**
- * 2.0.1 with the fixes of the Phase 5 review: the smallest withdrawal below Colorado's income steps
+ * 2.0.2 with the fixes of the last check: the `bracket_fill` order ends at the bracket's top to a cent
+ * (after three steps it could pass it by 2,000 dollars), the withdrawal search knows the poverty line
+ * as an income step, and the rounding residue of an emptied portfolio is no money to guardrails,
+ * floor and ceiling or the withdrawal rate. 2.0.1 with the fixes of the Phase 5 review: the smallest withdrawal below Colorado's income steps
  * too, and Medicare costs from an HSA only once its owner is 65 (this one can move a number with
  * every charge off). 2.0.0 with Phase 5's charges in the year loop (IRMAA, the marketplace premium and credit, state
  * income tax); with every charge off the numbers are those of 1.0.1. 1.0.0 at build step 21; 1.0.1 with the Stage A review fixes that change numbers (the married
@@ -21,7 +24,7 @@ import { sha256Hex } from "./sha256.js";
  * boundary rounding of the bracket rates). Bump it with any change that can alter a number the
  * engine produces.
  */
-export const ENGINE_VERSION = "2.0.1";
+export const ENGINE_VERSION = "2.0.2";
 
 export interface DataManifestFile {
   path: string;

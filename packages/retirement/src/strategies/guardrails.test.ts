@@ -260,3 +260,26 @@ describe("ST-12 and ST-13 the limits", () => {
     expect(decide(tb, one, { ...view, alive: [1, 0] }).rule).toBe(RULE.FREEZE);
   });
 });
+
+describe("an emptied portfolio", () => {
+  it("a rounding residue is no money: no rule, and the adjustment stays, as at 0", () => {
+    // After everything is withdrawn, 1e-11 dollars can be left. Read as money, that is a withdrawal
+    // rate beyond every guard and a cut of 10% for the rest of the plan.
+    const tb = guardrails(50_000);
+    for (const P of [0, 3.8e-12, 0.005]) {
+      const state = new Float64Array(STRATEGY_STATE_LENGTH);
+      decide(tb, state, { t: 0, cpi: 1, portfolioStart: 1_000_000 });
+      const d = decide(tb, state, { t: 1, cpi: 1.03, portfolioStart: P, prevInflation: 0.03, prevPortfolioReturn: -0.1 });
+      expect(d.rule, `P ${P}`).toBe(0);
+      expect(state[SLOT.ADJUST]).toBe(1);
+      expect(d.spend).toBeCloseTo(51_500, CENT);
+    }
+  });
+
+  it("a residue does not start the track either", () => {
+    const tb = guardrails(50_000);
+    const state = new Float64Array(STRATEGY_STATE_LENGTH);
+    decide(tb, state, { t: 0, cpi: 1, portfolioStart: 3.8e-12 });
+    expect(state[SLOT.STARTED]).toBe(0);
+  });
+});

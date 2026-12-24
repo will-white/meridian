@@ -285,3 +285,51 @@ describe("two income steps between nothing and the amount: each segment is tried
     expect(amount(need, total)).toBeCloseTo(x, 1);
   });
 });
+
+describe("income that falls through the poverty line as more is sold at a loss (charges.md §7.4, K10)", () => {
+  // Income 20,000 − x/2, the line at 16,000: past x = 8,000 the credit, 12,000, is gone.
+  // net(x) = 0.9x − need − (x > 8,000 ? 12,000 : 0).
+  const assessOf = (need: number): AssessFn => (w, out) => {
+    const x = w[0]!;
+    out.net = 0.9 * x - need - (x > 8000 ? 12000 : 0);
+    out.cliffRoom = CLIFF_NONE;
+    out.charges[CH.POVERTY_ROOM] = 20000 - x / 2 - 16000;
+  };
+  it.each([
+    // Below the step: 7,000 ÷ 0.9, whether everything would pay the year or leave it short.
+    [7000, 30000, 7777.78],
+    [7000, 20000, 7777.78],
+    // 8,000 leaves 7,200, which is not 7,500, so past it: 19,500 ÷ 0.9.
+    [7500, 30000, 21666.67],
+  ])("need %d of %d takes %d", (need, total, x) => {
+    const w = new Float64Array(1);
+    expect(planWithdrawalsWith(createWithdrawalPlanner(1), view(total), createSpendDecision(), assessOf(need), w)).toBe(true);
+    expect(w[0]).toBeCloseTo(x, 1);
+  });
+});
+
+describe("income that is above the poverty line only between two amounts (charges.md §7.4, K11)", () => {
+  // Gains first, then losses: income 10,000 + x/2 up to x = 20,000, then 20,000 − (x − 20,000)/2. The
+  // line at 16,000 is passed upward at x = 12,000 and downward at 28,000; outside, the credit, 12,000, is
+  // gone. net(x) = 0.9x − need − (outside ? 12,000 : 0).
+  const assessOf = (need: number): AssessFn => (w, out) => {
+    const x = w[0]!;
+    const room = (x <= 20000 ? 10000 + x / 2 : 20000 - (x - 20000) / 2) - 16000;
+    out.net = 0.9 * x - need - (room < 0 ? 12000 : 0);
+    out.cliffRoom = CLIFF_NONE;
+    out.charges[CH.POVERTY_ROOM] = room;
+  };
+  it.each([
+    // Inside: 18,000 ÷ 0.9 and 25,000 ÷ 0.9. Everything, 38,000, leaves the second year 2,800 short.
+    [18000, 100000, 20000],
+    [25000, 38000, 27777.78],
+    // 9,000 ÷ 0.9 = 10,000 is still below the line, so the credit's start, 12,000 (with 1,800 over).
+    [9000, 100000, 12000],
+    // 28,000 leaves 25,200, which is not 26,000, so past it: 38,000 ÷ 0.9.
+    [26000, 100000, 42222.22],
+  ])("need %d of %d takes %d", (need, total, x) => {
+    const w = new Float64Array(1);
+    expect(planWithdrawalsWith(createWithdrawalPlanner(1), view(total), createSpendDecision(), assessOf(need), w)).toBe(true);
+    expect(w[0]).toBeCloseTo(x, 1);
+  });
+});

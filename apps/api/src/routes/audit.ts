@@ -17,6 +17,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
       ...(q.entity !== undefined ? { entity: q.entity } : {}),
       ...(q.entities !== undefined ? { entities: q.entities } : {}),
       ...(q.entityId !== undefined ? { entityId: q.entityId } : {}),
+      ...(q.action !== undefined ? { action: q.action } : {}),
       ...(q.batchId !== undefined ? { batchId: q.batchId } : {}),
       ...(q.cursor !== undefined ? { cursor: q.cursor } : {}),
       ...(q.wholeBatches !== undefined ? { wholeBatches: q.wholeBatches } : {}),

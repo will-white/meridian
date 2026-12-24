@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
-import type { ScenarioSummary, UpdateScenarioBody } from "@meridian/shared";
+import type { RevertScenarioBody, ScenarioSummary, UpdateScenarioBody } from "@meridian/shared";
 import { api } from "../../lib/api.js";
-import { deleteScenarioConfirm, resultsPageState, scenarioListNote, scenarioRows, type ScenarioRow } from "../../lib/retirementStates.js";
+import { deletedScenarios, deleteScenarioConfirm, resultsPageState, scenarioListNote, scenarioRows, type ScenarioRow } from "../../lib/retirementStates.js";
 import { useIsViewer } from "../../components/investments/queries.js";
-import { invalidateRetirement, useScenarios } from "../../components/retirement/queries.js";
+import { invalidateRetirement, useScenarioDeletions, useScenarios } from "../../components/retirement/queries.js";
 import { NewScenarioDialog, RenameScenarioDialog } from "../../components/retirement/ScenarioDialogs.js";
 import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
 
@@ -25,6 +25,12 @@ export function ScenariosPage() {
   });
   const remove = useMutation({ mutationFn: (id: string) => api(`/retirement/scenarios/${id}`, { method: "DELETE" }), onSettled: refresh });
 
+  const bringBack = useMutation({
+    mutationFn: ({ id, auditId }: { id: string; auditId: string }) => api(`/retirement/scenarios/${id}/revert`, { method: "POST", body: { auditId, expectedRevision: 0 } satisfies RevertScenarioBody }),
+    onSettled: refresh,
+  });
+  const deletions = useScenarioDeletions(!isViewer);
+
   if (scenarios.data === undefined) return scenarios.error ? <ErrorText error={scenarios.error} /> : <p className="muted">Loading…</p>;
   const items = scenarios.data.items;
   if (items.length === 0) {
@@ -35,10 +41,14 @@ export function ScenariosPage() {
       </Empty>
     ) : null;
   }
-  const busy = change.isPending || remove.isPending;
-  const act = (s: ScenarioSummary, action: ScenarioRow["actions"][number]) => {
+  const busy = change.isPending || remove.isPending || bringBack.isPending;
+  const reset = () => {
     change.reset();
     remove.reset();
+    bringBack.reset();
+  };
+  const act = (s: ScenarioSummary, action: ScenarioRow["actions"][number]) => {
+    reset();
     const patch = (body: Omit<UpdateScenarioBody, "expectedRevision">) => change.mutate({ id: s.id, body: { expectedRevision: s.revision, ...body } });
     switch (action) {
       case "open":
@@ -68,6 +78,7 @@ export function ScenariosPage() {
   );
   const note = scenarioListNote(items);
   const archived = items.filter((s) => s.archived).length;
+  const deleted = isViewer ? [] : deletedScenarios(deletions.data?.items ?? [], items);
   return (
     <>
       <Card
@@ -84,12 +95,40 @@ export function ScenariosPage() {
         }
       >
         {note && <p className="muted">{note}</p>}
-        <ErrorText error={change.error ?? remove.error} />
+        <ErrorText error={change.error ?? remove.error ?? bringBack.error} />
         {list(false)}
         {archived > 0 && (
           <details className="ret-details">
             <summary>Archived ({archived})</summary>
             {list(true)}
+          </details>
+        )}
+        {deleted.length > 0 && (
+          <details className="ret-details">
+            <summary>Deleted ({deleted.length})</summary>
+            <p className="muted small">Restoring brings back a scenario's changes and run settings, not its runs or studies.</p>
+            <ul className="ret-items">
+              {deleted.map((d) => (
+                <li key={d.id} className="ret-item">
+                  <strong>{d.name}</strong>
+                  <span className="muted small">{d.deletedText}</span>
+                  <div className="row wrap">
+                    <button
+                      type="button"
+                      className="link small"
+                      disabled={busy}
+                      aria-label={`Restore ${d.name}`}
+                      onClick={() => {
+                        reset();
+                        bringBack.mutate({ id: d.id, auditId: d.auditId });
+                      }}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           </details>
         )}
       </Card>

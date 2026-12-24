@@ -1,8 +1,8 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { activeJobsByConnection, connection, dismissSyncGap, enqueueJob, importLog, job as jobTable, listRecentJobs } from "@meridian/db";
+import { activeJobsByConnection, connection, dismissSyncGap, enqueueJob, hurryJob, importLog, listRecentJobs } from "@meridian/db";
 import {
   ConnectionView,
   CreateSimplefinConnectionBody,
@@ -72,7 +72,8 @@ export async function connectionRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Queue a sync now (or, while a setup token is stored and not yet claimed, the claim). The
    * worker picks it up within its poll interval. One sync per connection
-   * is queued or running at a time, so "sync now" during one returns that one. A full resync
+   * is queued or running at a time, so "sync now" during one returns that one; one that waits to be
+   * tried again after a failure is due at once. A full resync
    * (the whole first-sync window again, for after a bank was unreadable) is never dropped that
    * way: a sync still waiting is turned into one, and while one is running the answer is 409
    * `sync_running`.
@@ -94,7 +95,7 @@ export async function connectionRoutes(app: FastifyInstance): Promise<void> {
       if (row.claimTokenEnc && !row.accessUrlEnc) {
         const claim = await enqueueJob(app.db, "simplefin.claim", { connectionId: row.id }, { dedupe: true });
         if (row.status !== "disabled") await app.db.update(connection).set({ status: "claiming", updatedAt: new Date() }).where(eq(connection.id, row.id));
-        return toJobView(claim);
+        return toJobView((claim.created ? undefined : await hurryJob(app.db, claim.id)) ?? claim);
       }
       if (!row.accessUrlEnc) {
         throw badRequest(
@@ -107,15 +108,13 @@ export async function connectionRoutes(app: FastifyInstance): Promise<void> {
       const fullResync = request.body.fullResync && !request.body.balancesOnly;
       if (fullResync) payload["fullResync"] = true;
       const queued = await enqueueJob(app.db, type, payload, { dedupe: true });
-      if (queued.created || !fullResync || queued.payload["fullResync"] === true) return toJobView(queued);
-      // A sync was already there and it is not a full one. Only a job the worker has not claimed can still change.
-      const [upgraded] = await app.db
-        .update(jobTable)
-        .set({ payload: sql`${jobTable.payload} || ${JSON.stringify({ manual: true, fullResync: true })}::jsonb` })
-        .where(and(eq(jobTable.id, queued.id), eq(jobTable.status, "queued")))
-        .returning();
-      if (!upgraded) throw new HttpError(409, "A sync is running for this connection; ask for the full resync when it has finished", "sync_running");
-      return toJobView(upgraded);
+      if (queued.created) return toJobView(queued);
+      // A sync was already there. Only a job the worker has not claimed can still change: it is due now and, when asked, a full one.
+      const changed = await hurryJob(app.db, queued.id, fullResync ? { manual: true, fullResync: true } : {});
+      if (!changed && fullResync && queued.payload["fullResync"] !== true) {
+        throw new HttpError(409, "A sync is running for this connection; ask for the full resync when it has finished", "sync_running");
+      }
+      return toJobView(changed ?? queued);
     },
   );
 

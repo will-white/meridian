@@ -66,6 +66,18 @@ const taxable = (balanceCents: string, basisCents: string, allocation = W(10000,
 const hsa = (balanceCents: string) => account("hsa", "hsa", balanceCents, { type: "hsa" });
 const wd = (d: Parameters<typeof ac>[0], a: number) => ac(d, 0, a, AC.WITHDRAWAL);
 
+/** mulberry32: the test's own seeded generator (not the engine's). */
+function generator(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 describe("WD-1 to WD-4: the gross-up on one linear piece and across a kink", () => {
   it("WD-1 married, both 60, 2026, pre-tax only, target 100,000: pre-tax 108,681.82, tax 8,681.82", () => {
     // §3.6: x − [2,480 + 0.12 (x − 32,200 − 24,800)] = 100,000 → 0.88x = 95,640 → x = 108,681.82.
@@ -477,17 +489,52 @@ describe("the bracket_fill and proportional orders on the real tax function (Pha
     expect(yr(detail, 0, YR.ASSESS_CALLS)).toBeLessThanOrEqual(8);
   });
 
-  it("the room with Social Security: three secant steps end within 25 dollars of the bracket's top", () => {
-    // Benefits of 40,000 become taxable as the withdrawals grow (the slope is up to 1.85 there).
-    // The need is above what the filled bracket gives, and the rest is free Roth money, which adds
-    // no income: ORD_TAXABLE is where the room search ended. On this household the slope changes
-    // three times (benefits start to be taxable, reach their 85% cap, the senior deduction phases
-    // out), and the design's limit of three steps leaves 11.93 (measured); within a dollar is promised
-    // only when a step lands there.
+  it("the room with Social Security ends at the bracket's top, to a cent: pre-tax 114,300", () => {
+    // Married 2026, both 70, benefits of 40,000. At the top of the 12% bracket ordinary taxable income
+    // is 100,800. There 85% of the benefits (34,000) is taxable, and the deductions are 32,200 + 2 ×
+    // 1,650 + 2 × 6,000 = 47,500 (AGI is below 150,000, so the senior deduction is whole). AGI =
+    // 100,800 + 47,500 = 148,300, of which 114,300 is the withdrawal. The need is above what that
+    // gives, and the rest is free Roth money, which adds no income. On the way the slope of the
+    // taxable income changes three times: the benefits start to be taxable, reach their 85%, and past
+    // 150,000 the senior deduction phases out.
     const { detail } = run(couple({ withdrawalOrder: order("bracket_fill"), targetCents: "20000000", ages: [70, 70], accounts: [cashAccount("cash", "0"), roth("50000000", "50000000"), ira("100000000")] }), [40000]);
-    expect(Math.abs(to(detail, 0, TO.ORD_TAXABLE) - 100800)).toBeLessThanOrEqual(25);
+    expect(Math.abs(wd(detail, 2) - 114300)).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(to(detail, 0, TO.ORD_TAXABLE) - 100800)).toBeLessThanOrEqual(0.011);
     expect(wd(detail, 1)).toBeGreaterThan(0);
     expect(yr(detail, 0, YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED).toBe(0);
+  });
+
+  it("every filled bracket is full to a cent, whatever part of the benefits is taxable: 1,500 households", () => {
+    // Free Roth money pays what the fill leaves open and adds no income, so whenever it was needed and
+    // pre-tax money is left, ordinary taxable income must stand at the top of the bracket asked for.
+    // Tops of 2026 (Rev. Proc. 2025-32), married: 24,800, 100,800, 211,400.
+    const tops = [24800, 100800, 211400];
+    const next = generator(20261224);
+    const off: string[] = [];
+    let filled = 0;
+    for (let h = 0; h < 1500; h++) {
+      const bracket = Math.floor(next() * 3) as 0 | 1 | 2;
+      const age = 62 + Math.floor(next() * 10);
+      const benefits = Math.round(next() * 90000);
+      const pension = Math.round(next() * tops[bracket]! * 0.7);
+      const { detail } = run(
+        couple({
+          withdrawalOrder: order("bracket_fill", bracket),
+          targetCents: "45000000",
+          ages: [age, age],
+          accounts: [cashAccount("cash", "0"), roth("90000000", "90000000"), ira("100000000")],
+          incomes: [incomeStream("pen", "pension", String(pension * 100), "2026-01", { personId: "p1" })],
+        }),
+        [benefits],
+      );
+      if (!(wd(detail, 2) > 0 && wd(detail, 2) < 999999)) continue;
+      filled++;
+      const gap = tops[bracket]! - to(detail, 0, TO.ORD_TAXABLE);
+      if (Math.abs(gap) > 0.011) off.push(`h${h} bracket ${bracket} benefits ${benefits} pension ${pension}: ${gap.toFixed(2)} below the top`);
+      expect(yr(detail, 0, YR.FLAGS) & YEAR_FLAG.NOT_CONVERGED).toBe(0);
+    }
+    expect(filled).toBeGreaterThan(1200);
+    expect(off).toEqual([]);
   });
 
   it("income already above the bracket leaves no room: the taxable account is spent first, as in the default order", () => {

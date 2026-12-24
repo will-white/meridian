@@ -204,8 +204,8 @@ export interface RevertProfileQuery extends PlannerQuery {
 }
 
 /** An audit row's `before`, which a revert re-applies; `404` when the row does not exist. */
-export async function auditBefore(db: DbOrTx, auditId: string): Promise<{ entity: string; entityId: string; before: unknown }> {
-  const [row] = await db.select({ entity: auditLog.entity, entityId: auditLog.entityId, before: auditLog.before }).from(auditLog).where(eq(auditLog.id, auditId));
+export async function auditBefore(db: DbOrTx, auditId: string): Promise<{ entity: string; entityId: string; action: string; before: unknown }> {
+  const [row] = await db.select({ entity: auditLog.entity, entityId: auditLog.entityId, action: auditLog.action, before: auditLog.before }).from(auditLog).where(eq(auditLog.id, auditId));
   if (row === undefined) throw new PlanError(404, "not_found", "That history entry does not exist");
   return row;
 }

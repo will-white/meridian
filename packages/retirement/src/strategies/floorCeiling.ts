@@ -3,13 +3,14 @@
  * 17 and §3.4 (e)).
  *
  * Planned discretionary spending is `disc = corePlanned − essentialCore`. In the start year the
- * percentage is `fc.rate` when given, else `disc ÷ P` (0 when P is 0), kept in the state. Every
+ * percentage is `fc.rate` when given, else `disc ÷ P` (0 when P is at most `CASH_TOL`: nothing, or a rounding residue), kept in the state. Every
  * year `raw = rate × P` is clamped to `[(1 − floor) × disc, (1 + ceiling) × disc]` (flags
  * `BAND_FLOOR`, `BAND_CEILING`) and core spending is `essentialCore + D`. Because `disc` carries
  * inflation, phases and the survivor share, the band follows the plan; with no essentials, phases or
  * survivor change it is Bengen's rule.
  */
 
+import { CASH_TOL } from "../constants.js";
 import type { PlannedYear } from "./planned.js";
 import type { StrategyTables } from "./prepare.js";
 import { RULE, SLOT, type SpendDecision } from "./types.js";
@@ -21,7 +22,7 @@ export function floorCeilingCore(tb: StrategyTables, state: Float64Array, py: Pl
   const disc = py.corePlanned - py.essentialCore;
   if (state[SLOT.STARTED] === 0) {
     state[SLOT.STARTED] = 1;
-    state[SLOT.FC_RATE] = Number.isNaN(fc.rate) ? (P > 0 ? disc / P : 0) : fc.rate;
+    state[SLOT.FC_RATE] = Number.isNaN(fc.rate) ? (P > CASH_TOL ? disc / P : 0) : fc.rate;
   }
   const raw = state[SLOT.FC_RATE]! * P;
   const lo = (1 - fc.floor) * disc;

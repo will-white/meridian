@@ -24,7 +24,7 @@ export function marketplaceYearInto(law: ChargeLaw, table: Float64Array, off: nu
 
 /**
  * The period's premium and credit, and the annual figures behind them, into the `CH` slots from
- * `PREMIUM` to `CONTRIBUTION`. `off` is `chargeOffset(t)`. A year without cover, which is most of a
+ * `PREMIUM` to `CONTRIBUTION`, and `POVERTY_ROOM`. `off` is `chargeOffset(t)`. A year without cover, which is most of a
  * plan, writes its zeros and stops: every assessment comes through here. Allocates nothing.
  */
 export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number, ci: Float64Array, to: Float64Array, out: Float64Array): void {
@@ -36,6 +36,7 @@ export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number
   if (p[LP.ACA_ON]! === 0 || both + only0 + only1 === 0) {
     for (let k = CH.PREMIUM; k <= CH.CREDIT; k++) out[k] = 0;
     out[CH.CLIFF_ROOM] = none;
+    out[CH.POVERTY_ROOM] = none;
     for (let k = CH.FPL_RATIO; k <= CH.CONTRIBUTION; k++) out[k] = 0;
     return;
   }
@@ -76,6 +77,7 @@ export function marketplaceInto(law: ChargeLaw, table: Float64Array, off: number
   out[CH.PREMIUM] = both * (enrolled0 + enrolled1) + only0 * enrolled0 + only1 * enrolled1;
   out[CH.CREDIT] = allowed * credit;
   out[CH.CLIFF_ROOM] = hasCliff === 1 ? room : none;
+  out[CH.POVERTY_ROOM] = magi - fpl;
   out[CH.FPL_RATIO] = ratio;
   out[CH.APPLICABLE_RATE] = rate;
   out[CH.CONTRIBUTION] = contribution;

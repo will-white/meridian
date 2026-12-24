@@ -51,6 +51,20 @@ export async function enqueueJob(
   return { ...row!, created: true };
 }
 
+/**
+ * Someone asks for a job that is already waiting: it is due now, also when it was waiting out the
+ * backoff of a failed attempt, and `payload` is merged into its own. Undefined when it is no longer
+ * queued (a worker has claimed it).
+ */
+export async function hurryJob(tx: DbOrTx, id: string, payload: Record<string, unknown> = {}): Promise<JobRow | undefined> {
+  const [row] = await tx
+    .update(job)
+    .set({ runAt: sql`least(${job.runAt}, now())`, payload: sql`${job.payload} || ${JSON.stringify(payload)}::jsonb` })
+    .where(and(eq(job.id, id), eq(job.status, "queued")))
+    .returning();
+  return row;
+}
+
 /** Atomically claim the next due job (FOR UPDATE SKIP LOCKED), or undefined when the queue is idle. */
 export async function claimNextJob(db: Db, workerId: string): Promise<JobRow | undefined> {
   const rows = await db.execute<JobRow>(sql`

@@ -7,8 +7,9 @@
  * start year R. In a year after a loss (`r₋₁ < 0`) with positive inflation and `ρ > 1` the inflation
  * raise is skipped (`a ÷= 1 + π₋₁`, never made up); then a cut (`a ×= 1 − cut`) when
  * `ρ > 1 + upper` outside the final `cutoffYears`, else, unless frozen, a raise (`a ×= 1 + raise`)
- * when `ρ < 1 − lower`. With `P ≤ 0` no rule is applied and `a` is kept; a rule that never saw a
- * positive `P` never starts and spending is the plan.
+ * when `ρ < 1 − lower`. With `P` no more than `CASH_TOL` (nothing, or the rounding residue
+ * of an emptied portfolio) no rule is applied and `a` is kept; a rule that never saw more never starts
+ * and spending is the plan.
  *
  * The factor scales the portfolio-funded part of the plan, `planDraw = max(0, corePlanned + H − G)`
  * (H the healthcare added to spending, G the year's gross recurring income): `C = corePlanned −
@@ -16,6 +17,7 @@
  * is `C = a × corePlanned`, the published rule.
  */
 
+import { CASH_TOL } from "../constants.js";
 import type { PlannedYear } from "./planned.js";
 import type { StrategyTables } from "./prepare.js";
 import { RULE, SLOT, type SpendDecision, type SpendingView } from "./types.js";
@@ -27,12 +29,12 @@ export function guardrailsCore(view: SpendingView, tb: StrategyTables, state: Fl
   const cpi = view.cpi;
   let rule = 0;
   if (state[SLOT.STARTED] === 0) {
-    if (P > 0) {
+    if (P > CASH_TOL) {
       state[SLOT.STARTED] = 1;
       state[SLOT.X0] = P / cpi;
       state[SLOT.ADJUST] = 1;
     }
-  } else if (P > 0) {
+  } else if (P > CASH_TOL) {
     let a = state[SLOT.ADJUST]!;
     let rho = (a * state[SLOT.X0]! * cpi) / P;
     let froze = false;

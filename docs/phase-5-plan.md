@@ -22,7 +22,7 @@ Precedence: the spec, this document, then the two designs. Neither starts before
 9. **Conversion candidates are resolved, not patched**, so a household without a Roth account gets the resolver's synthetic one.
 10. **`today` is not part of `study_hash`.** The resolver reads it only for the age of the balances.
 11. **`shared` holds the statistics' constants** as literals; an engine test asserts they equal `WILSON_Z` and `invNorm(0.995)`.
-12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here. *It became 48 in A4, after a wider sweep, and 100 in the fix round, for Colorado's two steps: see §7.*
+12. **`ASSESS_MAX_CALLS` stays 24** unless R5 or a gate household reports `grossup_not_converged`; then 32, recorded here. *It became 48 in A4, after a wider sweep, 100 in the fix round, for Colorado's two steps, and 132 in the last check: see §7.*
 13. **`ENGINE_VERSION` becomes `2.0.0`** in A3 and `DATA_VERSION` moves in A1. Old runs open; a percentile path that was not stored answers `409 engine_changed`, as now.
 14. **Hand cases live where the code is.** `packages/retirement/src/gate.test.ts` imports the engine's and the studies' suites; `apps/api/src/plannerV2Gate.test.ts` drives real studies. (`optimizers.md` §13 item 6 put them all in the second file, which cannot import another package's tests.)
 15. **Household G1m** (a marketplace quote) is part of the gate, because no other gate household has a premium credit at stake.
@@ -182,7 +182,7 @@ Different from `charges.md`:
 **A2, return shift, after-tax wealth and the two other orders (2026-12-24).** `optimizers.md` §3.2, §3.4 and §3.5, with O1 and O15 to O18. The six T41 digests and every figure of R1 to R4 are unchanged; the hashes of nine whole runs (benchmark, fixture with three strategies, R1 to R4) were also compared before and after and are equal.
 
 - `buildTiers(view, tiers)` no longer takes the spending decision: the HSA cap is `view.qualifiedMedical`, which the loop writes from the amount `assess` uses.
-- `bracket_fill` stops its room search after three secant steps, as designed. On a couple of 70 with 40,000 of benefits it ends 11.93 dollars from the bracket's top (the taxable part of the benefits reaches its cap and the senior deduction phases out on the way). The order aims at the bracket; it does not promise it.
+- `bracket_fill` stopped its room search after three secant steps, as designed. *Changed in engine 2.0.2 (last section of §7):* the search now ends within a cent of the bracket's top. This entry gave 11.93 dollars on one couple as the size of the miss; it could be over 2,000.
 - `SimOutput.endingDeferredRealCents` is optional in the type, because the worker's test builds a `SimOutput` without it; every engine run has it.
 
 **Asked of lane B:** the job hands the whole output to `completeSimRun`, so `ending_deferred_real_cents` is stored from now on. Two of your tests list the stored series and stop until the list has it: `apps/worker/src/jobs/retirementSimulate.engine.test.ts:147` and `apps/api/src/retirementGate.test.ts:105` (one failure there, and four that follow from it). With `ending_deferred_real_cents` added to those two lists (tried locally, not committed: the files are yours) both files pass, 3 and 8 tests.
@@ -393,8 +393,24 @@ Two agents who built none of it reviewed the engine and the studies' path from A
 - A study stored by a development build before `d0ace28` lacks two fields and cannot be opened. Nothing released stored one; delete and run it again.
 - A couple's top IRMAA tier after 2027 is a reading, not a published figure. It is in the owner's list, with the Colorado points.
 - `assess` at 1.35 times instead of 1.25, and the speed targets above.
-- One household of the reviewer's 200 differed by 1.22 dollars of AGI in one year. It was not traced.
+- One household of the reviewer's 200 differed by 1.22 dollars of AGI in one year. The likely cause was found later: the bracket search's stopping rule (last section of §7). That household was not kept, so the case itself could not be run again.
 
 *Run on the merged branch, on commit 3e5f58f:* typecheck, lint and build clean. Suites: shared 1,134 passed; retirement 2,805 passed, 13 skipped (8 speed checks run on request; 5 memory checks that skip only inside `gate.test.ts` and run in their own files); db 588 passed; api 460 passed, 11 skipped (the long gate, run separately); worker 181 passed; web 891 passed. The Phase 4 gate (`apps/api/src/retirementGate.test.ts`): 8 of 8. The Phase 5 gate with `GATE=full`: 13 of 13, in 11 minutes 33 seconds. Before it, one full run with the pinned answers held aside gave the new figures; this one gave the same digests.
 
 **The Phase 5 gate passes**, on synthetic households. Not claimed: real accounts, an outside calculator, or the figures the gate document marks as not primary.
+
+### Last check before the handover (2026-12-24), engine 2.0.2
+
+A reviewer wrote a separate year calculation and compared it with the engine over thousands of random households. Four findings, all real, all fixed with tests that failed before.
+
+| # | Defect | Fix |
+| --- | --- | --- |
+| R1 | "Fill a tax bracket first" could take pre-tax money past the bracket's top: the search for the room stopped after three steps, wherever it was. In a test of 1,500 couples with benefits, 303 ended more than a cent off, the worst by over 1,000 dollars; the reviewer's worst was 2,085 | False position between an amount under the top and one past it, to within a cent. It takes at most 7 evaluations in 5,253 searches. Hand case: a couple of 70 with 40,000 of benefits withdraws 114,300 |
+| R2 | A deleted scenario could not be brought back, though its history was kept | `docs/phase-4-plan.md`, last entry of the build record |
+| R3 | Guardrails read the rounding residue of an emptied portfolio (1e-11 dollars) as money, and cut planned spending by 10% for the rest of the path. 24 of 655 failed paths of one run had it | A portfolio of at most half a cent is empty, for guardrails, for the rate that floor and ceiling starts from and for the withdrawal rate in the year table. No success rate moves: such a path has already failed |
+| R4 | The withdrawal search did not know the poverty line, below which the marketplace credit is lost: 1 year in 16,880 withdrew 21,000 dollars more than needed | The line is an income step too (`charges.md` §7.2, K10 and K11) |
+
+- *Against the reviewer's calculation*, with an exact bracket fill on its side: on the seeds 0 to 499, 3000 to 3499 and 3500 to 3999 (1,339 valid households, 32,257 years) the largest difference in AGI is 0.21 dollars, and the four years the reviewer had left open (seeds 3349, 3756, 3783 and 4282) no longer differ. On the seeds 1500 to 1999 one household (1589) differs by more; there the reviewer had found its own search at fault.
+- *Cost.* 3.35 evaluations a year with `bracket_fill` instead of 3.21, and 2.41 to 2.47 with the other orders instead of 2.35 to 2.40, on 53,754 years of households most of which have every charge on.
+- *What moved.* R1 to R5 keep their figures. Three gate digests changed: both withdrawal-order studies and G1m's conversions. Every choice and verdict is the same (`docs/phase-5-gate.md`, notes to the table).
+- *Run:* the retirement suite, 2,830 passed and 13 skipped; the Phase 5 gate with `GATE=full`, 13 of 13.

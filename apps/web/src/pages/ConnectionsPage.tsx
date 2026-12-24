@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConnectionView, ImportLogView, JobView } from "@meridian/shared";
 import { api } from "../lib/api.js";
-import { deleteProfilePrompt, dismissGapPrompt, dismissibleGap, removeConnectionPrompt, syncAdvice, syncControls, syncSummary } from "../lib/connections.js";
+import { deleteProfilePrompt, dismissGapPrompt, dismissibleGap, jobText, removeConnectionPrompt, syncAdvice, syncControls, syncSummary } from "../lib/connections.js";
 import { relativeTime } from "../lib/format.js";
 import { csvKindLabel } from "../lib/importMapping.js";
 import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
@@ -129,9 +129,7 @@ export function ConnectionsPage() {
                   <strong>{c.name}</strong>
                   <Badge tone={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Badge>
                   {c.activeJob && (
-                    <Badge tone="info">
-                      {c.activeJob.type.replace("simplefin.", "")} {c.activeJob.status}
-                    </Badge>
+                    <Badge tone="info">{jobText(c.activeJob)}</Badge>
                   )}
                   <span className="muted">{syncSummary(c, relativeTime)}</span>
                 </div>

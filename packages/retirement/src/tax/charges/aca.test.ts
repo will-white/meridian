@@ -34,6 +34,8 @@ describe("marketplace credit hand cases (charges.md §5.4)", () => {
     const r = at(magi);
     expect([r.PREMIUM, r.CREDIT, r.CONTRIBUTION, r.APPLICABLE_RATE]).toEqual([24000, 0, 0, 0]);
     expect(r.CLIFF_ROOM).toBeCloseTo(86560 - magi, 8);
+    // The room above the poverty line, below which the credit is lost: 21,640.
+    expect(r.POVERTY_ROOM).toBeCloseTo(magi - 21640, 8);
   });
 
   it("A7 inside a band: 30,000 is 138.6322%, 3.23 + 1.07 × 5.6322 / 17 = 3.584495%, contribution 1,075.35", () => {
@@ -109,9 +111,9 @@ describe("rule sets, years and switches (charges.md §5.3, §8)", () => {
 
   it("no covered month, or the credit switched off: nothing is charged and no cliff is reported", () => {
     const none = at(50000, { MKT_BOTH: 0 });
-    expect([none.TOTAL, none.PREMIUM, none.CREDIT, none.CLIFF_ROOM]).toEqual([0, 0, 0, CLIFF_NONE]);
+    expect([none.TOTAL, none.PREMIUM, none.CREDIT, none.CLIFF_ROOM, none.POVERTY_ROOM]).toEqual([0, 0, 0, CLIFF_NONE, CLIFF_NONE]);
     const off = at(50000, {}, law({ charges: { stateTax: false, aca: "off" } }));
-    expect([off.TOTAL, off.PREMIUM, off.CREDIT, off.CLIFF_ROOM]).toEqual([0, 0, 0, CLIFF_NONE]);
+    expect([off.TOTAL, off.PREMIUM, off.CREDIT, off.CLIFF_ROOM, off.POVERTY_ROOM]).toEqual([0, 0, 0, CLIFF_NONE, CLIFF_NONE]);
   });
 
   it("2026 uses the 2025 guidelines and the 2026 percentages; 2028 indexes the guidelines to the next 10", () => {

@@ -294,7 +294,8 @@ export const ConnectionView = z.object({
   positionsMapping: PositionsCsvMapping.nullable(),
   tradesMapping: TradesCsvMapping.nullable(),
   accountCount: z.number().int(),
-  activeJob: z.object({ id: z.string().uuid(), type: JobType, status: JobStatus }).nullable(),
+  /** `retryAt`: the job failed and waits until then to be tried again; null for one that is due or running. */
+  activeJob: z.object({ id: z.string().uuid(), type: JobType, status: JobStatus, retryAt: z.string().nullable() }).nullable(),
   createdAt: z.string(),
 });
 export type ConnectionView = z.infer<typeof ConnectionView>;
@@ -980,6 +981,8 @@ export const AuditQuery = z.object({
     .pipe(z.array(AuditEntity).min(1).max(AuditEntity.options.length))
     .optional(),
   entityId: z.string().max(200).optional(),
+  /** Entries of this action only (the Scenarios page lists the deleted ones). */
+  action: AuditAction.optional(),
   batchId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().optional(),

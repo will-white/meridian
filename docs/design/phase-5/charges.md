@@ -380,6 +380,13 @@ the answer is x
 
 `CH.STATE_ADDBACK_ROOM` and `CH.STATE_SS_ROOM` hold the two rooms, `CLIFF_NONE` when a step costs nothing: no state module, or nobody from 55 to 64 with benefits above the 20,000 cap. `ASSESS_MAX_CALLS` is 100: 5 calls, 8 for each of three steps, and two solves of 35. In 4,000 random household-years placed around the steps, no year was paid by any of 400 smaller amounts along the order (`withdrawals.sweep.test.ts`).
 
+**After the last check** (engine 2.0.2). The poverty line, below which there is no credit, is a fourth step (`CH.POVERTY_ROOM` = MAGI − the guideline). A withdrawal crosses it downward when it sells at a loss, and then loses the whole credit. Two cases:
+
+- Above the line at `lo` and below it at `x`: the search above finds the step like any other.
+- Below it at both, with an income that rises over the line and falls again between them (gains are sold first, then losses): up to 7 evaluations climb toward the most income in between and stop at the first amount above the line. If that pays the year, the answer is `solve(lo, it)`; otherwise `lo` moves there and the line is a step ahead.
+
+`ASSESS_MAX_CALLS` is 132 (20 for the bracket search, 7 for this, 8 for each of four steps, two solves). Over 6,000 random households (69,469 years, 16,879 of them with charges above 100 dollars; the order `bracket_fill` left out) no year has a smaller amount, among 200, that also pays it; before, one had, and paid 21,401 dollars of premium for nothing. Not covered: an income that dips below the line and is above it again at `x` shows no step, so an amount before the dip can be missed. None was met.
+
 ### 7.3 Convergence flag
 
 `EngineHooks.planWithdrawals` returns `boolean` instead of `void`: true when the year ended inside the tolerance, at 0, at the rule's own `wd`, at `total`, or on a closed bracket (`p.converged === 1`). `yearWithdrawals` uses `!returned` in place of its own reconstruction from `decision.gross`, and still requires `withdrew && surplusLeft` to flag. A boolean is not a boxed double, so the allocation rule holds. A surplus left by a jump is saved by `saveSurplus` as today.
@@ -414,6 +421,10 @@ K7 to K9. The 300,000 step: couple of 67 and 66 in 2027, everything in one IRA, 
 - Federal, in the 24% bracket: 37,098 + 0.24 (x − 254,850). Colorado: 4,075 + 0.044 (x − 160,600). Above 300,000 the addback of 34,600 costs 1,522.40 more (K8).
 - K7. Need 241,300: 0.716 x = 214,242.60, x = **299,221.51**, for an IRA of 299,999, of 300,025 to 301,325 (each a failed year before) and of 2,000,000 (301,347.77 before).
 - K9. Need 242,500: 300,000 is not enough, so the year goes past the step, above 302,000.
+
+K10 and K11, the poverty line, with stubs. Outside the credit 12,000 more is due; `net(x) = 0.9x − N − (no credit ? 12,000 : 0)`.
+- K10. Income 20,000 − x/2, the line at 16,000: the credit is lost past x = 8,000. N = 7,000: **7,777.78** (21,111.11 before). N = 7,500: 8,000 leaves only 7,200, so 19,500 / 0.9 = **21,666.67**.
+- K11. Income 10,000 + x/2 up to x = 20,000, then falling as fast: above the line from 12,000 to 28,000. N = 18,000: **20,000**. N = 25,000: **27,777.78**. N = 9,000: **12,000**, where the credit begins (10,000 would do with it). N = 26,000: 28,000 leaves 25,200, so 38,000 / 0.9 = **42,222.22**.
 
 ### 7.5 Tests that assume a smooth `net`
 

@@ -66,9 +66,9 @@ export function essentialCoverageBp(guaranteed: number, essentials: number): num
   return bp > 20_000 ? 20_000 : bp;
 }
 
-/** `(withdrawals − surplus saved) ÷ portfolio at the start`, whole basis points; 0 when the start is 0. */
+/** `(withdrawals − surplus saved) ÷ portfolio at the start`, whole basis points; 0 when the start is nothing, or the rounding residue of an emptied portfolio. */
 export function withdrawalRateBp(withdrawals: number, surplusSaved: number, portfolioStart: number): number {
-  return portfolioStart > 0 ? ratioToBp((withdrawals - surplusSaved) / portfolioStart) : 0;
+  return portfolioStart > CASH_TOL ? ratioToBp((withdrawals - surplusSaved) / portfolioStart) : 0;
 }
 
 /** `growth ÷ (ending total − growth)`, whole basis points; 0 when the denominator is 0. */

@@ -215,6 +215,7 @@ export const noChargesInto: ChargesInto = (_law, _table, _off, _ci, _pp, _to, _t
   out[CH.CLIFF_ROOM] = CLIFF_NONE;
   out[CH.STATE_SS_ROOM] = CLIFF_NONE;
   out[CH.STATE_ADDBACK_ROOM] = CLIFF_NONE;
+  out[CH.POVERTY_ROOM] = CLIFF_NONE;
 };
 
 /** No IRMAA: tier 0 and no surcharge. */
@@ -242,6 +243,7 @@ export function flatChargesInto(rate: number, limit: number, jump: number): Char
     out[CH.CLIFF_ROOM] = limit - magi;
     out[CH.STATE_SS_ROOM] = CLIFF_NONE;
     out[CH.STATE_ADDBACK_ROOM] = CLIFF_NONE;
+    out[CH.POVERTY_ROOM] = CLIFF_NONE;
     out[CH.TOTAL] = premium - credit + state;
   };
 }
