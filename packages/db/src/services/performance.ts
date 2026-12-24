@@ -2,17 +2,20 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, or, sql } fro
 import { alias } from "drizzle-orm/pg-core";
 import {
   addDays,
+  cashGapOf,
   computePerformance,
   dayDiff,
   isInvestmentAccountType,
   mulToCents,
   priceLookup,
+  quantityAt,
   valueAccountOn,
   type AccountPerformance,
   type AssetClass,
   type BalanceAnchorInput,
   type BenchmarkPerformance,
   type BenchmarkSeriesInput,
+  type CashGap,
   type DetailLevel,
   type ExternalFlowInput,
   type Fixed8,
@@ -57,7 +60,8 @@ import { INCEPTION_DATE, listInvestmentAccounts, loadValuationInput, type Loaded
  *   picks, stored lot ids and transfer sources (from the lots service's build), reported balance
  *   anchors, a price series reaching back to the two latest anchors on or before `from` (the
  *   engine prices the anchor's securities for the cash plug and the statement check) and the
- *   latest snapshot for the position check; every other account gets the
+ *   latest snapshot for the position check, and what the trades' cash misses before the first
+ *   reported balance (`loadCashGap`); every other account gets the
  *   valuation chain's points (`valueAccountOn` on its data dates and the window's ends), so the
  *   Performance page's values are the Portfolio's on every date (seams §1.8).
  * - `getPerformance`: validation, defaults (`from` = the day before the selected accounts'
@@ -284,6 +288,43 @@ export async function loadExternalFlows(db: DbOrTx, accountIds: readonly string[
   return flows.sort(compareFlows);
 }
 
+/**
+ * What a full-history account's trades say about its cash before the first reported balance
+ * (`cashGapOf`, gate finding owner-01). Read over the whole history and up to that balance,
+ * whatever the caller's window, so every page and the valuation job get one answer.
+ */
+export async function loadCashGap(db: DbOrTx, accountId: string, build: Awaited<ReturnType<typeof buildAccountLots>>): Promise<CashGap | null> {
+  const [first] = await db
+    .select({ date: balanceSnapshot.date, balanceCents: balanceSnapshot.balanceCents })
+    .from(balanceSnapshot)
+    .where(and(eq(balanceSnapshot.accountId, accountId), ne(balanceSnapshot.source, "computed")))
+    .orderBy(asc(balanceSnapshot.date))
+    .limit(1);
+  const flows = await loadFlowRows(db, [accountId], INCEPTION_DATE, first?.date ?? "2999-12-31");
+  const movements = [...build.result.cashEffects.map((e) => ({ date: e.date, cents: e.cents })), ...flows.filter((f) => f.kind === "cash").map((f) => ({ date: f.date, cents: f.amountCents }))];
+  const dates = [...movements.map((m) => m.date), ...build.result.positions.map((p) => p.date)].sort();
+  const firstDate = dates[0];
+  if (firstDate === undefined || (first && first.date <= firstDate)) return null;
+  if (!first) return cashGapOf({ firstDate, movements, statement: null });
+  const held = [...quantityAt(build.result.positions, first.date)].filter(([, quantity]) => quantity > 0n);
+  const series = await loadPriceSeries(
+    db,
+    held.map(([id]) => id),
+    first.date,
+    first.date,
+  );
+  const priceOn = priceLookup(
+    [...series.values()].map((s) => ({ securityId: s.securityId, points: s.points })),
+    build.txns,
+  );
+  let securitiesCents: bigint | null = 0n;
+  for (const [id, quantity] of held) {
+    const quote = priceOn(id, first.date);
+    securitiesCents = quote === null || securitiesCents === null ? null : securitiesCents + mulToCents(quantity, quote.close);
+  }
+  return cashGapOf({ firstDate, movements, statement: { date: first.date, balanceCents: first.balanceCents, securitiesCents } });
+}
+
 // ---- The loader (§6.2) ----
 
 export interface SecurityMetaRecord {
@@ -419,6 +460,7 @@ export async function loadPerformanceInput(db: DbOrTx, q: LoadPerformanceInputQu
         transferSources,
         lotId: (openedByTxnId, ordinal) => lotIds.get(`${openedByTxnId}:${ordinal}`) ?? `${openedByTxnId}:${ordinal}`,
         cashAnchors,
+        cashGap: await loadCashGap(db, a.id, build),
         valuations: [],
         latestHoldingSnapshot: await latestPositionSnapshot(db, a.id),
       });

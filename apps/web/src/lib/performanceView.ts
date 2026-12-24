@@ -30,14 +30,14 @@ import { formatBp, formatRate, type BadgeTone } from "./investments.js";
 
 // ---- Returns ----
 
-const METHOD_LABELS: Record<ReturnMethod, string> = { true_twr: "True TWR", modified_dietz: "Modified Dietz (approximate)" };
+const METHOD_LABELS: Record<ReturnMethod, string> = { true_twr: "True TWR", estimated_twr: "TWR, estimated (deposits missing)", modified_dietz: "Modified Dietz (approximate)" };
 
 export function methodLabel(method: ReturnMethod | null): string {
   return method === null ? "—" : METHOD_LABELS[method];
 }
 
 export function methodTone(method: ReturnMethod | null): BadgeTone {
-  return method === "true_twr" ? "ok" : method === "modified_dietz" ? "info" : "neutral";
+  return method === "true_twr" ? "ok" : method === "estimated_twr" ? "warn" : method === "modified_dietz" ? "info" : "neutral";
 }
 
 export interface RateCell {

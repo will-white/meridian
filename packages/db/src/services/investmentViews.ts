@@ -1,5 +1,7 @@
 import { and, count, desc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import {
+  cashGapText,
+  gapReaches,
   addDays,
   addMonthsClamped,
   dayChange,
@@ -425,7 +427,9 @@ export async function investmentContext(db: DbOrTx, q: InvestmentContextQuery): 
     const ref = accountRef(a, f);
     const warnings: AccountWarningRecord[] = [];
     const warn = (kind: AccountWarningKind, message: string) => warnings.push({ accountId: a.id, accountName: a.name, kind, message });
-    for (const w of v.warnings) if (w.code === "negative_residual") warn("negative_residual", w.message);
+    for (const w of v.warnings) {
+      if (w.code === "negative_residual" || w.code === "deposits_missing") warn(w.code, w.message);
+    }
     const first = begins.get(a.id) ?? null;
     if (v.basis === "none") warn("no_value", first === null ? `${a.name} has no value: sync it or import a statement` : `${a.name} has no value on ${shortDate(asOf)}: its first is dated ${shortDate(first)}`);
     else if (valuationStale && valuationDate !== null) warn("valuation_stale", `${a.name} has no value newer than ${shortDate(valuationDate)}`);
@@ -1448,6 +1452,12 @@ export async function getPortfolio(db: DbOrTx, q: PortfolioQueryInput): Promise<
     ...(bounds ? { from: bounds.from } : {}),
     ...feedOption(q),
   });
+  // Today's value can be right while the period's start rests on deposits the trade history lacks (gate finding owner-01).
+  for (const a of ctx.accounts) {
+    const gap = ctx.input.cashGaps?.get(a.id);
+    if (!bounds || !gap || a.cashInference === "off" || !gapReaches(gap, bounds.from) || a.warnings.some((w) => w.kind === "deposits_missing")) continue;
+    a.warnings.push({ accountId: a.id, accountName: a.name, kind: "deposits_missing", message: cashGapText(gap) });
+  }
   const day = dayChange(ctx.input, ids, asOf);
   const change = bounds ? periodChange(ctx.input, ids, { period, end: asOf, from: bounds.from }) : null;
 

@@ -1,4 +1,5 @@
 import type { AggregatePriceStatus, ValuationSource } from "./api.js";
+import { cashGapText, gapReaches, type CashGap } from "./cashGap.js";
 import { addDays, dayDiff, type IsoDate } from "./dates.js";
 import { FIXED8_SCALE, fixed8ToCents, impliedPrice, mulToCents, type Fixed8 } from "./decimal.js";
 import type {
@@ -191,6 +192,8 @@ export interface ValuationInput {
    * leaving the account without a value until its first statement. Absent = none.
    */
   tradePrices?: readonly ValuationTradePrice[];
+  /** Deposits a full-history account's trades lack (`cashGapOf`), per account id; absent = none. */
+  cashGaps?: ReadonlyMap<string, CashGap>;
   /**
    * Full-history accounts' splits. Prices are stored as quoted and the account's quantities are
    * split-adjusted, so a close or trade price from before a split is carried past it divided by
@@ -224,7 +227,7 @@ export interface StalestPrice {
   tradingDaysBehind: number;
 }
 
-export type ValuationWarningCode = "negative_residual" | "anchor_unpriced";
+export type ValuationWarningCode = "negative_residual" | "anchor_unpriced" | "deposits_missing";
 
 export interface ValuationWarning {
   code: ValuationWarningCode;
@@ -824,7 +827,10 @@ function inferCash(
   }
   const after = anchor && !stale ? anchor.date : carriedFrom;
   if (basis === "lots") {
-    const tradeCash = sumBetween(acct.cashEffects, after, date);
+    const gap = ctx.input.cashGaps?.get(acct.account.id);
+    // Before the first balance the cash rests on the trades alone: what the history misses counts from its first day.
+    const missing = gap && after === null && date >= gap.from ? gap.openingCents : 0n;
+    const tradeCash = sumBetween(acct.cashEffects, after, date) + missing;
     if (tradeCash !== 0n) lines.push(syntheticLine("cash", TRADE_CASH_NAME, after, tradeCash));
   }
   const carried = sumBetween(acct.cashFlows, after, date);
@@ -927,6 +933,8 @@ export function valueAccountOn(input: ValuationInput, accountId: string, date: I
     valueCents += line.valueCents;
   }
   const { priceStatus, stalest } = aggregateStatus(positionLines);
+  const gap = account.cashInference === "off" ? undefined : ctx.input.cashGaps?.get(accountId);
+  if (gap && date >= gap.from && gapReaches(gap, date)) cash.warnings.push({ code: "deposits_missing", message: cashGapText(gap), cents: gap.missingCents });
   return {
     ...head,
     basis,

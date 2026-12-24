@@ -647,9 +647,11 @@ describe.skipIf(!TEST_DATABASE_URL)("investment views on the INV seed (views tes
       holdingsCount: 1,
       cashCents: 0n,
       residualCents: 0n,
-      warnings: [],
+      // The purchase of 10 at 300.00 has no deposit in the history while the balance holds exactly the shares, so 3,000.00
+      // was paid in unseen before the period's start (gate finding owner-01).
+      warnings: [expect.objectContaining({ kind: "deposits_missing", message: expect.stringContaining("$3,000.00 of deposits are missing") })],
     });
-    // VTI 310.00 → 312.50 on ten shares (the bp is against the unanchored 10-12 value, an engine detail not asserted here);
+    // VTI 310.00 → 312.50 on ten shares (against the 10-12 value of 3,100.00: 10 at 310.00, its deposit worked back from the balance);
     // B was demoted by the previous case, so this is the only full-history account.
     expect(kp.dayChangeCents).toBe(2500n);
     expect(p.fidelityCounts).toEqual({ balance_only: 0, positions: 2, full_history: 1 });

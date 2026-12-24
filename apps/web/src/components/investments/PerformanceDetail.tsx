@@ -3,7 +3,7 @@ import type { AccountPerformanceView, BenchmarkPerformanceView, PerformanceReque
 import { api } from "../../lib/api.js";
 import { money, shortDate } from "../../lib/format.js";
 import { changeTone, formatQuantity, formatRate, signedMoney } from "../../lib/investments.js";
-import { methodLabel, subPeriodFlags, subPeriodFlowParts } from "../../lib/performanceView.js";
+import { methodLabel, methodTone, subPeriodFlags, subPeriodFlowParts } from "../../lib/performanceView.js";
 import { Badge, ErrorText } from "../ui.js";
 import { ExternalFlowsTable } from "./ExternalFlowsTable.js";
 import { INVESTMENTS_STALE_MS } from "./queries.js";
@@ -34,7 +34,7 @@ export function PerformanceDetail({ body, accountId, accountNames }: { body: Per
       <ErrorText error={detail.error} />
       <div className="row wrap perf-detail-head">
         <span>
-          Method <Badge tone={block.method === "true_twr" ? "ok" : "info"}>{methodLabel(block.method)}</Badge>
+          Method <Badge tone={methodTone(block.method)}>{methodLabel(block.method)}</Badge>
         </span>
         <span className="muted small">
           {shortDate(d.from)} to {shortDate(d.to)} ({d.days} days), valued as of {shortDate(d.asOf)}

@@ -3,12 +3,15 @@ import { eq, sql } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseFixed8 } from "@meridian/shared";
-import { account, auditLog, balanceSnapshot, investmentTxn, job, lot, lotDisposal, price, transaction } from "../schema/index.js";
+import { account, auditLog, balanceSnapshot, investmentTxn, job, lot, lotDisposal, price, security, transaction } from "../schema/index.js";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { INV_SEED_NOW, INV_SEED_TODAY, seedInvestmentFixture, seedInvestmentLots, type InvestmentSeed } from "../test/investmentSeed.js";
 import { createInvestmentTxn } from "./investmentTxns.js";
+import { getPortfolio } from "./investmentViews.js";
+import { rebuildLotsForAccounts } from "./lots.js";
 import { getPerformance, loadExternalFlows, loadPerformanceInput } from "./performance.js";
 import { createSecurity, setManualPrice } from "./securities.js";
+import { valueAccountsOn } from "./valuation.js";
 
 const f8 = parseFixed8;
 
@@ -267,7 +270,10 @@ describe.skipIf(!TEST_DATABASE_URL)("performance services (INV seed)", () => {
     expect(r.total.subPeriods).toEqual([]);
     const brokerage = r.accounts.find((a) => a.accountId === B)!;
     // Since inception B starts at 0; its holdings as of today are still priced with the 10-13 closes.
-    expect(brokerage).toMatchObject({ startValueCents: 0n, endValueCents: 2705200n, method: "true_twr" });
+    // The first balance (2025-10-13: 20,000.00 with securities of 18,000.00) holds 2,000.00 of cash, while the rows before
+    // it leave none (three deposits, each spent on its purchase): that much was deposited unseen, so the return is an
+    // estimate and not a true TWR (gate finding owner-01).
+    expect(brokerage).toMatchObject({ startValueCents: 0n, endValueCents: 2705200n, method: "estimated_twr", openingValue: { date: "2024-02-28", cents: 200000n } });
     expect(brokerage.holdings.find((h) => h.securityId === S.securities.vti)).toMatchObject({ valueCents: 1250000n, priceDate: "2026-10-13" });
 
     const none = await getPerformance(t.db, { from: "2025-10-13", to: "2026-10-13", today: INV_SEED_TODAY, benchmarkSecurityId: null, accountIds: [R], now: INV_SEED_NOW });
@@ -330,5 +336,82 @@ describe.skipIf(!TEST_DATABASE_URL)("performance services (INV seed)", () => {
     // The two legs are internal to the household: 2,290.00 on 1,600.00.
     expect(r.total).toMatchObject({ method: "true_twr", excludedInternalFlows: 2, endValueCents: 229000n, contributionsCents: 160000n, withdrawalsCents: 0n, growthCents: 69000n });
     expect(r.total.twr.rate).toBeCloseTo(229000 / 160000 - 1, 12);
+  });
+});
+
+/**
+ * Gate finding owner-01, through the loaders. The rows of `cashGap.test.ts`: trades that sum to
+ * -17,700.00 of cash, then a statement of 46,100.00 with 23,800.00 in securities, so 40,000.00 of
+ * deposits are missing. Without the balance the trades overdrew 28,000.00 at the most.
+ */
+describe.skipIf(!TEST_DATABASE_URL)("a trade history without its deposits", () => {
+  let t: TestDb;
+  let id: string;
+  const now = new Date("2026-10-14T18:00:00Z");
+  const today = "2026-10-14";
+
+  beforeAll(async () => {
+    t = await createTestDb();
+    const [a] = await t.db.insert(account).values({ name: "Brokerage", type: "brokerage", taxTreatment: "taxable", onBudget: false }).returning({ id: account.id });
+    id = a!.id;
+    const secs = await t.db
+      .insert(security)
+      .values([
+        { ticker: "VTI", name: "Total stock", type: "etf", assetClass: "us_stock", priceMode: "provider" },
+        { ticker: "BND", name: "Total bond", type: "etf", assetClass: "bonds", priceMode: "provider" },
+      ])
+      .returning({ id: security.id });
+    const [vti, bnd] = secs.map((s) => s.id) as [string, string];
+    const row = (date: string, type: "buy" | "sell" | "dividend", securityId: string, quantity: string | null, price: string | null, amountCents: bigint) => ({ accountId: id, securityId, date, type, quantity, price, amountCents, source: "csv" as const, rawDescription: type });
+    await t.db.insert(investmentTxn).values([
+      row("2025-12-01", "buy", vti, "100", "200", -2000000n),
+      row("2026-03-02", "buy", bnd, "100", "80", -800000n),
+      row("2026-06-01", "dividend", vti, null, null, 30000n),
+      row("2026-09-01", "sell", vti, "40", "250", 1000000n),
+    ]);
+    await t.db.transaction((tx) => rebuildLotsForAccounts(tx, [id]));
+  });
+  afterAll(async () => {
+    await t?.cleanup();
+  });
+
+  it("without a balance: warns, and computes no return", async () => {
+    const r = await getPerformance(t.db, { today, now, benchmarkSecurityId: null });
+    expect(r.accounts[0]!.twr).toMatchObject({ rate: null, reason: "deposits_unknown" });
+    expect(r.total.warnings.find((w) => w.code === "deposits_missing")?.detail).toContain("at least $28,000.00");
+    const p = await getPortfolio(t.db, { today, now, period: "all" });
+    expect(p.accounts[0]!.warnings.map((w) => w.kind)).toContain("deposits_missing");
+  });
+
+  it("with the statement: the past is worked back from it, on the chain and in the engine alike", async () => {
+    const secs = await t.db.select().from(security);
+    const by = (ticker: string) => secs.find((s) => s.ticker === ticker)!.id;
+    await t.db.insert(price).values([
+      { securityId: by("VTI"), date: "2026-10-13", close: "260", source: "implied" },
+      { securityId: by("BND"), date: "2026-10-13", close: "82", source: "implied" },
+    ]);
+    await t.db.insert(balanceSnapshot).values({ accountId: id, date: "2026-10-13", balanceCents: 4610000n, source: "manual" });
+
+    // 2025-12-01: 40,000.00 - 20,000.00 of cash and 100 VTI at 200.00 = 40,000.00.
+    // 2026-08-31: 40,000 - 28,000 + 300 = 12,300.00 of cash, 100 VTI at 200.00 and 100 BND at 80.00 (trade prices) = 40,300.00.
+    // The day before the statement: 22,300.00 of cash, 60 VTI at 250.00 and 100 BND at 80.00 = 45,300.00 (not 5,300.00).
+    const at = async (date: string) => (await valueAccountsOn(t.db, { accountIds: [id], date, now }))[0]!;
+    expect((await at("2025-12-01")).valueCents).toBe(4000000n);
+    expect((await at("2026-08-31")).valueCents).toBe(4030000n);
+    const eve = await at("2026-10-12");
+    expect(eve.valueCents).toBe(4530000n);
+    expect(eve.warnings).toMatchObject([{ code: "deposits_missing", cents: 4000000n }]);
+    expect(await at("2026-10-13")).toMatchObject({ valueCents: 4610000n, warnings: [] });
+
+    const r = await getPerformance(t.db, { today, now, benchmarkSecurityId: null });
+    // 46,100 / 40,000 - 1 = 15.25 %.
+    expect(r.accounts[0]).toMatchObject({ method: "estimated_twr", growthCents: 610000n, openingValue: { date: "2025-12-01", cents: 4000000n } });
+    expect(r.accounts[0]!.twr.rate).toBeCloseTo(0.1525, 10);
+    const p = await getPortfolio(t.db, { today, now, period: "3m" });
+    expect(p.accounts[0]!.warnings.map((w) => w.message).join()).toContain("$40,000.00 of deposits are missing");
+    // From the statement on, nothing rests on the missing deposits.
+    const after = await getPerformance(t.db, { today, now, from: "2026-10-13", benchmarkSecurityId: null });
+    expect(after.accounts[0]).toMatchObject({ method: "true_twr" });
+    expect(after.total.warnings.map((w) => w.code)).not.toContain("deposits_missing");
   });
 });

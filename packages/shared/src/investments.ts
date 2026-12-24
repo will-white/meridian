@@ -265,7 +265,7 @@ export function periodStart(period: InvestmentPeriod, end: IsoDate, opts: Period
 
 // ---- Readable engine warnings ----
 
-function centsText(cents: bigint): string {
+export function centsText(cents: bigint): string {
   const abs = cents < 0n ? -cents : cents;
   return `${cents < 0n ? "-" : ""}$${(abs / 100n).toLocaleString("en-US")}.${(abs % 100n).toString().padStart(2, "0")}`;
 }
@@ -327,6 +327,8 @@ function warningSentence(w: EngineWarning, securityName: (securityId: string) =>
       return "More than one rate fits these cash flows; the money-weighted return shown is one of them.";
     case "statement_mismatch":
       return `The value on ${w.date ?? "the statement date"} differs from the statement${w.diffCents !== undefined ? ` by ${centsText(w.diffCents)}` : ""}; reconcile the account.`;
+    case "deposits_missing":
+      return w.detail ?? "Deposits are missing from the trade history.";
     case "zero_denominator":
     case "negative_capital":
     case "no_benchmark_price":
@@ -353,5 +355,7 @@ export function returnReasonText(reason: ReturnFailureReason, date: IsoDate | nu
       return "The return is outside the solvable range (a total loss or an extreme gain).";
     case "no_benchmark_price":
       return `No benchmark price on or before ${date ?? "the period start"}.`;
+    case "deposits_unknown":
+      return "No return can be computed: deposits are missing from the trade history.";
   }
 }

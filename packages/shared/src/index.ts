@@ -24,6 +24,7 @@ export * from "./prices.js";
 export * from "./lots.js";
 export * from "./simplefinHoldings.js";
 export * from "./investmentsCsv.js";
+export * from "./cashGap.js";
 export * from "./valuation.js";
 export * from "./planHistory.js";
 export * from "./performance.js";

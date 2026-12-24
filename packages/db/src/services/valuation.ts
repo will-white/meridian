@@ -16,6 +16,7 @@ import {
   type AccountType,
   type AccountValuation,
   type AggregatePriceStatus,
+  type CashGap,
   type CashInference,
   type InvestmentIncomeFeed,
   type InvestmentPeriod,
@@ -45,7 +46,7 @@ import { accountFidelities, type AccountFidelityRecord, type LastReconciliationR
 import { PlanError } from "./audit.js";
 import { fixed8FromDb, qtyFromDb } from "./decimalDb.js";
 import { buildAccountLots } from "./lots.js";
-import { loadFlowRows } from "./performance.js";
+import { loadCashGap, loadFlowRows } from "./performance.js";
 
 /**
  * The valuation services (prices design §3.8–§3.9, §6.1 under plan decisions 8, 11 and 12;
@@ -307,9 +308,12 @@ export async function loadValuationInput(db: DbOrTx, q: LoadValuationInputQuery)
   const cashEffects: ValuationCashEffect[] = [];
   const tradePrices: ValuationTradePrice[] = [];
   const splits: ValuationSplit[] = [];
+  const cashGaps = new Map<string, CashGap>();
   for (const a of accounts) {
     if (a.fidelity !== "full_history") continue;
     const build = await buildAccountLots(db, a.id);
+    const gap = await loadCashGap(db, a.id, build);
+    if (gap) cashGaps.set(a.id, gap);
     for (const p of build.result.positions) {
       tradePositions.push({ accountId: a.id, date: p.date, quantityBySecurity: p.quantityBySecurity });
       for (const [securityId, quantity] of p.quantityBySecurity) if (quantity !== 0n) securityIds.add(securityId);
@@ -362,7 +366,7 @@ export async function loadValuationInput(db: DbOrTx, q: LoadValuationInputQuery)
   const flows: ValuationFlow[] = flowRows.map((f) => ({ accountId: f.accountId, date: f.date, amountCents: f.amountCents, kind: f.kind }));
 
   const firsts = await firstDataDates(db, ids, fidelities);
-  return { expectedThrough, ...feed, accounts, securities, prices, snapshots, balances, flows, tradePositions, cashEffects, tradePrices, splits, fidelities, firstDataDates: firsts };
+  return { expectedThrough, ...feed, accounts, securities, prices, snapshots, balances, flows, tradePositions, cashEffects, tradePrices, splits, cashGaps, fidelities, firstDataDates: firsts };
 }
 
 /** The chain on one date for several accounts (the reconcile preview, the views' context, the valuation job). */

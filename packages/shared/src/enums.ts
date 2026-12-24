@@ -247,7 +247,7 @@ export type LineKind = z.infer<typeof LineKind>;
 export const InvestmentPeriod = z.enum(["1w", "1m", "3m", "6m", "ytd", "1y", "3y", "5y", "all", "custom"]);
 export type InvestmentPeriod = z.infer<typeof InvestmentPeriod>;
 
-export const ReturnMethod = z.enum(["true_twr", "modified_dietz"]);
+export const ReturnMethod = z.enum(["true_twr", "estimated_twr", "modified_dietz"]);
 export type ReturnMethod = z.infer<typeof ReturnMethod>;
 
 export const ExternalFlowKind = z.enum(["cash", "securities", "opening_value"]);
@@ -264,6 +264,7 @@ export const ReturnFailureReason = z.enum([
   "no_sign_change",
   "no_bracket",
   "no_benchmark_price",
+  "deposits_unknown",
 ]);
 export type ReturnFailureReason = z.infer<typeof ReturnFailureReason>;
 
@@ -292,6 +293,7 @@ export const EngineWarningCode = z.enum([
   "no_benchmark_price",
   "statement_mismatch",
   "no_valuations",
+  "deposits_missing",
 ]);
 export type EngineWarningCode = z.infer<typeof EngineWarningCode>;
 

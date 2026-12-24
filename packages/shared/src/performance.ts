@@ -1,3 +1,4 @@
+import { cashGapText, gapReaches, gapUnknown, type CashGap } from "./cashGap.js";
 import { addDays, dayDiff, type IsoDate } from "./dates.js";
 import { FIXED8_SCALE, RECONCILE_TOLERANCE_CENTS, centsToFixed8, mulToCents, quantityForCents, type Fixed8 } from "./decimal.js";
 import type {
@@ -64,6 +65,9 @@ import {
  *   contribution and on the day of every withdrawal, sub-period returns chain-linked);
  *   **Modified Dietz** between the available valuations for `positions` and `balance_only`
  *   accounts (day-weighted flows under the same timing); the method is named.
+ * - **Missing deposits** (`cashGapOf`, gate finding owner-01): a trade history without the cash
+ *   that paid for it is valued with the first statement's cash worked back through the trades, and
+ *   the method is `estimated_twr`; when no statement tells the amount, no return is computed.
  * - **XIRR** exactly as Microsoft defines it, solved by a fixed-grid bracket nearest the 10 %
  *   guess and bisection to 1e−10; typed failure reasons; annualized by definition, with the
  *   period figure `(1 + r)^(investedDays/365) − 1` for sub-year ranges.
@@ -280,6 +284,8 @@ export interface FullAccountValuationInput {
   cashAnchors: readonly BalanceAnchorInput[];
   /** Cash at inception when no anchor exists (tests only; default 0). */
   openingCashCents?: bigint;
+  /** Deposits the history lacks (`cashGapOf`): its `openingCents` counts from its first day until the first anchor. */
+  cashGap?: CashGap | null;
 }
 
 export interface FullValuation {
@@ -322,6 +328,12 @@ function latestAnchor(anchors: readonly BalanceAnchorInput[], date: IsoDate, str
   return best;
 }
 
+/** Cash before the first anchor that no row brought: the test-only opening cash and the history's missing deposits. */
+function unanchoredCash(input: FullAccountValuationInput, date: IsoDate): bigint {
+  const gap = input.cashGap;
+  return (input.openingCashCents ?? 0n) + (gap && date >= gap.from ? gap.openingCents : 0n);
+}
+
 /** Cash effects and cash flows dated in `(after, through]` (`after` null = from inception). */
 function cashMovement(input: FullAccountValuationInput, after: IsoDate | null, through: IsoDate): bigint {
   let sum = 0n;
@@ -349,7 +361,7 @@ export function valueFullAccount(input: FullAccountValuationInput, date: IsoDate
   if (anchor) {
     cashCents = anchor.balanceCents - securitiesOn(input, anchor.date, null) + cashMovement(input, anchor.date, date);
   } else {
-    cashCents = (input.openingCashCents ?? 0n) + cashMovement(input, null, date);
+    cashCents = unanchoredCash(input, date) + cashMovement(input, null, date);
   }
   return { date, valueCents: cashCents + securitiesCents, securitiesCents, cashCents, cashAnchor: anchor?.date ?? null, warnings };
 }
@@ -376,7 +388,7 @@ export function statementCheck(input: FullAccountValuationInput, date: IsoDate):
   const previous = latestAnchor(input.cashAnchors, date, true);
   const trackedCashCents = previous
     ? previous.balanceCents - securitiesOn(input, previous.date, null) + cashMovement(input, previous.date, date)
-    : (input.openingCashCents ?? 0n) + cashMovement(input, null, date);
+    : unanchoredCash(input, date) + cashMovement(input, null, date);
   return {
     date,
     statementCents: anchor.balanceCents,
@@ -835,6 +847,8 @@ export interface PerformanceAccountInput {
   lotId?: (openedByTxnId: string, ordinal: number) => string;
   /** Cash at inception for full accounts without an anchor (tests only; default 0). */
   openingCashCents?: bigint;
+  /** Deposits a full account's history lacks (`cashGapOf`, by the loader); null or absent = none. */
+  cashGap?: CashGap | null;
   /** The loader's cash flows (ledger ∪ investment cash transfers, deduplicated); other kinds are ignored here. */
   cashFlows: readonly ExternalFlowInput[];
   /** Reported balance snapshots (full accounts' cash anchors). */
@@ -909,7 +923,8 @@ export interface TotalPerformance extends PerformanceBlock {
   partialGains: boolean;
   excludedInternalFlows: number;
   /**
-   * Selected accounts with no valuation on or before `to` (their own block says `no_valuations`):
+   * Selected accounts with no valuation on or before `to` (their own block says `no_valuations`),
+   * or with deposits missing by an unknown amount (`deposits_unknown`):
    * valued 0 on every date, they are left out of the total's values and flows rather than
    * charged as a loss, and each is reported as a `no_valuations` warning on the total.
    */
@@ -934,6 +949,8 @@ interface AccountContext {
   /** Non-full accounts: valuation dates in (from, to). */
   boundaries: IsoDate[];
   noValuations: boolean;
+  /** The missing deposits the account's figures over this window rest on. */
+  gap: CashGap | null;
 }
 
 function memoValueAt(fn: (date: IsoDate) => ValuationAt): (date: IsoDate) => ValuationAt {
@@ -1089,12 +1106,14 @@ function performAccount(input: PerformanceInput, acct: PerformanceAccountInput):
   let boundaries: IsoDate[] = [];
   let noValuations = false;
   let method: ReturnMethod;
+  let gap: CashGap | null = null;
 
   let lots: LotBuildResult | null = null;
   let valuationInput: FullAccountValuationInput | null = null;
 
   if (acct.fidelity === "full_history") {
-    method = "true_twr";
+    if (acct.cashGap && gapReaches(acct.cashGap, from)) gap = acct.cashGap;
+    method = gap ? "estimated_twr" : "true_twr";
     lots = buildLots({
       accountId,
       lotMethod: acct.lotMethod,
@@ -1111,6 +1130,7 @@ function performAccount(input: PerformanceInput, acct: PerformanceAccountInput):
       cashFlows,
       cashAnchors: acct.cashAnchors,
       ...(acct.openingCashCents !== undefined ? { openingCashCents: acct.openingCashCents } : {}),
+      ...(acct.cashGap ? { cashGap: acct.cashGap } : {}),
     };
     const vi = valuationInput;
     const seen = new Set<string>();
@@ -1133,7 +1153,29 @@ function performAccount(input: PerformanceInput, acct: PerformanceAccountInput):
       }
     }
     flows = rawFlows.filter((f) => f.date > from && f.date <= to).map((f) => ({ ...f, internal: false, internalReason: null }));
-    chain = trueTwr(from, to, flows, (d) => valueAt(d).valueCents);
+    if (gap) {
+      warnings.push(warning("deposits_missing", { accountId, date: gap.statementDate ?? undefined, diffCents: gap.missingCents, detail: cashGapText(gap) }));
+      // The missing deposits enter on the history's first day: money put in, not growth.
+      if (gap.openingCents !== 0n && gap.from > from && gap.from <= to) {
+        flows.push({
+          date: gap.from,
+          amountCents: gap.openingCents,
+          kind: "opening_value",
+          source: "engine",
+          accountId,
+          counterpartyAccountId: null,
+          pairId: null,
+          sourceId: null,
+          internal: false,
+          internalReason: null,
+        });
+        flows.sort(compareFlows);
+      }
+    }
+    chain =
+      gap && gapUnknown(gap)
+        ? { ...failedReturn("deposits_unknown", to), subPeriods: [], warnings: [] }
+        : trueTwr(from, to, flows, (d) => valueAt(d).valueCents);
   } else {
     method = "modified_dietz";
     const sorted = sortedValuations(acct.valuations);
@@ -1184,10 +1226,11 @@ function performAccount(input: PerformanceInput, acct: PerformanceAccountInput):
   const totals = flowTotals(flows);
   const netFlowsCents = totals.contributionsCents - totals.withdrawalsCents;
   const growthCents = endValueCents - startValueCents - netFlowsCents - (totals.openingValue?.cents ?? 0n);
-  const xirrResult = noValuations ? failedXirr("no_valuations") : xirrFigure(from, to, startValueCents, flows, endValueCents);
+  const unknownDeposits = gap !== null && gapUnknown(gap);
+  const xirrResult = noValuations ? failedXirr("no_valuations") : unknownDeposits ? failedXirr("deposits_unknown") : xirrFigure(from, to, startValueCents, flows, endValueCents);
   if (xirrResult.warnings.includes("multiple_roots")) warnings.push(warning("multiple_roots", { accountId }));
   let benchmark: BenchmarkPerformance | null = null;
-  if (input.benchmark && !noValuations) {
+  if (input.benchmark && !noValuations && !unknownDeposits) {
     const b = benchmarkOf(from, to, startValueCents, flows, input.benchmark);
     benchmark = b.benchmark;
     warnings.push(...tagAccount(b.warnings, accountId));
@@ -1269,7 +1312,7 @@ function performAccount(input: PerformanceInput, acct: PerformanceAccountInput):
     disposals: disposalsListed,
     statementCheck: check,
   };
-  return { result, valueAt, boundaries, noValuations };
+  return { result, valueAt, boundaries, noValuations, gap };
 }
 
 /**
@@ -1293,8 +1336,10 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
   // An account with no valuation on or before `to` is valued 0 on every date: folding its flows
   // into the total would charge them as a pure loss, so it is left out of the total's values and
   // flows (its own block still says `no_valuations`) and named on the total.
-  const included = contexts.filter((c) => !c.noValuations);
-  const excludedAccountIds = contexts.filter((c) => c.noValuations).map((c) => c.result.accountId);
+  // So is one whose deposits are missing by an unknown amount: its value is too low by as much.
+  const depositsUnknown = (c: AccountContext) => c.gap !== null && gapUnknown(c.gap);
+  const included = contexts.filter((c) => !c.noValuations && !depositsUnknown(c));
+  const excludedAccountIds = contexts.filter((c) => c.noValuations || depositsUnknown(c)).map((c) => c.result.accountId);
 
   // Flows of the total: every included account's in-window flows; a pair whose two legs are both
   // active flows of selected accounts is internal to the total (both legs dropped).
@@ -1315,12 +1360,18 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
   totalFlows.sort(compareFlows);
 
   const totalWarnings: EngineWarning[] = [];
-  for (const accountId of excludedAccountIds) {
+  for (const c of contexts) {
+    if (c.gap) totalWarnings.push(warning("deposits_missing", { accountId: c.result.accountId, diffCents: c.gap.missingCents, detail: `${c.result.name}${depositsUnknown(c) ? " (left out of the total's return)" : ""}: ${cashGapText(c.gap)}` }));
+  }
+  for (const { result, noValuations } of contexts) {
+    if (!noValuations) continue;
+    const accountId = result.accountId;
     totalWarnings.push(warning("no_valuations", { accountId, date: to, detail: `excluded from the total: no valuation on or before ${to}` }));
   }
   // The method follows the accounts that are in the total; `partialGains` still speaks of the selection.
   const allFull = included.every((c) => c.result.fidelity === "full_history");
   const everyFailed = included.length === 0;
+  const failedReason: ReturnFailureReason = contexts.some(depositsUnknown) ? "deposits_unknown" : "no_valuations";
   const valueT = memoValueAt((date) => {
     let valueCents = 0n;
     let carried = false;
@@ -1332,7 +1383,7 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
     return { valueCents, carried };
   });
   let chain: ChainResult;
-  if (everyFailed) chain = { ...failedReturn("no_valuations", to), subPeriods: [], warnings: [] };
+  if (everyFailed) chain = { ...failedReturn(failedReason, to), subPeriods: [], warnings: [] };
   else if (allFull) chain = trueTwr(from, to, totalFlows, (d) => valueT(d).valueCents);
   else chain = modifiedDietzOver(from, to, totalFlows, included.flatMap((c) => c.boundaries), valueT);
   totalWarnings.push(...chain.warnings);
@@ -1344,7 +1395,7 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
   const totals = flowTotals(totalFlows);
   const netFlowsCents = totals.contributionsCents - totals.withdrawalsCents;
   const growthCents = endValueCents - startValueCents - netFlowsCents - (totals.openingValue?.cents ?? 0n);
-  const xirrResult = everyFailed ? failedXirr("no_valuations") : xirrFigure(from, to, startValueCents, totalFlows, endValueCents);
+  const xirrResult = everyFailed ? failedXirr(failedReason) : xirrFigure(from, to, startValueCents, totalFlows, endValueCents);
   if (xirrResult.warnings.includes("multiple_roots")) totalWarnings.push(warning("multiple_roots"));
   let benchmark: BenchmarkPerformance | null = null;
   if (input.benchmark && !everyFailed) {
@@ -1358,7 +1409,7 @@ export function computePerformance(input: PerformanceInput): PerformanceResult {
     partialGains: !contexts.every((c) => c.result.fidelity === "full_history"),
     excludedInternalFlows,
     excludedAccountIds,
-    method: contexts.length === 0 ? null : allFull ? "true_twr" : "modified_dietz",
+    method: contexts.length === 0 ? null : !allFull ? "modified_dietz" : included.some((c) => c.gap !== null) ? "estimated_twr" : "true_twr",
     startValueCents,
     endValueCents,
     openingValue: totals.openingValue,
