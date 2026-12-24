@@ -7,7 +7,7 @@ import { prepare } from "../prepare.js";
 import { scoreChunk } from "../score.js";
 import { simulateRun } from "../simulate.js";
 import { BENCH_MODELS, benchWorkloadInput, chargedBenchInput } from "../testing/benchWorkload.js";
-import { type SimInputOptions, account, buildSimInput, cashAccount, incomeStream } from "../testing/simInput.js";
+import { type SimInputOptions, buildSimInput, cashAccount, incomeStream } from "../testing/simInput.js";
 import { dollarsToCentsBigInt } from "../units.js";
 
 // Phase 5 step A7: the charges beside federal tax in the stored results (charges.md §10.1 to §10.3)
