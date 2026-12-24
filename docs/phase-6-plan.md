@@ -254,6 +254,9 @@ Findings on the app as a new owner meets it, each reproduced and fixed with a te
 - **Deleting a transaction** no longer asks the API for its transfer candidates.
 - **Payees.** A `*` after an unknown processor keeps the merchant's name.
 - **Setup.** The README says how devices find the server, to create the owner at once, and how to make and check a first backup. `restore.sh` refuses a value in `.env` whose `$` Docker Compose expands.
+- **Holdings.** The Securities figure held the reported cash that the Cash figure beside it shows; it leaves it out now, so the two add up to the total.
+
+A check by an agent who wrote none of these fixes went through all 20 findings of this round on the merged code and found each gone. It found one thing that is still open, see decision 9 in `docs/phase-3-plan.md`.
 
 ## 9. Condition 6: the simulation's speed (2026-12-24)
 

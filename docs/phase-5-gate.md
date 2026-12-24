@@ -97,7 +97,7 @@ Without `GATE=full`, as in `pnpm test:db`, only G2 and G4 run and the others are
 
 ## Measurements
 
-A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed. (At engine 2.0.1; at 2.0.2, on a busier machine, it took 13 minutes 26 seconds, 13 of 13 passed.)
+A 4-processor virtual machine that other work was also using (load average about 2), Node 22, Postgres 16. Time is recorded, never asserted. The whole gate took 11 minutes 33 seconds, all 13 tests passed. (At engine 2.0.1; at 2.0.2, on a busier machine, it took 13 minutes 26 seconds, 13 of 13 passed. After the speed work of Phase 6 it took 7 minutes 8 seconds, 13 of 13, with the same digests. The table is from before that work.)
 
 | Study | Seconds, 3 threads | Seconds, none | Futures scored in the search |
 | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ A 4-processor virtual machine that other work was also using (load average about
 
 Each saved scenario's run gave the count its study had, asking again returned the finished study, and a running study stopped 1.1 seconds after it was cancelled.
 
-**The opt-in speed benchmark did not pass.** `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts`, run twice with other work on the machine (load 1.7 to 2.9): 5 of 9 checks passed each time. The four that failed are the times: 5.2 to 5.7 µs per path-year on one thread against a budget of 5, and 2.3 to 2.8 s on three threads against 2. The checks on calls and memory held. Phase 4's engine, run in turn with this one, took the same time (`docs/phase-5-plan.md` §7, A8), so the misses follow the machine more than the new code. With engine 2.0.1 one run passed 6 of 9: 5.49 µs, and 2.7 and 2.9 s. The budget is a target from Phase 4's design, not part of the gate.
+**The opt-in speed benchmark did not pass at the time; it does since Phase 6** (`docs/phase-6-gate.md`). Then: `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts`, run twice with other work on the machine (load 1.7 to 2.9): 5 of 9 checks passed each time. The four that failed are the times: 5.2 to 5.7 µs per path-year on one thread against a budget of 5, and 2.3 to 2.8 s on three threads against 2. The checks on calls and memory held. Phase 4's engine, run in turn with this one, took the same time (`docs/phase-5-plan.md` §7, A8), so the misses follow the machine more than the new code. With engine 2.0.1 one run passed 6 of 9: 5.49 µs, and 2.7 and 2.9 s. The budget is a target from Phase 4's design, not part of the gate.
 
 ## Where the gate differs from the design
 

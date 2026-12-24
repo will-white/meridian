@@ -27,6 +27,7 @@ Also done by hand, not part of the suite:
 - **An install.** Chromium 159 installed the built app through its developer protocol and opened it at the dashboard, in a window of its own once that was chosen for it. The browser fired its install prompt event and the app showed its button. The browser's own dialog was not clicked.
 - **The containers.** The app, worker and backup images were built from this code on local base images, and the whole stack ran with a new database: sign-up with a second factor over HTTPS, an OFX import, a report. With one CPU allowed, the worker chose one simulation thread.
 - **A real night.** In that stack the backup service, on its own schedule and the real clock, wrote the encrypted backup at 15:00 UTC, promoted it to monthly, restored it into a throwaway database, passed and dropped the copy. The app showed both, and the container stayed healthy.
+- **The containers again, at the last check.** Rebuilt from the final application code with a new database: sign-up, a viewer, CSV and OFX imports, the plan, investments, simulations in 1.3 to 1.8 s, a study, a backup and a restore check. Every page was opened as the owner and as the viewer, at 1280 and 390 px: no console error, failed request or sideways scroll.
 
 ## What the gate found
 
@@ -64,11 +65,20 @@ A 4-processor virtual machine with no other builder at work, Node 22, Postgres 1
 | 7 | 3.34 | 1,336 ms | 2.72 | 1,324 ms | 2.95 |
 | 8 | 4.05 | 1,388 ms | 2.75 | 1,311 ms | 2.60 |
 
-The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 24 did.
+The last check before hand-over ran it four times more on the merged code, with nothing else going (load average 0.5 to 1.9). 9 of 9 passed each time:
+
+| Run | Parametric, µs | Parametric, 3 threads | Bootstrap, µs | Bootstrap, 3 threads |
+| --- | --- | --- | --- | --- |
+| 1 | 2.93 | 1,295 ms | 3.39 | 1,318 ms |
+| 2 | 3.14 | 1,289 ms | 3.48 | 1,219 ms |
+| 3 | 3.39 | 1,296 ms | 3.22 | 1,105 ms |
+| 4 | 3.34 | 1,482 ms | 3.24 | 1,182 ms |
+
+The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 28 did.
 
 Before this work the same checks gave 4.05 to 6.63 µs and 2.07 to 2.96 s, and four of nine failed in the last run. What changed is in `docs/phase-6-plan.md`, "Condition 6".
 
-**The database.** After the fix round every budget was met again: plan page 257 and 253 ms, dashboard 428 ms, reports at most 69 ms over 12 months and 393 ms over 120, one cell 5 ms, import of 5,000 rows 6.3 s.
+**The database.** After the fix round every budget was met again: plan page 257 and 253 ms, dashboard 428 ms, reports at most 69 ms over 12 months and 393 ms over 120, one cell 5 ms, import of 5,000 rows 6.3 s. And again at the last check: plan page 217 and 213 ms, dashboard 335 ms, reports at most 63 and 364 ms, one cell 4 ms, import 5.5 s.
 
 The grid was measured in headless Chromium at 1280 and 390 px, normal and compact, 100 categories by 24 months, 24 page loads.
 

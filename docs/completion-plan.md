@@ -24,16 +24,28 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 
 **W4. Phase 6, polish.** Built after the Phase 5 gate. The six reports with filters and CSV export, the cash-flow Sankey, OFX/QFX import, PWA install, scheduled monthly restore test, performance of the grid and the simulations.
 
-**W5. Whole-spec check.** Every sentence of the spec against the code, the containers built and run with Docker Compose, every page opened in a browser, a final fix round, README and CLAUDE.md made true.
+**W5. Whole-spec check.** Done (2026-12-24). Four reviews checked the ledger, plan and investments, the retirement planner, the running app as a new owner, and security; their 20 findings are fixed and a further check found each of them gone (`docs/phase-6-plan.md` §8). One question that check raised is open, see [Open](#open). It covered: every sentence of the spec against the code, the containers built and run with Docker Compose, every page opened in a browser, a final fix round, README and CLAUDE.md made true.
 
 ## What only the owner can do
 
-- **Phase 1 gate on real data:** connect SimpleFIN and check three months of real transactions for duplicates and transfer pairing.
-- **Phase 2 gate:** budget one full month here instead of in the current app.
-- **Phase 3 gate:** compare a real account with its statement on a chosen date.
-- Confirm the figures that `docs/phase-4-gate.md` and the Phase 5 gate document list as not checked against a primary source.
+The phases' gates are met on synthetic data by automated suites. They are not claimed as met on real data. In this order:
 
-These gates are met on synthetic data by automated suites, and the build goes on from there. They are not claimed as met on real data.
+1. **Set up the server:** README, "Quick start (home server)", steps 1 to 4. Give it a name the devices find, generate the secrets, create the owner account at once, make and check a first backup.
+2. **Keep `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server,** and set an off-site copy of the backups (`BACKUP_COPY_CMD`).
+3. **Trust the certificate and install the app** on each phone and computer (README, "Install the app"). Neither this nor the Tailscale certificate was tried on a real device.
+4. **Connect SimpleFIN** and check three months of real transactions for duplicates and transfer pairing (the Phase 1 gate).
+5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades. Read the preview before importing. Schwab's positions layout was built from a constructed sample.
+6. **For each brokerage, import the trade history before its first statement or feed balance if you can,** with the deposits. See [Open](#open). Then compare the account with its statement on a chosen date, on Investments > Reconcile (the Phase 3 gate).
+7. **Prices:** decide whether to use Tiingo (`PRICE_PROVIDER`, a free key). Without it, values come from statements, trades and prices you type.
+8. **Budget one full month** here beside the current app (the Phase 2 gate).
+9. **Retirement figures:** confirm those that `docs/phase-4-gate.md` and `docs/phase-5-gate.md` list under "Figures you must confirm", first whether Roth conversions count toward Colorado's subtraction. Answer the questions in the Phase 5 document if a default does not suit you.
+10. **Compare a plan with an outside calculator** (`docs/phase-4-gate.md`, "Compare with an outside calculator").
+11. **Measure the simulation on the server** (README, "Commands"). The budget is met on the build machine only.
+
+## Open
+
+- **Past net worth of a brokerage whose trades are imported after its first balance.** The Performance page values the account back to its first trade, the net worth report and the dashboard's year-ago figure count it as 0 before that first balance. Imported the other way round, the past is there. The correction is known and small, but it changes decision 9 of `docs/phase-3-plan.md` and the tests that hold it, so it waits for a decision.
+- What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan.
 
 ## Working rules for every builder
 

@@ -14,6 +14,8 @@ Phase 5 (retirement planner v2) is built: Medicare surcharges (IRMAA), the marke
 
 Phase 6 (polish) is built: five reports with filters and CSV export, one of them the cash-flow Sankey, OFX and QFX import with undo, installing the app, a monthly restore check of the backups, and faster pages on ten years of data. Two independent reviews are done and their findings fixed. Its gate is passed on synthetic data; the simulation, the last part to meet its budget, takes 1.1 to 1.5 s on the build machine against 2 s. See `docs/phase-6-gate.md` for what was checked and what was not, and `docs/phase-6-plan.md` for the decisions.
 
+All of this was checked on synthetic data, never on a real bank, brokerage or tax return. **[What is left for you](docs/completion-plan.md#what-only-the-owner-can-do)** is one list: setting up the server, and the checks only your own data can give.
+
 ## Quick start (development)
 
 ```bash
@@ -153,7 +155,7 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 | `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
 
-Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took about 3 seconds on two threads of a 4-processor virtual machine, and 100,000 about 20 seconds; a stored run is about 0.3 MB and 1.2 MB. One study of each kind took 17 to 98 seconds there and is stopped by `RETIREMENT_STUDY_MAX_MS`.
+Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took 1.3 to 1.8 seconds on three threads in the containers on a 4-processor virtual machine. Before the engine was made faster, 100,000 paths took about 20 seconds on two threads and one study of each kind 17 to 98 seconds. A stored run is about 0.3 MB, or 1.2 MB for 100,000 paths. A study is stopped by `RETIREMENT_STUDY_MAX_MS`.
 
 ## Install the app
 
@@ -192,6 +194,7 @@ The devices then need Tailscale at home too, because only it knows that name. Th
 | `pnpm typecheck`, `pnpm lint` | type and lint checks across the workspace |
 | `pnpm db:generate` | generate a migration after editing `packages/db/src/schema` |
 | `pnpm db:migrate` | apply migrations to `DATABASE_URL` |
+| `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts --reporter=default` | the simulation's speed against its budget; run it with nothing else going |
 | `pnpm --filter @meridian/db bench` | ten generated years in a throwaway database on `TEST_DATABASE_URL`, and how long the main reads take against their budgets |
 | `pnpm build` | production bundles (`apps/*/dist`) and the web build |
 

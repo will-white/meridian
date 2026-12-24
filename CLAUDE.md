@@ -13,8 +13,11 @@ apps/web        React + Vite UI (PWA)
 apps/api        Fastify API
 apps/worker     Sync scheduler, price fetch, recurring detection, simulations
 packages/db     Drizzle schema + migrations
-packages/shared Zod schemas and types shared by web, api and worker
-deploy/         docker-compose.yml, Caddyfile, backup script
+packages/shared Zod schemas, types and pure engines shared by web, api and worker
+packages/retirement  Simulation engine, tax and Social Security rules, data files
+scripts/        esbuild bundling for api and worker
+deploy/         docker-compose.yml, Caddyfile, backup and restore scripts
+docs/           Phase plans (binding decisions), gates, designs, completion plan
 ```
 
 ## Fixed decisions (don't change these without asking)
@@ -42,4 +45,4 @@ deploy/         docker-compose.yml, Caddyfile, backup script
 - Write tests alongside code (Vitest). Money math, rules, transfer matching, recurring detection, and the tax and RMD logic need hand-calculated test cases.
 - Keep secrets out of git. Commit `.env.example` only.
 - Raw SimpleFIN responses go to `import_log` for re-processing.
-- Commands: `pnpm install`, `pnpm dev`, `pnpm test`, `pnpm typecheck`, `pnpm db:generate`, `pnpm db:migrate`.
+- Commands: `pnpm install`, `pnpm dev`, `pnpm test`, `pnpm test:db` (with a local Postgres), `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm db:generate`, `pnpm db:migrate`.

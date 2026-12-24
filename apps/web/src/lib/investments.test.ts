@@ -485,7 +485,7 @@ describe("audit b6: holdings, income filter, rebalance notes and the chart range
     expect(dayChangeSentence({ cents: "36000", bp: 80, prior: "2026-10-12", reason: null, carriedPrior: null })).toBe("+$360.00 (+0.80%) since 10/12/26");
   });
   it("Securities leaves out the reported cash, so Securities and Cash add up to the total", () => {
-    // Design example (views-and-api §9): total 45,252.00 = 43,820.00 of positions, 270.00 of them
+    // Design example (views-and-api, case 8): total 45,252.00 = 43,820.00 of positions, 270.00 of them
     // reported cash, + 1,432.00 inferred cash. Securities 43,820.00 − 270.00 = 43,550.00.
     expect(securitiesStatCents("4382000", "27000")).toBe("4355000");
     expect(BigInt(securitiesStatCents("4382000", "27000")) + BigInt(cashStatText("27000", "143200").totalCents)).toBe(4525200n);
