@@ -14,6 +14,7 @@ const score = {
   federalTaxMean: "10",
   chargesMean: "5",
   irmaaMean: "1",
+  stateTaxMean: "2",
   socialSecurityMean: "50",
 };
 
@@ -54,6 +55,7 @@ describe("study documents (optimizers.md §6)", () => {
       kind: "roth_conversion",
       objective: "after_tax_wealth",
       heirTaxBp: 2200,
+      chargesModelled: { irmaa: true, aca: true, stateTax: true },
       digest: "0123abcd",
       candidates: [
         { key: "naive", label: { type: "no_conversions" }, status: "scored", stage: "final", score, eligible: true, tied: false },
@@ -83,6 +85,7 @@ describe("study documents (optimizers.md §6)", () => {
       schemaVersion: 1,
       kind: "safe_spending",
       heirTaxBp: 2200,
+      chargesModelled: { irmaa: true, aca: true, stateTax: true },
       digest: "0123abcd",
       candidates: [],
       answer: {

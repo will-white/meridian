@@ -146,6 +146,7 @@ const studyScore: StudyScore = {
   federalTaxMean: "40",
   chargesMean: "3",
   irmaaMean: "1",
+  stateTaxMean: "2",
   socialSecurityMean: "100",
 };
 /** The choice each fake result offers to `applyStudy`; sensitivity has none. */
@@ -159,7 +160,7 @@ export const FAKE_STUDY_CHOICE: Readonly<Record<Exclude<StudyKind, "sensitivity"
 
 /** A small finished answer of each kind: what the services store and `applyStudy` reads, not what an engine would find. */
 export function fakeStudyResult(kind: StudyKind): StudyResult {
-  const shared = { schemaVersion: 1 as const, kind, heirTaxBp: 2200, digest: "0123abcd", candidates: [], reasons: [], notes: [] };
+  const shared = { schemaVersion: 1 as const, kind, heirTaxBp: 2200, chargesModelled: { irmaa: true, aca: true, stateTax: true }, digest: "0123abcd", candidates: [], reasons: [], notes: [] };
   const scored = { status: "scored" as const, stage: "final" as const, score: studyScore, eligible: true, tied: false };
   const compared = (naive: StudyResult["candidates"][number]["label"], key: string, label: StudyResult["candidates"][number]["label"]): StudyResult => ({
     ...shared,

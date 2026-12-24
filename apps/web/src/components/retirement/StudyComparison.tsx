@@ -110,7 +110,7 @@ export function ChoiceTable({ result, names }: { result: StudyResult; names: Stu
         </table>
       </div>
       <p className="muted small">
-        Averages over the futures each choice was scored on, in today's dollars; taxes and charges are over a lifetime, and one that the run settings leave out counts as 0. A choice that did not reach the last round was scored on fewer futures, so compare choices by the gain, which is measured on the futures they
+        Averages over the futures each choice was scored on, in today's dollars; taxes and charges are over a lifetime. A choice that did not reach the last round was scored on fewer futures, so compare choices by the gain, which is measured on the futures they
         share. “Same as best” means this simulation cannot tell them apart.
       </p>
     </Card>
@@ -195,7 +195,7 @@ export function TaxesCard({ result, names }: { result: StudyResult; names: Study
           </tbody>
         </table>
       </div>
-      <p className="muted small">Averages. A charge the run settings leave out counts as 0 here.</p>
+      <p className="muted small">Averages.</p>
       {heirs.length > 0 && (
         <>
           <h3>If your heirs pay another rate</h3>

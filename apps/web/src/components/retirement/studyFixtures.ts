@@ -15,6 +15,7 @@ export const score = (o: Partial<StudyScore> = {}): StudyScore => ({
   federalTaxMean: "40000000",
   chargesMean: "9000000",
   irmaaMean: "2000000",
+  stateTaxMean: "5500000",
   socialSecurityMean: "90000000",
   ...o,
 });
@@ -31,12 +32,13 @@ const fill = (bracket: number): StudyCandidate["label"] => ({ type: "conversions
  */
 export function rothResult(o: Partial<StudyResult> = {}): StudyResult {
   const converting = { convertedMean: "80000000", convertingYears: 100000, taxFromPreTaxYears: 30000 };
-  const winner = score({ successPaths: 9015, freeMean: "160000000", deferredMean: "110000000", federalTaxMean: "36000000", chargesMean: "9500000", irmaaMean: "2600000", ...converting });
+  const winner = score({ successPaths: 9015, freeMean: "160000000", deferredMean: "110000000", federalTaxMean: "36000000", chargesMean: "9500000", irmaaMean: "2600000", stateTaxMean: "5100000", ...converting });
   return StudyResult.parse({
     schemaVersion: 1,
     kind: "roth_conversion",
     objective: "after_tax_wealth",
     heirTaxBp: 2200,
+    chargesModelled: { irmaa: true, aca: true, stateTax: true },
     digest: "0123abcd",
     candidates: [
       candidate("none", { type: "no_conversions" }),
@@ -72,14 +74,14 @@ export function claimingResult(o: Partial<StudyResult> = {}): StudyResult {
   );
   const plan = "claim:p1-66-0:p2-66-0";
   return StudyResult.parse({
-    schemaVersion: 1, kind: "claiming", objective: "success", heirTaxBp: 2200, digest: "0123abcd", candidates, winnerKey: "claim:p1-66-0:p2-70-0", naiveKey: plan, currentKey: plan,
+    schemaVersion: 1, kind: "claiming", objective: "success", heirTaxBp: 2200, chargesModelled: { irmaa: true, aca: true, stateTax: true }, digest: "0123abcd", candidates, winnerKey: "claim:p1-66-0:p2-70-0", naiveKey: plan, currentKey: plan,
     confirm: { seed: 2147483649, paths: 10000, winner: score({ successPaths: 9080 }), naive: score(), pair: pair("500000", { won: 90, lost: 10 }), others: [] },
     verdict: "beats_naive", reasons: [], notes: ["fixed_life_expectancy"], ...o,
   });
 }
 
 const solver = (kind: "safe_spending" | "earliest_retirement" | "sensitivity", answer: unknown, notes: string[] = []): StudyResult =>
-  StudyResult.parse({ schemaVersion: 1, kind, heirTaxBp: 2200, digest: "0123abcd", candidates: [], answer, reasons: [], notes });
+  StudyResult.parse({ schemaVersion: 1, kind, heirTaxBp: 2200, chargesModelled: { irmaa: true, aca: true, stateTax: true }, digest: "0123abcd", candidates: [], answer, reasons: [], notes });
 
 /** The design's example: 84,300 dollars a year, 89.8% on fresh paths. */
 export const spendingResult = (o: object = {}): StudyResult =>

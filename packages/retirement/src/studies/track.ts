@@ -27,7 +27,7 @@ export function freshSeed(seed: number): number {
   return (seed ^ 0x8000_0000) >>> 0;
 }
 
-const FLOAT_COLUMNS = ["free", "deferred", "spend", "federalTax", "charges", "irmaa", "socialSecurity", "convertedReal"] as const;
+const FLOAT_COLUMNS = ["free", "deferred", "spend", "federalTax", "charges", "irmaa", "stateTax", "socialSecurity", "convertedReal"] as const;
 const COUNT_COLUMNS = ["convertingYears", "taxFromPreTaxYears"] as const;
 type FloatColumn = (typeof FLOAT_COLUMNS)[number];
 type CountColumn = (typeof COUNT_COLUMNS)[number];
@@ -102,6 +102,7 @@ export class Track {
       federalTaxMean: dollarsToCents(this.mean("federalTax")),
       chargesMean: dollarsToCents(this.mean("charges")),
       irmaaMean: dollarsToCents(this.mean("irmaa")),
+      stateTaxMean: dollarsToCents(this.mean("stateTax")),
       socialSecurityMean: dollarsToCents(this.mean("socialSecurity")),
     };
     const convertingYears = this.years("convertingYears");

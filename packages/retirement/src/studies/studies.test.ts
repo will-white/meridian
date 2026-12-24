@@ -74,6 +74,8 @@ interface PathFigures {
   spend?: number;
   federalTax?: number;
   charges?: number;
+  irmaa?: number;
+  stateTax?: number;
   convertedReal?: number;
   convertingYears?: number;
   taxFromPreTaxYears?: number;
@@ -650,6 +652,29 @@ describe("sensitivity", () => {
     const why = Object.fromEntries((rows as { change: string; reason?: string }[]).map((r) => [r.change, r.reason]));
     expect(why).toMatchObject({ returns_up: "return_shift_limit", retire_earlier: "already_retired", retire_later: "already_retired" });
     expect(why.returns_down).toBeUndefined();
+  });
+});
+
+// ---- The charges ----
+
+describe("the charges of a study", () => {
+  const charges = { irmaa: true, aca: "current_law", stateTax: true, stateRuleSet: "current_law", taborRateCutBp: 0 } as const;
+  const studyOf = (settings: Partial<RunSettings["charges"]>, state = "CO") => {
+    const frozen = frozenStudy({ kind: "withdrawal_order" }, { settings: { paths: 2000, charges: { ...charges, ...settings } }, doc: (d) => void (d.state = state) });
+    return runStudy(frozen, fakeEngine(frozen, (_, k) => ({ free: 1000, charges: 60 + (k % 2) * 20, irmaa: 10, stateTax: 25 + (k % 2) * 10 })));
+  };
+
+  it("averages the state tax beside IRMAA; the marketplace is what the total holds beside them", async () => {
+    const { candidates } = await studyOf({});
+    // Totals 60 and 80, state taxes 25 and 35, half of the paths each.
+    expect(candidates[0]!.score).toMatchObject({ chargesMean: "7000", irmaaMean: "1000", stateTaxMean: "3000" });
+  });
+
+  it("names the charges the engine computes: a switch that is off, and a state without tax rules, are false", async () => {
+    expect((await studyOf({})).chargesModelled).toEqual({ irmaa: true, aca: true, stateTax: true });
+    expect((await studyOf({ irmaa: false, aca: "off" })).chargesModelled).toEqual({ irmaa: false, aca: false, stateTax: true });
+    expect((await studyOf({}, "TX")).chargesModelled).toEqual({ irmaa: true, aca: true, stateTax: false });
+    expect((await studyOf({ stateTax: false })).chargesModelled).toEqual({ irmaa: true, aca: true, stateTax: false });
   });
 });
 
