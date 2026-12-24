@@ -17,7 +17,10 @@ export interface UnscheduledRow {
   months: string;
   /** Signed like the ledger: income in (+), bills and savings out (−). */
   totalCents: string;
+  /** Why it is not forecast. */
+  why: string;
   link: string;
+  linkText: string;
 }
 
 /** The Recurring page's add form, with the category and the direction filled in. */
@@ -41,6 +44,8 @@ export function unscheduledRows(items: readonly UnscheduledItem[]): UnscheduledR
     bucket: first.bucket,
     months: months.join(", "),
     totalCents: (first.bucket === "income" ? total : -total).toString(),
-    link: newRecurringLink(first),
+    why: first.hasSchedule ? "planned above its recurring items" : "no recurring item",
+    link: first.hasSchedule ? "/recurring" : newRecurringLink(first),
+    linkText: first.hasSchedule ? "Check its recurring items" : "Add a recurring item",
   }));
 }

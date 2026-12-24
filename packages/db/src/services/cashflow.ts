@@ -77,6 +77,8 @@ export interface UnscheduledPlan {
   bucket: "income" | "bills" | "savings";
   /** Bucket-natural magnitude (> 0) planned for the month and not forecast. */
   amountCents: bigint;
+  /** The category has a dated recurring item: the amount is what the plan holds beyond it. */
+  hasSchedule: boolean;
 }
 
 /** The engine's input minus the what-ifs, plus the loader's own notes (merged into the result's warnings). */
@@ -279,6 +281,9 @@ export interface ScheduledPlanItem {
   amountCents: bigint;
 }
 
+/** A plan this close to its recurring items ($1) differs by rounding. */
+const ROUNDING_CENTS = 100n;
+
 const PLAN_BUCKET_ORDER: Record<UnscheduledPlan["bucket"], number> = { income: 0, bills: 1, savings: 2 };
 
 /**
@@ -290,7 +295,8 @@ const PLAN_BUCKET_ORDER: Record<UnscheduledPlan["bucket"], number> = { income: 0
  * happened, never below 0; later months: planned) less the bucket-natural amount of the
  * category's own scheduled occurrences that post in that month (an overdue one posts today;
  * occurrences after the horizon but inside its last month count, since the plan is monthly).
- * A positive rest is not forecast. Pure; ordered by month, bucket, category name.
+ * A positive rest is not forecast; under $1 in a category that has a recurring item it is a
+ * rounded plan (a yearly bill in twelve parts), not a missing schedule, and is left out. Pure; ordered by month, bucket, category name.
  */
 export function unscheduledPlans(plan: PlanResult, today: IsoDate, scheduled: readonly ScheduledPlanItem[]): UnscheduledPlan[] {
   const currentMonth = monthKey(today);
@@ -299,9 +305,11 @@ export function unscheduledPlans(plan: PlanResult, today: IsoDate, scheduled: re
   const rows = plan.rows.filter((r): r is PlanCategoryRowResult & { bucket: UnscheduledPlan["bucket"] } => r.kind === "category" && r.bucket !== "spending");
   const bucketOf = new Map(rows.map((r) => [r.categoryId, r.bucket]));
   const covered = new Map<string, bigint>();
+  const withSchedule = new Set<string>();
   for (const item of scheduled) {
     const bucket = bucketOf.get(item.categoryId);
     if (bucket === undefined) continue;
+    withSchedule.add(item.categoryId);
     const natural = bucket === "income" ? item.amountCents : -item.amountCents;
     for (const original of projectedOccurrenceDates(item.schedule, item.nextDueDate, today, monthEnd(lastMonth))) {
       const key = `${item.categoryId}|${monthKey(original < today ? today : original)}`;
@@ -315,7 +323,9 @@ export function unscheduledPlans(plan: PlanResult, today: IsoDate, scheduled: re
       if (!cell || (cell.source === "recurring" && !cell.hasExplicitPlan)) continue;
       const expected = month === currentMonth ? maxBig(0n, cell.plannedCents - cell.actualCents) : cell.plannedCents;
       const missing = expected - (covered.get(`${row.categoryId}|${month}`) ?? 0n);
-      if (missing > 0n) out.push({ month, categoryId: row.categoryId, categoryName: row.name, bucket: row.bucket, amountCents: missing });
+      const hasSchedule = withSchedule.has(row.categoryId);
+      if (missing <= 0n || (hasSchedule && missing < ROUNDING_CENTS)) continue;
+      out.push({ month, categoryId: row.categoryId, categoryName: row.name, bucket: row.bucket, amountCents: missing, hasSchedule });
     }
   }
   return out.sort(
@@ -327,13 +337,17 @@ export function unscheduledPlans(plan: PlanResult, today: IsoDate, scheduled: re
   );
 }
 
-/** One warning for the unscheduled amounts, naming each category once. */
-export function unscheduledWarning(items: readonly UnscheduledPlan[]): string | null {
-  if (items.length === 0) return null;
-  const names = [...new Set(items.map((u) => u.categoryName))].join(", ");
-  return items.length === 1
-    ? `1 planned amount has no recurring schedule and is not in the projection: ${names}`
-    : `${items.length} planned amounts have no recurring schedule and are not in the projection: ${names}`;
+/** The warnings for the unscheduled amounts, naming each category once: no recurring item at all, or a plan above its items. */
+export function unscheduledWarnings(items: readonly UnscheduledPlan[]): string[] {
+  const names = (list: readonly UnscheduledPlan[]) => [...new Set(list.map((u) => u.categoryName))].join(", ");
+  const none = items.filter((u) => !u.hasSchedule);
+  const above = items.filter((u) => u.hasSchedule);
+  const out: string[] = [];
+  if (none.length === 1) out.push(`1 planned amount has no recurring schedule and is not in the projection: ${names(none)}`);
+  if (none.length > 1) out.push(`${none.length} planned amounts have no recurring schedule and are not in the projection: ${names(none)}`);
+  if (above.length === 1) out.push(`1 planned amount is more than its category's recurring items, and the difference is not in the projection: ${names(above)}`);
+  if (above.length > 1) out.push(`${above.length} planned amounts are more than their categories' recurring items, and the differences are not in the projection: ${names(above)}`);
+  return out;
 }
 
 // ---- The loader ----
@@ -515,8 +529,7 @@ export async function loadCashFlowInput(db: DbOrTx, q: LoadCashFlowInputQuery): 
   if (plan.months[0] !== monthKey(today) || plan.months[plan.months.length - 1] !== monthKey(endDate)) throw new Error("the plan passed to the projection does not cover its months");
   const spending = await spendingRemainingByMonth(db, today, endDate, spendingDated, plan);
   const unscheduled = unscheduledPlans(plan, today, scheduledForPlan);
-  const unscheduledNote = unscheduledWarning(unscheduled);
-  if (unscheduledNote !== null) warnings.push(unscheduledNote);
+  warnings.push(...unscheduledWarnings(unscheduled));
   if (spending.monthsOnAverages > 0) {
     const n = spending.monthsOnAverages;
     if (spending.averageMonthsWithData === 0) {

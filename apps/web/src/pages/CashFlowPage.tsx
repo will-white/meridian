@@ -6,6 +6,7 @@ import type { CashFlowProjectionResponse } from "@meridian/shared";
 import { api } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
 import { localToday } from "../lib/plan.js";
+import { useIsViewer } from "../components/investments/queries.js";
 import { Badge, Card, ErrorText } from "../components/ui.js";
 import { EChart, useChartTheme } from "../components/charts/EChart.js";
 import { cashFlowChartOption, seriesColor, type CashFlowChartSeries } from "../components/charts/chartOptions.js";
@@ -38,6 +39,7 @@ const COMBINED = "__combined__";
  * /cashflow/projection; the server writes nothing.
  */
 export function CashFlowPage() {
+  const viewer = useIsViewer();
   const today = useMemo(() => localToday(), []);
   const [searchParams, setSearchParams] = useSearchParams();
   const horizonParam = searchParams.get("horizon");
@@ -206,17 +208,19 @@ export function CashFlowPage() {
               {unscheduled.length > 0 && (
                 <div className="cf-unscheduled" role="note" aria-label="Planned amounts not in the projection">
                   <p className="small">
-                    <strong>Not in the projection:</strong> these amounts are planned in the grid, but no recurring item gives them a date.
+                    <strong>Not in the projection:</strong> these amounts are planned in the grid, but no recurring item gives them a date, or its recurring items come to less.
                   </p>
                   <table className="table small">
                     <tbody>
                       {unscheduled.map((r) => (
                         <tr key={r.categoryId}>
                           <td>{r.categoryName}</td>
-                          <td className="muted">{r.months}</td>
+                          <td className="muted">
+                            {r.months} · {r.why}
+                          </td>
                           <td className={`num nowrap ${r.totalCents.startsWith("-") ? "neg" : "pos"}`}>{money(r.totalCents)}</td>
                           <td className="nowrap">
-                            <Link to={r.link}>Add a recurring item</Link>
+                            {!viewer && <Link to={r.link}>{r.linkText}</Link>}
                           </td>
                         </tr>
                       ))}

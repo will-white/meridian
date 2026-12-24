@@ -74,7 +74,7 @@ export function toCashFlowProjectionView(r: CashFlowResult & { unscheduled?: Uns
     spreads: r.spreads.map(toSpread),
     whatIfs: r.whatIfs.map(toReport),
     warnings: r.warnings,
-    unscheduled: (r.unscheduled ?? []).map((u) => ({ month: u.month, categoryId: u.categoryId, categoryName: u.categoryName, bucket: u.bucket, amountCents: cents(u.amountCents) })),
+    unscheduled: (r.unscheduled ?? []).map((u) => ({ month: u.month, categoryId: u.categoryId, categoryName: u.categoryName, bucket: u.bucket, amountCents: cents(u.amountCents), hasSchedule: u.hasSchedule })),
   };
 }
 

@@ -1224,7 +1224,7 @@ export const CashFlowProjectionResponse = z.object({
   warnings: z.array(z.string()),
   /** Planned income, bills and savings that no recurring schedule dates, so the projection does not hold them. */
   unscheduled: z.array(
-    z.object({ month: MonthString, categoryId: z.string().uuid(), categoryName: z.string(), bucket: z.enum(["income", "bills", "savings"]), amountCents: NonNegCentsString }),
+    z.object({ month: MonthString, categoryId: z.string().uuid(), categoryName: z.string(), bucket: z.enum(["income", "bills", "savings"]), amountCents: NonNegCentsString, /** The category has a recurring item; the amount is what is planned beyond it. */ hasSchedule: z.boolean() }),
   ),
 });
 export type CashFlowProjectionResponse = z.infer<typeof CashFlowProjectionResponse>;

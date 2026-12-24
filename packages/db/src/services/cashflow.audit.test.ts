@@ -202,13 +202,15 @@ describe.skipIf(!TEST_DATABASE_URL)("cash flow: planned amounts without a schedu
   it("names every planned amount that no recurring schedule forecasts, with the part that is missing", async () => {
     const input = await loadCashFlowInput(db, { today, horizonDays: 90 });
     expect(input.unscheduled).toEqual([
-      { month: "2026-11", categoryId: cat.get("Utilities"), categoryName: "Utilities", bucket: "bills", amountCents: 5000n },
-      { month: "2026-12", categoryId: cat.get("Paycheck"), categoryName: "Paycheck", bucket: "income", amountCents: 400000n },
-      { month: "2026-12", categoryId: cat.get("Rent / Mortgage"), categoryName: "Rent / Mortgage", bucket: "bills", amountCents: 20000n },
-      { month: "2026-12", categoryId: cat.get("Utilities"), categoryName: "Utilities", bucket: "bills", amountCents: 15000n },
-      { month: "2027-01", categoryId: cat.get("Insurance"), categoryName: "Insurance", bucket: "bills", amountCents: 60000n },
+      { month: "2026-11", categoryId: cat.get("Utilities"), hasSchedule: false, categoryName: "Utilities", bucket: "bills", amountCents: 5000n },
+      { month: "2026-12", categoryId: cat.get("Paycheck"), hasSchedule: false, categoryName: "Paycheck", bucket: "income", amountCents: 400000n },
+      { month: "2026-12", categoryId: cat.get("Rent / Mortgage"), hasSchedule: true, categoryName: "Rent / Mortgage", bucket: "bills", amountCents: 20000n },
+      { month: "2026-12", categoryId: cat.get("Utilities"), hasSchedule: false, categoryName: "Utilities", bucket: "bills", amountCents: 15000n },
+      { month: "2027-01", categoryId: cat.get("Insurance"), hasSchedule: false, categoryName: "Insurance", bucket: "bills", amountCents: 60000n },
     ]);
-    expect(input.warnings).toContain("5 planned amounts have no recurring schedule and are not in the projection: Utilities, Paycheck, Rent / Mortgage, Insurance");
+    // Rent has a recurring item: December is planned 200.00 above it, so it is worded apart (owner-08).
+    expect(input.warnings).toContain("4 planned amounts have no recurring schedule and are not in the projection: Utilities, Paycheck, Insurance");
+    expect(input.warnings).toContain("1 planned amount is more than its category's recurring items, and the difference is not in the projection: Rent / Mortgage");
 
     // The projection still forecasts only the dated rent (Dec 1, Jan 1, Feb 1) and says why the rest is missing.
     const r = await projectForHousehold(db, { today, horizonDays: 90 });
@@ -218,9 +220,9 @@ describe.skipIf(!TEST_DATABASE_URL)("cash flow: planned amounts without a schedu
       ["2027-02-01", "Rent", -180000n],
     ]);
     expect(r.unscheduled).toEqual(input.unscheduled);
-    expect(r.warnings).toContain("5 planned amounts have no recurring schedule and are not in the projection: Utilities, Paycheck, Rent / Mortgage, Insurance");
+    expect(r.warnings).toContain("4 planned amounts have no recurring schedule and are not in the projection: Utilities, Paycheck, Insurance");
     const view = toCashFlowProjectionView(r);
-    expect(view.unscheduled[1]).toEqual({ month: "2026-12", categoryId: cat.get("Paycheck"), categoryName: "Paycheck", bucket: "income", amountCents: "400000" });
+    expect(view.unscheduled[1]).toEqual({ month: "2026-12", categoryId: cat.get("Paycheck"), hasSchedule: false, categoryName: "Paycheck", bucket: "income", amountCents: "400000" });
   });
 
   it("a horizon that ends before the month's recurring date still counts that occurrence as scheduled", async () => {
@@ -234,6 +236,20 @@ describe.skipIf(!TEST_DATABASE_URL)("cash flow: planned amounts without a schedu
     ]);
     // A horizon inside November: only November's unpaid utilities.
     expect((await loadCashFlowInput(db, { today, horizonDays: 10 })).unscheduled.map((u) => [u.month, u.categoryName])).toEqual([["2026-11", "Utilities"]]);
+  });
+
+  it("a plan within $1 of its recurring items is rounding, not a missing schedule; without an item even a cent is named (owner-08)", async () => {
+    // Rent's item dates 1,800.00 in December: planned 1,800.99 is 0.99 above it (left out), 1,801.00 is 1.00 above it (named).
+    const ctx = { userId: null, batchId: randomUUID(), today };
+    const plan = (name: string, plannedCents: bigint) => setPlanCells(db, [{ month: "2026-12", categoryId: cat.get(name)!, plannedCents }], ctx);
+    const december = async () => (await loadCashFlowInput(db, { today, horizonDays: 20 })).unscheduled.filter((u) => u.month === "2026-12").map((u) => [u.categoryName, u.amountCents, u.hasSchedule]);
+    await plan("Utilities", 1n);
+    await plan("Rent / Mortgage", 180099n);
+    expect(await december()).toEqual([["Paycheck", 400000n, false], ["Utilities", 1n, false]]);
+    await plan("Rent / Mortgage", 180100n);
+    expect(await december()).toEqual([["Paycheck", 400000n, false], ["Rent / Mortgage", 100n, true], ["Utilities", 1n, false]]);
+    await plan("Utilities", 15000n);
+    await plan("Rent / Mortgage", 200000n);
   });
 
   it("a month planned by a recurring item is its schedule: a missed occurrence the plan still holds is not listed", async () => {
