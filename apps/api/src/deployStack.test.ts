@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -416,14 +416,26 @@ describe("the API and worker images carry only what they run (audit a9-dependenc
     writeFileSync(path.join(dir, "entry.ts"), 'import { explode } from "./thrower.js";\n\nexplode();\n');
     const built = spawnSync(process.execPath, [path.join(root, "scripts/bundle.mjs"), path.join(dir, "entry.ts"), path.join(dir, "dist/entry.js")], { encoding: "utf8" });
     expect(built.status, built.stderr).toBe(0);
-    const env = { PATH: process.env["PATH"], NODE_OPTIONS: dockerEnv(dockerStages("apps/api/Dockerfile").get("final")!)["NODE_OPTIONS"] };
-    const run = spawnSync(process.execPath, [path.join(dir, "dist/entry.js")], { encoding: "utf8", env });
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("probe failure");
+    // The image holds the bundle and its map, not the sources: neither does this folder at run time (second round).
+    const image = mkdtempSync(path.join(scratch, "bundle-image-"));
+    renameSync(path.join(dir, "dist"), path.join(image, "dist"));
+    rmSync(dir, { recursive: true });
+    const failure = (nodeOptions: string | undefined) => {
+      const run = spawnSync(process.execPath, [path.join(image, "dist/entry.js")], { encoding: "utf8", env: { PATH: process.env["PATH"], ...(nodeOptions ? { NODE_OPTIONS: nodeOptions } : {}) } });
+      expect(run.status).not.toBe(0);
+      expect(run.stderr).toContain("probe failure");
+      return run;
+    };
+    // Without the flag the stack points into the bundle, so the flag and the map do the naming below.
+    const plain = failure(undefined);
+    expect(plain.stderr).toMatch(/at explode \(\S*entry\.js:\d+:\d+\)/);
+    expect(plain.stderr).not.toContain("thrower.ts:");
+    const run = failure(dockerEnv(dockerStages("apps/api/Dockerfile").get("final")!)["NODE_OPTIONS"]);
     expect(run.stderr).toMatch(/at explode \(\S*thrower\.ts:2:\d+\)/);
-    expect(run.stderr).not.toMatch(/entry\.js:\d+/);
+    // No frame of the stack is in the bundle. (Above the stack Node quotes the line it can read, the bundle's.)
+    expect(run.stderr.split("\n").filter((l) => /^\s+at .*entry\.js:\d+/.test(l))).toEqual([]);
     // The maps carry positions only: the image has no use for a second copy of every source file.
-    const map = JSON.parse(readFileSync(path.join(dir, "dist/entry.js.map"), "utf8")) as { sources: string[]; sourcesContent?: unknown };
+    const map = JSON.parse(readFileSync(path.join(image, "dist/entry.js.map"), "utf8")) as { sources: string[]; sourcesContent?: unknown };
     expect(map.sources.map((s) => path.basename(s)).sort()).toEqual(["entry.ts", "thrower.ts"]);
     expect(map.sourcesContent).toBeUndefined();
   });
