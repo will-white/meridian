@@ -178,7 +178,7 @@ Different from `charges.md`:
 - `bracket_fill` stops its room search after three secant steps, as designed. On a couple of 70 with 40,000 of benefits it ends 11.93 dollars from the bracket's top (the taxable part of the benefits reaches its cap and the senior deduction phases out on the way). The order aims at the bracket; it does not promise it.
 - `SimOutput.endingDeferredRealCents` is optional in the type, because the worker's test builds a `SimOutput` without it; every engine run has it.
 
-**For lane B:** store the series with `endingDeferredRealCents: output.endingDeferredRealCents` where the job builds its `SimRunResult`.
+**Asked of lane B:** the job hands the whole output to `completeSimRun`, so `ending_deferred_real_cents` is stored from now on. Two of your tests list the stored series and stop until the list has it: `apps/worker/src/jobs/retirementSimulate.engine.test.ts:147` and `apps/api/src/retirementGate.test.ts:105` (one failure there, and four that follow from it). With `ending_deferred_real_cents` added to those two lists (tried locally, not committed: the files are yours) both files pass, 3 and 8 tests.
 
 ### Lane B
 
