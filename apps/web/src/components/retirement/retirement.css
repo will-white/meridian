@@ -196,6 +196,10 @@ section.card > .errors + .ret-details { margin-top: 0.75rem; }
   .card-head:has(.inv-seg) { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
 }
 
+/* A picker is as wide as its longest scenario name, and never wider than the page. */
+.row > select, .row > label > select { max-width: 100%; min-width: 0; }
+.row > label, .row > .row:has(> select) { min-width: 0; max-width: 100%; }
+
 /* Comparison: a table with a column per scenario; on a phone a card per scenario beside the first one. */
 .ret-compare-table tbody th[scope="row"] { font: inherit; color: inherit; text-align: left; text-transform: none; letter-spacing: normal; }
 .ret-compare-table thead th { text-transform: none; letter-spacing: normal; }
