@@ -119,7 +119,7 @@ describe("the run header and its banner (§5.5 item 1)", () => {
 
   it("stale: the engine or data moved, or the inputs changed; nothing when current", () => {
     expect(runStaleText(run, meta)).toBeNull();
-    expect(runStaleText({ ...run, current: false }, meta)).toBe("Your accounts or profile changed since this run");
+    expect(runStaleText({ ...run, current: false }, meta)).toBe("Your accounts, profile or this scenario changed since this run");
     expect(runStaleText({ ...run, dataVersion: "2026.11.0" }, meta)).toBe("The engine or its data was updated");
     expect(runStaleText({ ...run, engineVersion: "1.0.0", current: false }, meta)).toBe("The engine or its data was updated");
   });
@@ -209,6 +209,31 @@ describe("the path story in sentences (§3.12, §5.5 item 5)", () => {
     ]);
     expect(lines.some((l) => l.startsWith("Spending was below the plan"))).toBe(false);
     expect(lines.at(-1)).toMatch(/^The largest federal tax bill was \$[\d,]+, in 20\d\d\.$/);
+  });
+});
+
+describe("fewer than ten years of markets (RP-2)", () => {
+  const story = (first10: PathStory["first10"]) => pathStoryText({ ...pathStory(R1_YEAR_TABLE), first10 }).find((l) => l.startsWith("Markets"));
+  it("says how many years the figure covers, and the median's own when they differ", () => {
+    expect(story({ realReturnBp: 700, years: 5, medianRealReturnBp: 310, medianYears: 10 })).toBe("Markets returned +7% a year after inflation over the first 5 retirement years; the median path had +3.1% over its first 10.");
+    expect(story({ realReturnBp: -180, years: 1, medianRealReturnBp: 310, medianYears: 1 })).toBe("Markets returned \u22121.8% a year after inflation over the first retirement year; the median path had +3.1%.");
+    expect(story({ realReturnBp: 700, years: 7 })).toBe("Markets returned +7% a year after inflation over the first 7 retirement years.");
+    expect(story({})).toBeUndefined();
+  });
+});
+
+describe("ages after a death (RP-9)", () => {
+  // Person 1, born 1975, fixed age 78: last year 2053. Person 2, born 1977, on the table to 110.
+  const people = [
+    { birthYear: 1975, longevity: { mode: "fixed", age: 78 } },
+    { birthYear: 1977, longevity: { mode: "mortality", sex: "female", adjustYears: 0, maxAge: 110 } },
+  ] as const;
+  it("a person past their last year has no age, in the summary and the fan's table", () => {
+    const at = (medianDepletionYear: number) => summaryView(SimSummary.parse({ ...TEN, failure: { ...TEN.failure, medianDepletionYear } }), people).failure!.text;
+    expect(at(2053)).toContain("by 2053 (ages 78 / 76)");
+    expect(at(2054)).toContain("by 2054 (ages — / 77)");
+    const chart = { labels: ["2053", "2054"], years: [2053, 2054], bands: { p10: [], p25: [], p50: [], p75: [], p90: [] }, axis: "year" as const };
+    expect(fanTableRows(chart, people).map((r) => r.ages)).toEqual(["78 / 76", "— / 77"]);
   });
 });
 

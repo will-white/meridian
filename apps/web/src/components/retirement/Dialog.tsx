@@ -1,14 +1,10 @@
-import { useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import { type FormEvent, type ReactNode } from "react";
 import { ErrorText } from "../ui.js";
+import { useModal } from "./useModal.js";
 
 /** A small modal form: Escape and Cancel close it without saving. */
 export function FormDialog({ id, title, submit, pending, disabled, error, onSubmit, onClose, children }: { id: string; title: string; submit: string; pending: boolean; disabled?: boolean; error: unknown; onSubmit: () => void; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, []);
+  const ref = useModal();
   const send = (e: FormEvent) => {
     e.preventDefault();
     if (!pending && !disabled) onSubmit();

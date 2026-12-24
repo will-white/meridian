@@ -1,4 +1,6 @@
-import { PlanBucket, roundDivHalfAway, STRATEGY_INFO, truncDiv, type ReturnModelKind } from "@meridian/shared";
+import { PlanBucket, roundDivHalfAway, STRATEGY_INFO, truncDiv, type IncomeStream, type ReturnModelKind, type SimInput } from "@meridian/shared";
+
+type SimInputPerson = SimInput["household"]["people"][number];
 
 /**
  * Formatting shared by the retirement pages (strategies-outputs-web §5). Money stays integer cents
@@ -91,6 +93,26 @@ export function ageLabel(ages: readonly number[], alive?: readonly boolean[]): s
   return ages.map((a, i) => (alive !== undefined && alive[i] === false ? "—" : String(a))).join(" / ");
 }
 
+/** A person as the pages name ages by year; without `longevity` they are taken to live through it. */
+export interface AgedPerson {
+  birthYear: number;
+  longevity?: SimInputPerson["longevity"];
+}
+
+/** False after a person's last possible year: the fixed age's, or the mortality table's last age (seams §2.2 and C28). */
+export function aliveIn(p: AgedPerson, year: number): boolean {
+  if (p.longevity === undefined) return true;
+  return year <= p.birthYear + (p.longevity.mode === "fixed" ? p.longevity.age : p.longevity.maxAge);
+}
+
+/** The people's ages in a year, "— / 95" once the first has died, as the year table shows them. */
+export function agesInYear(people: readonly AgedPerson[], year: number): string {
+  return ageLabel(
+    people.map((p) => year - p.birthYear),
+    people.map((p) => aliveIn(p, year)),
+  );
+}
+
 /** "Age 67" or "Ages 67 / 65". */
 export function agePhrase(label: string): string {
   return label.includes("/") ? `Ages ${label}` : `Age ${label}`;
@@ -145,6 +167,16 @@ const RETURN_MODEL_LABELS: Record<ReturnModelKind, string> = {
   bootstrap: "Block bootstrap",
   parametric: "Parametric",
   fixed: "Fixed (test model)",
+};
+
+/** The income kinds as the profile names them. */
+export const INCOME_KIND_LABELS: Record<IncomeStream["kind"], string> = {
+  salary: "Salary",
+  part_time: "Part-time work",
+  pension: "Pension",
+  annuity: "Annuity",
+  rental: "Rental",
+  other: "Other income",
 };
 
 /** A return model's name; an unknown stored string is shown as it is. */

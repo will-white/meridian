@@ -108,7 +108,7 @@ export function ResultsPage() {
           <p className={page.kind === "failed" ? "error" : ""}>{page.kind === "failed" ? page.text : `${page.text}.`}</p>
         </section>
       )}
-      {shownId !== undefined && <RunResults key={shownId} runId={shownId} q={q} setQ={setQ} today={today} previous={page.kind !== "ready"} />}
+      {shownId !== undefined && <RunResults key={shownId} runId={shownId} q={q} setQ={setQ} today={today} previous={page.kind !== "ready"} running={page.kind === "active"} />}
     </>
   );
 }
@@ -156,7 +156,7 @@ function RunAgain({ scenarioId, today, active }: { scenarioId: string; today: st
   );
 }
 
-function RunResults({ runId, q, setQ, today, previous }: { runId: string; q: ResultsQuery; setQ: (patch: Partial<ResultsQuery>) => void; today: string; previous: boolean }) {
+function RunResults({ runId, q, setQ, today, previous, running }: { runId: string; q: ResultsQuery; setQ: (patch: Partial<ResultsQuery>) => void; today: string; previous: boolean; running: boolean }) {
   const run = useRun(runId);
   const input = useRunInput(runId);
   const path = useRunPath(runId, q.percentile);
@@ -180,7 +180,11 @@ function RunResults({ runId, q, setQ, today, previous }: { runId: string; q: Res
           Previous run <span className="muted small">{runHeaderText(r)}</span>
         </h3>
       )}
-      {stale && <p className="notice ret-warn">{stale}. Run the plan again to bring it up to date.</p>}
+      {stale && (
+        <p className="notice ret-warn">
+          {stale}.{!running && " Run the plan again to bring it up to date."}
+        </p>
+      )}
       {tables && <p className="notice ret-warn">{tables}</p>}
       <RunSummaryStrip summary={r.summary} people={people} />
       <FanChart fan={r.fan} input={input.data} table={table} q={q} onChange={setQ} />

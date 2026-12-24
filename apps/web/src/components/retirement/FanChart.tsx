@@ -25,9 +25,10 @@ export function FanChart({ fan, input, table, q, onChange }: { fan: FanSeries; i
   const markers = useMemo(() => (input === undefined ? [] : numberMarkers(fanMarkers(input, table))), [input, table]);
   const view = useMemo(() => {
     const request: FanChartRequest = { view: q.view, dollars: q.dollars, axis, theme, markers };
+    if (input !== undefined) request.people = input.household.people;
     if (table !== undefined) request.overlay = { name: "This path", table };
     return fanChartInput(fan, request);
-  }, [fan, table, markers, q.view, q.dollars, axis, theme]);
+  }, [fan, input, table, markers, q.view, q.dollars, axis, theme]);
   const option = useMemo(() => fanChartOption(view.chart), [view]);
   const marked = markers.filter((m) => view.chart.markers?.some((c) => c.label === m.label));
   const what = q.view === "spending" ? "Spending paid each year" : "Portfolio at the end of each year";

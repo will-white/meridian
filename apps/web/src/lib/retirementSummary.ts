@@ -3,7 +3,7 @@ import type { FanChartInput } from "../components/charts/retirementOptions.js";
 import { money, shortDate } from "./format.js";
 import { successTone, type SuccessTone } from "./retirement.js";
 import { successText } from "./retirementCard.js";
-import { ageLabel, countText, ordinal, percentText, returnModelLabel, wholeDollars } from "./retirementFormat.js";
+import { agesInYear, countText, ordinal, percentText, returnModelLabel, wholeDollars, type AgedPerson } from "./retirementFormat.js";
 
 /**
  * The Results page's summary (strategies-outputs-web §5.5 items 1, 2 and 4): the run header and its
@@ -13,13 +13,11 @@ import { ageLabel, countText, ordinal, percentText, returnModelLabel, wholeDolla
  */
 
 /** A person as the summary names ages: the first person's age leads ("age 91" or "ages 91 / 88"). */
-export interface SummaryPerson {
-  birthYear: number;
-}
+export type SummaryPerson = AgedPerson;
 
 function agesAt(year: number, people: readonly SummaryPerson[] | undefined): string | undefined {
   if (people === undefined || people.length === 0) return undefined;
-  const label = ageLabel(people.map((p) => year - p.birthYear));
+  const label = agesInYear(people, year);
   return label.includes("/") ? `ages ${label}` : `age ${label}`;
 }
 
@@ -143,7 +141,7 @@ export function runHeaderText(run: Pick<SimRunView, "finishedAt" | "createdAt" |
  */
 export function runStaleText(run: Pick<SimRunView, "current" | "engineVersion" | "dataVersion">, meta: { engineVersion: string; dataVersion: string } | undefined): string | null {
   if (meta !== undefined && (run.engineVersion !== meta.engineVersion || run.dataVersion !== meta.dataVersion)) return "The engine or its data was updated";
-  if (!run.current) return "Your accounts or profile changed since this run";
+  if (!run.current) return "Your accounts, profile or this scenario changed since this run";
   return null;
 }
 
@@ -225,7 +223,7 @@ function andList(items: readonly string[]): string {
  * The shared `pathStory` record as the Results page's sentences (§3.12): "The money ran out in
  * 2053, at ages 91 and 88." or "Every year of spending was funded; the plan ended with $1,115,486
  * in today's dollars."; "Markets returned −1.8% a year after inflation over the first 10 retirement
- * years; the median path had +3.1%."; "The taxable accounts were empty by 2037, the pre-tax accounts
+ * years; the median path had +3.1%." (fewer years when the money ran out sooner); "The taxable accounts were empty by 2037, the pre-tax accounts
  * by 2049, the Roth accounts by 2053."; then the strategy's cuts and raises, the years below plan
  * and the largest tax bill.
  */
@@ -239,8 +237,9 @@ export function pathStoryText(story: PathStory, strategy?: StrategyKind | string
   }
   const own = story.first10.realReturnBp;
   if (own !== undefined) {
-    const median = story.first10.medianRealReturnBp;
-    out.push(`Markets returned ${signedRate(own)} a year after inflation over the first 10 retirement years${median === undefined ? "" : `; the median path had ${signedRate(median)}`}.`);
+    const { years = 10, medianRealReturnBp: median, medianYears = 10 } = story.first10;
+    const medianSpan = medianYears === years ? "" : ` over its first ${medianYears === 1 ? "year" : medianYears}`;
+    out.push(`Markets returned ${signedRate(own)} a year after inflation over the first ${years === 1 ? "retirement year" : `${years} retirement years`}${median === undefined ? "" : `; the median path had ${signedRate(median)}${medianSpan}`}.`);
   }
   if (story.depletion.length > 0) {
     const parts = story.depletion.map((d, i) => (i === 0 ? `${BUCKET_PLURAL[d.bucket]} ${d.bucket === "hsa" ? "was" : "were"} empty by ${d.year}` : `${BUCKET_PLURAL[d.bucket]} by ${d.year}`));
@@ -291,7 +290,7 @@ export interface FanTableRow {
 export function fanTableRows(chart: Pick<FanChartInput, "labels" | "years" | "bands" | "fundedBp" | "axis">, people: readonly SummaryPerson[] = []): FanTableRow[] {
   return chart.years.map((year, i) => ({
     year,
-    ages: chart.axis === "year" ? ageLabel(people.map((p) => year - p.birthYear)) : (chart.labels[i] ?? ""),
+    ages: chart.axis === "year" ? agesInYear(people, year) : (chart.labels[i] ?? ""),
     p10: money(chart.bands.p10[i] ?? null),
     p25: money(chart.bands.p25[i] ?? null),
     p50: money(chart.bands.p50[i] ?? null),

@@ -5,7 +5,7 @@ import { inputHash } from "./freeze.js";
 import { SimInput } from "./input.js";
 import { PLAN_LIMITS, type PlanIssue } from "./primitives.js";
 import { RetirementProfileDoc, type RetirementProfileDocInput } from "./profile.js";
-import { effectiveInputsView, freezeInput, resolvePlan, type PlanLimits, type ResolveContext, type ResolveResult } from "./resolve.js";
+import { effectiveInputsView, formatPlanDollars, freezeInput, resolvePlan, type PlanLimits, type ResolveContext, type ResolveResult } from "./resolve.js";
 import type { RunSettings } from "./settings.js";
 import { fixtureProfileDoc, fixtureResolveArgs, fixtureResolveContext, fixtureSimInput, forbiddenValuePaths, IDS } from "./testFixtures.js";
 
@@ -163,12 +163,23 @@ describe("8. contribution resolution (inputs-and-data §3.4 R9)", () => {
   });
 });
 
+describe("amounts and dates in messages (RP-10)", () => {
+  it("dollars carry their sign, dates read as the app writes them", () => {
+    expect(formatPlanDollars(120000n)).toBe("$1,200.00");
+    expect(formatPlanDollars(-123456789n)).toBe("-$1,234,567.89");
+    expect(formatPlanDollars(5n)).toBe("$0.05");
+    const r = resolve({ baseline: (b) => Object.assign(b.accounts.find((a) => a.accountId === IDS.B)!, { stale: true, valuationDate: "2026-09-02" }) });
+    expect(issue(r, "valuation_stale", IDS.B)!.message).toBe("The value of Brokerage is out of date (09/02/26).");
+    for (const i of r.issues) expect(i.message, i.code).not.toMatch(/\d{4}-\d{2}-\d{2}|(?<![$\d,])\d[\d,]*\.\d\d\b/);
+  });
+});
+
 describe("9. basis (inputs-and-data §3.4 R4)", () => {
   it("9 T → 200,000 known, coverage partial, basis_unknown naming 120,000; B → 2,378,200, full", () => {
     const r = resolve();
     expect(account(r, IDS.T)).toMatchObject({ basisCents: "200000", basisCoverage: "partial" });
     expect(issue(r, "basis_unknown", IDS.T)).toMatchObject({ severity: "warning", path: `accounts.${IDS.T}.basisCents` });
-    expect(issue(r, "basis_unknown", IDS.T)!.message).toContain("1,200.00");
+    expect(issue(r, "basis_unknown", IDS.T)!.message).toContain("cost basis of $1,200.00 in");
     expect(account(r, IDS.B)).toMatchObject({ basisCents: "2378200", basisCoverage: "full" });
     expect(issue(r, "basis_unknown", IDS.B)).toBeUndefined();
   });
@@ -190,7 +201,7 @@ describe("10. allocation fallbacks for K (inputs-and-data §3.4 R4)", () => {
     const r = resolve();
     expect(account(r, IDS.K)).toMatchObject({ allocation: target, allocationSource: "household_target" });
     expect(issue(r, "allocation_assumed", IDS.K)).toMatchObject({ severity: "warning", path: `accounts.${IDS.K}.allocation` });
-    expect(issue(r, "allocation_assumed", IDS.K)!.message).toContain("150,000.00");
+    expect(issue(r, "allocation_assumed", IDS.K)!.message).toContain("($150,000.00)");
   });
 
   it("10 without targets → the actual mix of B, R, T 6322 / 1741 / 1594 / 343, household_actual, with the warning", () => {

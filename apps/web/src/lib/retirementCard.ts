@@ -18,8 +18,8 @@ export function successText(successBp: number): string {
 /** Why a finished run may no longer describe the plan; null when it is current or was not evaluated. */
 export function retirementStaleText(stale: { inputsChanged: boolean; engineChanged: boolean } | null | undefined): string | null {
   if (!stale) return null;
-  if (stale.inputsChanged && stale.engineChanged) return "Your accounts or profile changed since this run, and the engine or its data was updated";
-  if (stale.inputsChanged) return "Your accounts or profile changed since this run";
+  if (stale.inputsChanged && stale.engineChanged) return "Your accounts, profile or this scenario changed since this run, and the engine or its data was updated";
+  if (stale.inputsChanged) return "Your accounts, profile or this scenario changed since this run";
   if (stale.engineChanged) return "The engine or its data was updated";
   return null;
 }

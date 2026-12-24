@@ -232,12 +232,17 @@ const BP = 10000n;
 const CLASSES = AssetClass.options;
 const LIVE = { mode: "live" } as const;
 
-/** Cents as dollars with thousands separators, locale-free: 120000n → "1,200.00". */
+/** Cents as dollars with thousands separators, locale-free: 120000n → "$1,200.00", -500n → "-$5.00". */
 export function formatPlanDollars(cents: bigint): string {
   const negative = cents < 0n;
   const abs = negative ? -cents : cents;
   const whole = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${negative ? "-" : ""}${whole}.${(abs % 100n).toString().padStart(2, "0")}`;
+  return `${negative ? "-" : ""}$${whole}.${(abs % 100n).toString().padStart(2, "0")}`;
+}
+
+/** A calendar date as the app writes dates: "2026-10-13" → "10/13/26". */
+export function formatPlanDate(iso: string): string {
+  return `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(2, 4)}`;
 }
 
 /** True when the merge patch sets, replaces or deletes the value at `path` (a prefix replaced by a scalar or deleted counts). */
@@ -304,9 +309,9 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
   const { startYear, startMonth, firstYearMonths } = start;
   const ageDays = dayDiff(baseline.asOf, ctx.today);
   if (ageDays > BASELINE_MAX_DAYS) {
-    error("baseline_too_old", "baseline", `The balances are from ${baseline.asOf}, ${ageDays} days ago; refresh them from live data (at most ${BASELINE_MAX_DAYS} days).`);
+    error("baseline_too_old", "baseline", `The balances are from ${formatPlanDate(baseline.asOf)}, ${ageDays} days ago; refresh them from live data (at most ${BASELINE_MAX_DAYS} days).`);
   } else if (ageDays > BASELINE_STALE_DAYS) {
-    warn("baseline_stale", "baseline", `The balances are from ${baseline.asOf}, ${ageDays} days ago.`);
+    warn("baseline_stale", "baseline", `The balances are from ${formatPlanDate(baseline.asOf)}, ${ageDays} days ago.`);
   }
   if (startYear < ctx.minStartYear) {
     error("start_year_unsupported", "baseline", `The plan would start in ${startYear}; the tax data starts in ${ctx.minStartYear}.`);
@@ -538,7 +543,7 @@ export function resolvePlan(args: ResolveArgs, ctx: ResolveContext): ResolveResu
       warn("cash_account_treatment", at, `${a.name} is a bank account, so the plan treats it as cash; change its type on the Accounts page if it is an HSA or IRA.`, id);
     }
     if (big(a.valueCents) < 0n) warn("negative_balance", at, `${a.name} has a negative balance (${formatPlanDollars(big(a.valueCents))}); the plan counts 0.`, id);
-    if (a.stale) warn("valuation_stale", at, `The value of ${a.name} is out of date${a.valuationDate === undefined ? "" : ` (${a.valuationDate})`}.`, id);
+    if (a.stale) warn("valuation_stale", at, `The value of ${a.name} is out of date${a.valuationDate === undefined ? "" : ` (${formatPlanDate(a.valuationDate)})`}.`, id);
 
     accounts.push(account);
     if (d.owner !== undefined) eff.owner = d.owner;

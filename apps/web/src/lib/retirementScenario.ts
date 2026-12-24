@@ -9,7 +9,7 @@ import {
   type ScenarioSummary,
 } from "@meridian/shared";
 import { money } from "./format.js";
-import { changeLabel, type ChangeNames } from "./retirement.js";
+import { changeLabel, incomeName, type ChangeNames } from "./retirement.js";
 import { returnModelSettingText, strategyParameters } from "./retirementAssumptions.js";
 import { valueAt } from "./retirementForms.js";
 import { countText, strategyLabel } from "./retirementFormat.js";
@@ -20,11 +20,19 @@ import { setValue, type ProfileFormState } from "./retirementProfileForm.js";
  * chips use, undoing one change, the run settings in words, and the scenario's history entries.
  */
 
-/** People are named when there are two of them; accounts by the live list. */
-export function changeNames(doc: Pick<RetirementProfileDoc, "people">, baseline: ProfileResponse["baseline"]): ChangeNames {
+/** People are named when there are two of them; accounts and categories by the live list; incomes and goals by the document. */
+export function changeNames(doc: Pick<RetirementProfileDoc, "people" | "incomes" | "spending">, baseline: ProfileResponse["baseline"]): ChangeNames {
   const { p1, p2 } = doc.people;
   const accounts = new Map(baseline.accounts.map((a) => [a.accountId, a.name]));
-  return { ...(p2 === undefined ? {} : { people: { p1: p1.name, p2: p2.name } }), account: (id) => accounts.get(id) };
+  const categories = new Map(baseline.spending.byCategory.map((c) => [c.categoryId, c.name]));
+  const people: ChangeNames = p2 === undefined ? {} : { people: { p1: p1.name, p2: p2.name } };
+  return {
+    ...people,
+    account: (id) => accounts.get(id),
+    category: (id) => categories.get(id),
+    income: (id) => (Object.hasOwn(doc.incomes, id) ? incomeName(doc.incomes[id], people, "An income") : undefined),
+    goal: (id) => (Object.hasOwn(doc.spending.goals, id) ? doc.spending.goals[id]!.name : undefined),
+  };
 }
 
 /**

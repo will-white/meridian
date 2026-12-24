@@ -285,6 +285,20 @@ function r1Row2047(): YearRow {
 const R1_BUCKETS = ["cash", "taxable", "pre_tax", "pre_tax", "roth"] as const;
 
 describe("OUT-7 deflateYearRow (strategies-outputs-web §3.11, seams C43)", () => {
+  it("the parts of adjusted gross income still add up to it in today's dollars (RP-1)", () => {
+    const zero = { wages: "0", pension: "0", preTax: "0", conversions: "0", roth: "0", hsa: "0", interest: "0", dividends: "0", gains: "0", rental: "0", other: "0", socialSecurity: "0" };
+    const base = exampleYearRow();
+    // AGI 100.00 = 33.33 + 33.33 + 36.34 − 3.00 at a mid-year level of exactly 2 (cpi 2 to 2):
+    // 50.00; the parts alone 16.67 (16.665) + 16.67 + 18.17 − 1.50 = 50.01, so the largest, 18.17,
+    // takes the cent and is 18.16.
+    const row = { ...base, cpiStart: "2.000000000", cpiEnd: "2.000000000", tax: { ...base.tax, agiCents: "10000" }, taxedIncome: { ...zero, wages: "3333", pension: "3333", preTax: "3634", gains: "-300" } };
+    const real = deflateYearRow(row);
+    expect(real.tax.agiCents).toBe("5000");
+    expect(real.taxedIncome).toEqual({ ...zero, wages: "1667", pension: "1667", preTax: "1816", gains: "-150" });
+    // A table stored before the engine recorded them has none.
+    expect("taxedIncome" in deflateYearRow(base)).toBe(false);
+  });
+
   it("OUT-7 a flow of 98,400.00 at cpiStart 1.025 → 96,000.00", () => {
     // 9,840,000 × 10^9 / 1,025,000,000 = 9,600,000 exactly.
     expect(deflateCents(9_840_000n, "1.025000000")).toBe(9_600_000n);
@@ -533,9 +547,20 @@ describe("OUT-11 pathStory (strategies-outputs-web §3.12)", () => {
     const rows = Array.from({ length: 11 }, (_, i) => storyRow(2027 + i, { taxable: 1n, preTax: 0n, roth: 0n, returnBp: i < 10 ? 1000 : -5000 }));
     const median = storyTable([up, down]);
     const story = pathStory(storyTable(rows), median);
-    expect(story.first10).toEqual({ realReturnBp: 1000, medianRealReturnBp: -50 });
+    expect(story.first10).toEqual({ realReturnBp: 1000, years: 10, medianRealReturnBp: -50, medianYears: 2 });
     // Accumulation rows are not drawdown years.
     const accumulation = { ...up, phase: "accumulation" as const };
     expect(pathStory(storyTable([accumulation])).first10).toEqual({});
+  });
+
+  it("first10 stops before the year that ended with nothing: a portfolio of 0 returns nothing, which is not the market (RP-2)", () => {
+    // Five years of +10% and −10% in turn, starting with +10%, then five in which the money was
+    // gone: the first of those ended with 0 and the return of an empty portfolio is stored as 0.
+    // 1.1³ × 0.9² = 1.331 × 0.81 = 1.07811. ln 1.07811 = 0.0752095; ÷ 5 = 0.0150419;
+    // e^0.0150419 = 1.0151556 → 151 bp. Over all ten years it would be e^0.00752095 → 75 bp.
+    const rows = Array.from({ length: 10 }, (_, i) => storyRow(2027 + i, { taxable: i < 5 ? 1n : 0n, preTax: 0n, roth: 0n, returnBp: i >= 5 ? 0 : i % 2 === 0 ? 1000 : -1000 }));
+    expect(pathStory(storyTable(rows)).first10).toEqual({ realReturnBp: 151, years: 5 });
+    // The money lasted less than a year: nothing to say.
+    expect(pathStory(storyTable([rows[5]!])).first10).toEqual({});
   });
 });

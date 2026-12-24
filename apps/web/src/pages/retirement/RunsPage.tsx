@@ -7,6 +7,7 @@ import { NO_RUNS_TEXT, runFailureText, runRows } from "../../lib/retirementState
 import { useIsViewer } from "../../components/investments/queries.js";
 import { FormDialog } from "../../components/retirement/Dialog.js";
 import { invalidateRetirement, useRunHistory } from "../../components/retirement/queries.js";
+import { ProgressBar } from "../../components/retirement/runActions.js";
 import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
 
 const STATUS_TONE: Record<SimRunView["status"], "ok" | "bad" | "info" | "neutral"> = { queued: "info", running: "info", done: "ok", failed: "bad", cancelled: "neutral" };
@@ -52,10 +53,13 @@ export function RunsPage() {
               <tbody>
                 {runRows(runs, isViewer).map((r, i) => {
                   const run = runs[i]!;
+                  const which = `${r.scenario} run of ${r.started}`;
                   return (
                     <tr key={r.id}>
                       <td className="nowrap">
-                        <Link to={`/retirement/runs/${r.id}`}>{r.started}</Link>
+                        <Link to={`/retirement/runs/${r.id}`} aria-label={`${r.started}: open the ${r.scenario} run`}>
+                          {r.started}
+                        </Link>
                       </td>
                       <td>
                         {r.scenario} {r.pinned && <Badge>pinned</Badge>}
@@ -63,6 +67,7 @@ export function RunsPage() {
                       </td>
                       <td>
                         <Badge tone={STATUS_TONE[run.status]}>{r.progress ? `${r.status} ${r.progress}` : r.status}</Badge>
+                        {r.progressBp !== undefined && <ProgressBar bp={r.progressBp} label={`${r.scenario} run of ${r.started}: paths simulated`} />}
                         {run.status === "failed" && <div className="error ret-note">{runFailureText(run.errorCode, run.errorMessage)}</div>}
                       </td>
                       <td className="num">{r.success}</td>
@@ -76,12 +81,12 @@ export function RunsPage() {
                       {!isViewer && (
                         <td className="nowrap">
                           {r.actions.includes("pin") && (
-                            <button type="button" className="link small" disabled={busy} onClick={() => setEditing(run)}>
+                            <button type="button" className="link small" disabled={busy} aria-label={`Pin and note: ${which}`} onClick={() => setEditing(run)}>
                               Pin and note
                             </button>
                           )}
                           {r.actions.includes("cancel") && (
-                            <button type="button" className="link small" disabled={busy} onClick={() => cancel.mutate(r.id)}>
+                            <button type="button" className="link small" disabled={busy} aria-label={`Cancel: ${which}`} onClick={() => cancel.mutate(r.id)}>
                               Cancel
                             </button>
                           )}
@@ -90,8 +95,9 @@ export function RunsPage() {
                               type="button"
                               className="link small danger"
                               disabled={busy}
+                              aria-label={`Delete: ${which}`}
                               onClick={() => {
-                                if (window.confirm(`Delete the ${r.scenario} run of ${r.started}? This cannot be undone.`)) remove.mutate(r.id);
+                                if (window.confirm(`Delete the ${which}? This cannot be undone.`)) remove.mutate(r.id);
                               }}
                             >
                               Delete

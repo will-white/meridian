@@ -17,7 +17,8 @@ import {
 } from "@meridian/shared";
 import type { YearMarker } from "../components/charts/retirementOptions.js";
 import { money } from "./format.js";
-import { monthText, percentText, ratioBp, signedPercentText, wholeDollars } from "./retirementFormat.js";
+import { fieldChangeText, type ChangeNames } from "./retirementChanges.js";
+import { INCOME_KIND_LABELS, monthText, percentText, ratioBp, signedPercentText, wholeDollars } from "./retirementFormat.js";
 
 /**
  * The pure helpers strategies-outputs-web §2 lists for `apps/web/src/lib/retirement.ts`:
@@ -37,13 +38,7 @@ export function successTone(successBp: number): SuccessTone {
 
 // ---- Change labels (§5.3 ChangeChips) ----
 
-/** Names to put in a label; without them a change of p1 has no prefix and a change of p2 says "Person 2". */
-export interface ChangeNames {
-  /** The household's people by id; a one-person household needs none. */
-  people?: Partial<Record<PersonId, string>>;
-  /** An account's name by id. */
-  account?: (id: string) => string | undefined;
-}
+export type { ChangeNames };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -77,10 +72,21 @@ function itemName(v: unknown, fallback: string): string {
   return isRecord(v) && typeof v["name"] === "string" ? v["name"] : fallback;
 }
 
+/** "Teacher pension"; a salary or part-time work has no name of its own: "Sam's salary". */
+export function incomeName(v: unknown, names: ChangeNames | undefined, fallback: string): string {
+  if (!isRecord(v)) return fallback;
+  if (typeof v["name"] === "string") return v["name"];
+  const kind = (INCOME_KIND_LABELS as Record<string, string>)[String(v["kind"])];
+  const person = names?.people?.[v["personId"] as PersonId];
+  if (kind === undefined) return fallback;
+  return person === undefined ? kind : `${person}'s ${kind.toLowerCase()}`;
+}
+
 /**
  * One leaf of a scenario's changes in words (§5.3, UI-2): "Retire at 62 instead of 65",
- * "Spending −10%", "Claim Social Security at 70 instead of 67", "Adds income: Pension"; a path it
- * does not know falls back to the path and both values ("a.b: 1 → 2"). `before` is the profile's
+ * "Spending −10%", "Claim Social Security at 70 instead of 67", "Adds income: Pension"; the other
+ * fields read as `fieldChangeText` words them, and a path the profile does not have falls back to
+ * the path and both values ("a.b: 1 → 2"). `before` is the profile's
  * value, `after` the scenario's (absent: removed). Percent changes of amounts are truncated.
  */
 export function changeLabel(path: string, before: unknown, after: unknown, names?: ChangeNames): string {
@@ -129,8 +135,8 @@ export function changeLabel(path: string, before: unknown, after: unknown, names
     if (fourth === "months") return personPrefix(second, names, `Claim Social Security ${after} months past the birthday${was}`);
   }
   if (head === "incomes" && second !== undefined && parts.length === 2) {
-    if (after === undefined) return `Removes income: ${itemName(before, second)}`;
-    if (before === undefined) return `Adds income: ${itemName(after, second)}`;
+    if (after === undefined) return `Removes income: ${incomeName(before, names, second)}`;
+    if (before === undefined) return `Adds income: ${incomeName(after, names, second)}`;
   }
   if (head === "rothConversions" && second !== undefined && parts.length === 2) {
     if (after === undefined) return "Removes a Roth conversion";
@@ -145,8 +151,8 @@ export function changeLabel(path: string, before: unknown, after: unknown, names
     if (after === false) return `Leaves out ${name}`;
     if (after === true) return `Includes ${name}`;
   }
-  if (head === "allocation" && second === "glidePath" && parts.length >= 2) return after === undefined ? "Removes the glide path" : "Changes the glide path";
-  return fallback;
+  if (head === "allocation" && second === "glidePath" && parts.length === 2 && (before === undefined || after === undefined)) return after === undefined ? "Removes the glide path" : "Adds a glide path";
+  return fieldChangeText(path, before, after, names) ?? fallback;
 }
 
 // ---- Fan markers (§5.5 item 3) ----

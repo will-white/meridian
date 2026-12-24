@@ -22,8 +22,9 @@ describe("changeLabel (§5.3 ChangeChips)", () => {
     // (7,560,000 − 8,400,000) × 10000 ÷ 8,400,000 = −1000 bp exactly.
     expect(changeLabel("spending.base.annualCents", "8400000", "7560000")).toBe("Spending −10%");
     expect(changeLabel("settings.mystery", 1, 2)).toBe("settings.mystery: 1 → 2");
-    expect(changeLabel("state", "CO", "CA")).toBe("state: CO → CA");
-    expect(changeLabel("spending.excludedCategoryIds.abc", true, undefined)).toBe("spending.excludedCategoryIds.abc: true → (removed)");
+    // Every field of the profile has words (RP-3); only a path it does not have shows as itself.
+    expect(changeLabel("state", "CO", "CA")).toBe("State: CA instead of CO");
+    expect(changeLabel("spending.excludedCategoryIds.abc", true, undefined)).toBe("A category: counted in spending again");
   });
 
   it("names people, truncates percentage changes and words additions and removals", () => {
@@ -247,7 +248,7 @@ describe("the dashboard card (§5.8)", () => {
       title: "The planner is an estimate, not tax or investment advice.",
     });
     const stale = retirementCardView({ ...card, run: { ...RUN, stale: { inputsChanged: true, engineChanged: false } } }, false);
-    expect(stale).toMatchObject({ staleText: "Your accounts or profile changed since this run" });
+    expect(stale).toMatchObject({ staleText: "Your accounts, profile or this scenario changed since this run" });
     expect(retirementStaleText({ inputsChanged: false, engineChanged: true })).toBe("The engine or its data was updated");
     expect(retirementStaleText(null)).toBeNull();
     expect(retirementStaleText({ inputsChanged: false, engineChanged: false })).toBeNull();

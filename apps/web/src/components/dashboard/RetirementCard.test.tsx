@@ -40,7 +40,7 @@ describe("the dashboard's retirement card (§5.8)", () => {
 
   it("stale: the reason", () => {
     const h = html(card({ run: { ...done, stale: { inputsChanged: true, engineChanged: false } } }));
-    expect(text(h)).toContain("Your accounts or profile changed since this run");
+    expect(text(h)).toContain("Your accounts, profile or this scenario changed since this run");
   });
 
   it("running: the progress, with the previous run's figures when there is one", () => {

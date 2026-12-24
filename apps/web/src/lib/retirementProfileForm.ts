@@ -26,7 +26,7 @@ import {
 } from "@meridian/shared";
 import { ApiError } from "./api.js";
 import { setAt, valueAt } from "./retirementForms.js";
-import { parseDollarsInput, parseSignedPercent, parseWholeNumber, percentInputValue } from "./retirementFormat.js";
+import { INCOME_KIND_LABELS, parseDollarsInput, parseSignedPercent, parseWholeNumber, percentInputValue } from "./retirementFormat.js";
 import { PROFILE_STEPS, type ProfileStepId } from "./retirementStates.js";
 
 /**
@@ -246,14 +246,7 @@ export function nextItemId(prefix: string, items: Readonly<Record<string, unknow
   for (let i = 1; ; i++) if (!Object.hasOwn(items, `${prefix}${i}`)) return `${prefix}${i}`;
 }
 
-export const INCOME_KIND_LABELS: Record<IncomeStream["kind"], string> = {
-  salary: "Salary",
-  part_time: "Part-time work",
-  pension: "Pension",
-  annuity: "Annuity",
-  rental: "Rental",
-  other: "Other income",
-};
+export { INCOME_KIND_LABELS };
 
 /** Adds an income stream of a kind; its amount (and its name, when it has one) must be typed. */
 export function addIncome(state: ProfileFormState, kind: IncomeStream["kind"], personId: PersonId = "p1"): { state: ProfileFormState; id: string } {

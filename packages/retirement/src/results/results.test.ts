@@ -9,7 +9,8 @@ import { type PreparedRun, prepare } from "../prepare.js";
 import { simulatePathDetail, simulateRun } from "../simulate.js";
 import { createPathState } from "../state.js";
 import { referenceR1Input, referenceR2Input } from "../testing/referenceScenarios.js";
-import { type SimInputOptions, account, buildSimInput } from "../testing/simInput.js";
+import { type SimInputOptions, account, buildSimInput, cashAccount, incomeStream } from "../testing/simInput.js";
+import { TAX_IN, TAX_OUT, TI, TO } from "../tax/layout.js";
 import { fixedSocialSecurity, noTaxInto, stubHooks, stubTaxFunctions } from "../testing/stubs.js";
 import { dollarsToCentsBigInt } from "../units.js";
 import { createEngineHooks } from "../withdrawals/plan.js";
@@ -66,6 +67,7 @@ function assertAddsUp(table: YearTable): void {
     expect(sum([tx.incomeTaxCents, tx.niitCents, tx.earlyPenaltyCents, tx.hsaPenaltyCents]), `${at} taxes`).toBe(BigInt(tx.totalFederalCents));
     expect(sum([tx.ordinaryTaxCents, tx.capitalGainsTaxCents]), `${at} income tax`).toBe(BigInt(tx.incomeTaxCents));
     expect(sum([tx.ordinaryTaxableCents, tx.gainsAt0Cents, tx.gainsAt15Cents, tx.gainsAt20Cents]), `${at} taxable income`).toBe(BigInt(tx.taxableIncomeCents));
+    expect(sum(Object.values(row.taxedIncome!)), `${at} taxed income`).toBe(BigInt(tx.agiCents));
     expect(sum(row.ending.byAccount), `${at} ending`).toBe(BigInt(row.ending.total));
     expect(sum(Object.values(row.ending.byBucket)), `${at} ending by bucket`).toBe(BigInt(row.ending.total));
     for (const b of PlanBucket.options) {
@@ -587,6 +589,85 @@ describe("run warnings of the aggregate (C41, C39, engine-and-returns §2.6)", (
   });
 });
 
+describe("taxedIncome: what made up adjusted gross income (review RP-1)", () => {
+  const ZERO = { wages: "0", pension: "0", preTax: "0", conversions: "0", roth: "0", hsa: "0", interest: "0", dividends: "0", gains: "0", rental: "0", other: "0", socialSecurity: "0" };
+  const only = (parts: Partial<typeof ZERO>) => ({ ...ZERO, ...parts });
+
+  it("an HSA withdrawal with no medical costs is taxed whole and is the whole AGI", () => {
+    // One person of 67 with an HSA and nothing else: each year's withdrawal W pays 50,000 and its
+    // own tax, all of it non-medical, so AGI = W.
+    const { table } = mapped(
+      buildSimInput({
+        people: [{ birthYear: 1960, longevity: { mode: "fixed", age: 68 } }],
+        accounts: [account("hsa", "hsa", "100000000", { type: "hsa", allocation: W(0, 0, 0, 10000) })],
+        spending: { baseAnnualCents: "5000000", essentialAnnualCents: "5000000" },
+        tax: ZERO_YIELDS,
+      }),
+    );
+    for (const row of table.rows) {
+      expect(BigInt(row.withdrawals.total) > 5_000_000n).toBe(true);
+      expect(row.tax.agiCents).toBe(row.withdrawals.total);
+      expect(row.taxedIncome).toEqual(only({ hsa: row.withdrawals.total }));
+    }
+  });
+
+  it("a capital loss counts as minus the 3,000 the law allows; the pension's taxable part counts, not the whole", () => {
+    // Pension 50,000 of which 80% is taxable = 40,000. The taxable account is worth 100,000 and
+    // cost 200,000, so every sale loses money: AGI = 40,000 − 3,000 = 37,000.
+    const { table } = mapped(
+      buildSimInput({
+        people: [{ birthYear: 1960, longevity: { mode: "fixed", age: 67 } }],
+        accounts: [account("brk", "taxable", "10000000", { type: "brokerage", basisCents: "20000000" })],
+        incomes: [incomeStream("pension", "pension", "5000000", "2027-01", { personId: "p1", taxableBp: 8000 })],
+        spending: { baseAnnualCents: "7000000", essentialAnnualCents: "7000000" },
+        tax: ZERO_YIELDS,
+      }),
+    );
+    expect(table.rows[0]!.tax.agiCents).toBe("3700000");
+    expect(table.rows[0]!.taxedIncome).toEqual(only({ pension: "4000000", gains: "-300000" }));
+    expect(table.rows[0]!.income.pensionAnnuity).toBe("5000000");
+  });
+
+  it("last year's bill interest is this year's taxed interest", () => {
+    // 100,000 in cash earning 4%, nothing spent. The 4,000 earned in 2027 is taxed in 2028.
+    const { table } = mapped(
+      buildSimInput({
+        people: [{ birthYear: 1960, longevity: { mode: "fixed", age: 68 } }],
+        accounts: [cashAccount("cash", "10000000")],
+        returnModel: { kind: "fixed", series: [{ stocksPpm: 0, bondsPpm: 0, billsPpm: 40000, inflationPpm: 0 }] },
+        tax: ZERO_YIELDS,
+      }),
+    );
+    expect(table.rows.map((r) => r.taxedIncome)).toEqual([ZERO, only({ interest: "400000" })]);
+    expect(table.rows[1]!.tax.agiCents).toBe("400000");
+  });
+
+  it("wages count after pre-tax contributions; on the whole fixture the unadjusted parts already reach the AGI within rounding", () => {
+    const run = prepare(fixtureSimInput());
+    let accumulation = 0;
+    for (const k of [0, 1, 2, 3]) {
+      const detail = simulatePathDetail(run, k);
+      const table = toYearTable(detail, run);
+      assertAddsUp(table);
+      table.rows.forEach((row, t) => {
+        const x = detail.taxIn.subarray(t * TAX_IN, (t + 1) * TAX_IN);
+        const r = detail.taxOut.subarray(t * TAX_OUT, (t + 1) * TAX_OUT);
+        const net = x[TI.ST_GAIN]! + x[TI.LT_GAIN]! - x[TI.LOSS_CARRY_IN]!;
+        let parts = net >= 0 ? net : -r[TO.LOSS_USED]!;
+        for (const slot of [TI.WAGES, TI.PENSION, TI.TRAD_DIST, TI.ROTH_CONV, TI.ROTH_TAXABLE, TI.HSA_TAXABLE, TI.INTEREST, TI.ORD_DIV, TI.RENTAL, TI.OTHER_ORD]) parts += x[slot]!;
+        // Nothing is left for the adding-up to hide: under a hundredth of a cent.
+        expect(Math.abs(parts + r[TO.TAXABLE_SS]! - r[TO.AGI]!), `path ${k} ${row.year}`).toBeLessThan(1e-4);
+        if (row.phase !== "accumulation") return;
+        accumulation++;
+        // The fixture's 401(k) and HSA contributions are pre-tax, its brokerage and Roth ones are not.
+        expect(BigInt(row.taxedIncome!.wages) < BigInt(row.income.wages), `${row.year}`).toBe(true);
+        expect(BigInt(row.income.wages) - BigInt(row.taxedIncome!.wages) <= BigInt(row.contributions.employee), `${row.year}`).toBe(true);
+      });
+    }
+    expect(accumulation).toBeGreaterThan(0);
+  });
+});
+
 describe("guards", () => {
   it("toYearTable refuses a detail of another run", () => {
     const a = prepare(referenceR1Input());
@@ -598,7 +679,7 @@ describe("guards", () => {
   it("a row is the shape YearRow declares for every phase", () => {
     const row: YearRow = mapped(referenceR1Input()).table.rows[0]!;
     expect(Object.keys(row).sort()).toEqual(
-      ["year", "yearFractionPpm", "ages", "alive", "phase", "filingStatus", "cpiStart", "cpiEnd", "inflationBp", "portfolioReturnBp", "income", "contributions", "spending", "strategy", "withdrawals", "conversions", "investment", "tax", "surplusSaved", "growth", "ending", "failed"].sort(),
+      ["year", "yearFractionPpm", "ages", "alive", "phase", "filingStatus", "cpiStart", "cpiEnd", "inflationBp", "portfolioReturnBp", "income", "contributions", "spending", "strategy", "withdrawals", "conversions", "investment", "tax", "taxedIncome", "surplusSaved", "growth", "ending", "failed"].sort(),
     );
   });
 });

@@ -163,6 +163,14 @@ describe("the Results page (§5.5)", () => {
     expect(text(open(`/retirement/runs/${RUN}`, { runs: [run()], state: { runNotice: "x" } }))).toContain("80%");
   });
 
+  it("RP-5: a stale run says what changed; while a new run is under way it does not ask for one", () => {
+    const stale = run({ id: OLDER, current: false });
+    expect(text(open(`/retirement/runs/${OLDER}`, { runs: [stale] }))).toContain("Your accounts, profile or this scenario changed since this run. Run the plan again to bring it up to date.");
+    const t = text(open("/retirement", { runs: [run({ ...unfinished, status: "running", pathsDone: 4, progressBp: 4000 }), stale], scenarios: [summary({ activeRunId: RUN })] }));
+    expect(t).toContain("changed since this run.");
+    expect(t).not.toContain("Run the plan again");
+  });
+
   it("the year's drawer lists where the money came from and went", () => {
     const table = exampleYearTable();
     const t = text(renderToStaticMarkup(<YearDetail row={table.rows[0]!} accounts={table.accounts} people={["Alex"]} dollars="nominal" />));
@@ -279,6 +287,15 @@ describe("the run history (§5.6)", () => {
     expect(t).toMatch(/Base plan pinned Before the raise Done 80% \$980,000 .*engine 1\.0\.1, data 2026\.11\.1 Pin and note Delete/);
     expect(t).toContain("its result failed a check and was not saved");
     expect(text(open("/retirement/history"))).toContain("No runs yet.");
+  });
+
+  it("RP-6, RP-7: runs of one day differ by their time of day, for a screen reader too; an active one has its bar", () => {
+    const at = (h: number, m: number) => new Date(2026, 9, 14, h, m).toISOString();
+    const html = open("/retirement/history", { runs: [run({ ...unfinished, id: OLDER, status: "running", pathsDone: 4, progressBp: 4000, startedAt: at(15, 7) }), run({ startedAt: at(9, 30) })] });
+    expect(text(html)).toMatch(/10\/14\/26 3:07 PM .*10\/14\/26 9:30 AM/);
+    for (const label of ["10/14/26 9:30 AM: open the Base plan run", "Pin and note: Base plan run of 10/14/26 9:30 AM", "Delete: Base plan run of 10/14/26 9:30 AM", "Cancel: Base plan run of 10/14/26 3:07 PM"]) expect(html).toContain(`aria-label="${label}"`);
+    expect(html.match(/<progress/g)).toHaveLength(1);
+    expect(html).toMatch(/<progress[^>]*max="10000" value="4000"/);
   });
 
   it("an active run can be cancelled, not deleted; the viewer has no action", () => {

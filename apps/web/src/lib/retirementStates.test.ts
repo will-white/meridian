@@ -150,6 +150,15 @@ describe("§5.5 the Results page's states", () => {
     expect(runProgressView(stalled, NOW, true).canCancel).toBe(false);
   });
 
+  it("a cancel the worker died before acting on: the page says so and Cancel works again (p4core-01)", () => {
+    const dead = run({ status: "running", cancelRequested: true, stalled: true });
+    const progress = runProgressView(dead, NOW, false);
+    expect([progress.statusText, progress.canCancel]).toEqual(["The worker stopped responding before it could cancel", true]);
+    expect(runProgressView(dead, NOW, true).canCancel).toBe(false);
+    expect(runRows([dead], false)[0]!.actions).toEqual(["open", "pin", "cancel"]);
+    expect(runRows([run({ status: "running", cancelRequested: true })], false)[0]!.actions).toEqual(["open", "pin"]);
+  });
+
   it("failed: the code as a plain sentence for the engine's errors, else the message; Run again for the owner", () => {
     expect(resultsPageState({ ...base, run: run({ status: "failed", errorCode: "horizon_too_long", errorMessage: "Y = 130" }) })).toEqual({
       kind: "failed",
@@ -424,10 +433,10 @@ describe("§5.3 scenarios", () => {
 
 describe("§5.6 history", () => {
   it("rows with model, strategy, rate, wealth, duration and versions; Cancel while active, Delete only when not; the empty text", () => {
-    const [done, active] = runRows([run({ pinned: true, note: "before the raise" }), run({ id: "d0000000-0000-4000-8000-000000000002", status: "running", progressBp: 2500, successBp: null, medianEndingRealCents: null, durationMs: null })], false);
+    const [done, active] = runRows([run({ pinned: true, note: "before the raise", startedAt: new Date(2026, 10, 8, 14, 5).toISOString() }), run({ id: "d0000000-0000-4000-8000-000000000002", status: "running", progressBp: 2500, successBp: null, medianEndingRealCents: null, durationMs: null })], false);
     expect(done).toEqual({
       id: "d0000000-0000-4000-8000-000000000001",
-      started: "11/08/26",
+      started: "11/08/26 2:05 PM",
       scenario: "Base plan",
       returnModel: "Block bootstrap",
       strategy: "Constant inflation-adjusted",
@@ -442,6 +451,7 @@ describe("§5.6 history", () => {
       note: "before the raise",
       actions: ["open", "pin", "delete"],
     });
+    expect([done!.progressBp, active!.progressBp]).toEqual([undefined, 2500]);
     expect([active!.status, active!.progress, active!.success, active!.duration, active!.actions]).toEqual(["Running", "25%", "—", "—", ["open", "pin", "cancel"]]);
     expect(runRows([run()], true)[0]!.actions).toEqual(["open"]);
     expect(NO_RUNS_TEXT).toBe("No runs yet.");

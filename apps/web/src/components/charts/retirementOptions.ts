@@ -1,7 +1,7 @@
 import { deflateYearTable, type FanSeries, type PlanBucket, type YearTable } from "@meridian/shared";
 import type { LineSeriesOption } from "echarts/charts";
 import { escapeHtml, money } from "../../lib/format.js";
-import { BUCKETS, ageLabel, agePhrase, bucketLabel, chartText, percentText } from "../../lib/retirementFormat.js";
+import { BUCKETS, ageLabel, agePhrase, aliveIn, bucketLabel, chartText, percentText, type AgedPerson } from "../../lib/retirementFormat.js";
 import { axisMoney, centsToDollars, seriesColor } from "./chartOptions.js";
 import type { ChartTheme, EChartOption } from "./EChart.js";
 
@@ -202,6 +202,8 @@ export interface FanChartRequest {
   /** The selected path's stored or re-simulated table, drawn over the fan. */
   overlay?: { name: string; table: YearTable };
   markers?: readonly YearMarker[];
+  /** The people as the run froze them, in the order of `FanSeries.ages`: an age after a person's last year is left out. */
+  people?: readonly AgedPerson[];
 }
 
 export interface FanChartView {
@@ -231,7 +233,12 @@ export function fanChartInput(fan: FanSeries, request: FanChartRequest): FanChar
     p75: source.p75.slice(0, years.length),
     p90: source.p90.slice(0, years.length),
   };
-  const ages = years.map((_, i) => ageLabel(fan.ages.map((person) => person[from + i] ?? 0)));
+  const ages = years.map((year, i) =>
+    ageLabel(
+      fan.ages.map((person) => person[from + i] ?? 0),
+      request.people?.map((p) => aliveIn(p, year)),
+    ),
+  );
   const axis = request.axis ?? "age";
   const chart: FanChartInput = {
     labels: axis === "year" ? years.map(String) : ages,

@@ -17,6 +17,7 @@ import {
 } from "@meridian/shared";
 import { ApiError } from "./api.js";
 import { money, shortDate } from "./format.js";
+import { historyTime } from "./planHistory.js";
 import { successText } from "./retirementCard.js";
 import { clampPercentile } from "./retirementSummary.js";
 import { BUCKETS, bucketLabel, countText, durationText, percentText, returnModelLabel, strategyLabel, wholeDollars } from "./retirementFormat.js";
@@ -134,10 +135,12 @@ export interface RunProgressView {
 export function runProgressView(run: Pick<SimRunView, "status" | "progressBp" | "pathsDone" | "paths" | "startedAt" | "createdAt" | "stalled" | "cancelRequested">, nowMs: number, isViewer: boolean): RunProgressView {
   const progressBp = Math.max(0, Math.min(10_000, run.progressBp));
   const since = Date.parse(run.startedAt ?? run.createdAt);
-  const statusText = run.cancelRequested
-    ? "Cancelling…"
-    : run.stalled
-      ? "The worker stopped responding"
+  const statusText = run.stalled
+    ? run.cancelRequested
+      ? "The worker stopped responding before it could cancel"
+      : "The worker stopped responding"
+    : run.cancelRequested
+      ? "Cancelling…"
       : run.status === "queued"
         ? "Waiting for the worker"
         : "Simulating";
@@ -148,7 +151,8 @@ export function runProgressView(run: Pick<SimRunView, "status" | "progressBp" | 
     elapsedText: Number.isFinite(since) ? durationText(Math.max(0, nowMs - since)) : "—",
     statusText,
     stalled: run.stalled,
-    canCancel: !isViewer && !run.cancelRequested,
+    // A worker that is gone never acts on the first request: Cancel again ends the run at once.
+    canCancel: !isViewer && (!run.cancelRequested || run.stalled),
   };
 }
 
@@ -528,6 +532,7 @@ export function deleteScenarioConfirm(name: string): string {
 
 export interface RunRow {
   id: string;
+  /** The date and the time of day: a scenario is often run several times in one day. */
   started: string;
   scenario: string;
   returnModel: string;
@@ -542,6 +547,8 @@ export interface RunRow {
   pinned: boolean;
   note: string;
   progress?: string;
+  /** For the bar of an active run. */
+  progressBp?: number;
   actions: Array<"open" | "pin" | "cancel" | "delete">;
 }
 
@@ -554,12 +561,12 @@ export function runRows(items: readonly SimRunView[], isViewer: boolean): RunRow
     const actions: RunRow["actions"] = ["open"];
     if (!isViewer) {
       actions.push("pin");
-      if (active && !r.cancelRequested) actions.push("cancel");
+      if (active && (!r.cancelRequested || r.stalled)) actions.push("cancel");
       if (!active) actions.push("delete");
     }
     const row: RunRow = {
       id: r.id,
-      started: shortDate(r.startedAt ?? r.createdAt),
+      started: historyTime(r.startedAt ?? r.createdAt),
       scenario: r.scenarioName,
       returnModel: returnModelLabel(r.returnModel),
       strategy: strategyLabel(r.strategy),
@@ -574,7 +581,10 @@ export function runRows(items: readonly SimRunView[], isViewer: boolean): RunRow
       note: r.note ?? "",
       actions,
     };
-    if (active) row.progress = percentText(Math.max(0, Math.min(10_000, r.progressBp)), 0);
+    if (active) {
+      row.progressBp = Math.max(0, Math.min(10_000, r.progressBp));
+      row.progress = percentText(row.progressBp, 0);
+    }
     return row;
   });
 }

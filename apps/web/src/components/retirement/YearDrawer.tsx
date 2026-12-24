@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
 import type { YearRow, YearTableAccount } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { ageLabel, agePhrase, percentText } from "../../lib/retirementFormat.js";
 import { yearDrawer, type DrawerLine } from "../../lib/retirementTable.js";
+import { useModal } from "./useModal.js";
 
 function Lines({ caption, lines, total }: { caption: string; lines: readonly DrawerLine[]; total?: { label: string; cents: string } }) {
   return (
@@ -51,7 +51,7 @@ export function YearDetail({ row, accounts, people, dollars }: { row: YearRow; a
       <Lines caption="Went to" lines={cash.uses} total={{ label: "Total", cents: cash.usesTotal }} />
       {cash.note && <p className="muted small">{cash.note}</p>}
       <h3>What you were taxed on</h3>
-      <Lines caption="Income" lines={tax.income} />
+      <Lines caption="Income" lines={tax.income} total={{ label: "Total", cents: tax.incomeTotal }} />
       <Lines caption="Taxable income" lines={tax.computation} />
       <Lines caption="Tax" lines={tax.taxes} total={{ label: "Federal tax", cents: tax.totalCents }} />
       <p className="small">
@@ -70,12 +70,7 @@ export function YearDetail({ row, accounts, people, dollars }: { row: YearRow; a
 
 /** The year's detail in a panel beside the table; Escape and Close leave it, the arrows step through the years. */
 export function YearDrawer({ row, onStep, hasPrevious, hasNext, onClose, ...rest }: { row: YearRow; accounts: readonly YearTableAccount[]; people: readonly string[] | undefined; dollars: "today" | "nominal"; onStep: (by: 1 | -1) => void; hasPrevious: boolean; hasNext: boolean; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, []);
+  const ref = useModal();
   return (
     <dialog
       ref={ref}

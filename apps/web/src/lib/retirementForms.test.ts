@@ -30,6 +30,7 @@ import {
   startScenarioDraft,
   valueAt,
 } from "./retirementForms.js";
+import { changeNames } from "./retirementScenario.js";
 import { RETURN_MODELS_META } from "./retirementFixtures.js";
 
 const PROFILE = RetirementProfileDoc.parse(fixtureProfileDoc());
@@ -78,11 +79,11 @@ describe("the scenario editor's merge-patch flow (inputs-and-data §3.3, §4.7)"
       spending: { base: { annualCents: null, mode: "live" } },
     });
     expect(mergePatch(base, draftPatch(draft))).toEqual(draft.doc);
-    const changes = draftChanges(draft, { people: { p1: "Alex", p2: "Sam" } });
+    const changes = draftChanges(draft, changeNames(draft.doc, fixtureBaseline()));
     expect(changes.map((c) => c.path)).toEqual(["incomes.pen1", "incomes.salary_p1.annualGrossCents", "people.p1.retirementAge", "spending.base.annualCents", "spending.base.mode"]);
     expect(changes.map((c) => c.label)).toEqual([
       "Removes income: Sam's pension",
-      "incomes.salary_p1.annualGrossCents: 12000000 → 11000000",
+      "Alex's salary, gross pay a year: $110,000.00 instead of $120,000.00",
       "Alex: retire at 58 instead of 60",
       "Spending from live data",
       "Spending from live data instead of typed",

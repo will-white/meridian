@@ -20,6 +20,8 @@
  *    parts sum to something else, shared `addUp` gives the difference to the largest part. Applied
  *    to income, withdrawals and RMDs by account, the taxes (`taxYearDetail`) and the ending
  *    balances by account; by-bucket sums are taken after it.
+ *    `taxedIncome` holds the year's tax input as it entered adjusted gross income (the gains net
+ *    of the loss carried in, or minus the loss used), added up to the AGI the same way.
  * 6. `growth` is the plug of the roll-forward in cents: `ending total − (previous ending total +
  *    contributions + surplus saved − withdrawals)`, the starting total for the first row.
  *    Conversions move money between accounts and do not enter it.
@@ -36,14 +38,14 @@
  * year).
  */
 
-import { type ByBucket, type PlanBucket, type StrategyEvent, type YearRow, type YearTable, addUp } from "@meridian/shared";
+import { type ByBucket, type PlanBucket, type StrategyEvent, type TaxedIncome, type YearRow, type YearTable, addUp } from "@meridian/shared";
 import { CASH_TOL } from "../constants.js";
 import { IY, IY_REC } from "../flows.js";
 import { AC, AC_REC, type PathDetail, SP, SP_REC, YEAR_FLAG, YR, YR_REC } from "../loop.js";
 import type { PreparedRun } from "../prepare.js";
 import { createPlannedYear, plannedYear, ruleEvents } from "../strategies/index.js";
 import { taxYearDetail } from "../tax/federalTax.js";
-import { SO, SO_REC, TAX_IN, TAX_OUT, TY, TY_REC } from "../tax/layout.js";
+import { SO, SO_REC, TAX_IN, TAX_OUT, TI, TO, TY, TY_REC } from "../tax/layout.js";
 import { socialSecurityParts } from "../tax/socialSecurity.js";
 import { dollarsToCentsBigInt, priceLevelString, ratioToBp, ratioToPpm } from "../units.js";
 
@@ -75,6 +77,29 @@ function byBucketOf(parts: readonly bigint[], buckets: readonly PlanBucket[]): B
     sums[buckets[a]!] += c;
   });
   return { taxable: str(sums.taxable), pre_tax: str(sums.pre_tax), roth: str(sums.roth), hsa: str(sums.hsa), cash: str(sums.cash) };
+}
+
+/** What made up the year's adjusted gross income, from the tax input `x` and result `r` of the applied year; the parts add up to the AGI. */
+function taxedIncomeOf(x: Float64Array, r: Float64Array): TaxedIncome {
+  const net = x[TI.ST_GAIN]! + x[TI.LT_GAIN]! - x[TI.LOSS_CARRY_IN]!;
+  const [wages, pension, preTax, conversions, roth, hsa, interest, dividends, gains, rental, other, socialSecurity] = addUp(
+    cents(r[TO.AGI]!),
+    [
+      x[TI.WAGES]!,
+      x[TI.PENSION]!,
+      x[TI.TRAD_DIST]!,
+      x[TI.ROTH_CONV]!,
+      x[TI.ROTH_TAXABLE]!,
+      x[TI.HSA_TAXABLE]!,
+      x[TI.INTEREST]!,
+      x[TI.ORD_DIV]!,
+      net >= 0 ? net : -r[TO.LOSS_USED]!,
+      x[TI.RENTAL]!,
+      x[TI.OTHER_ORD]!,
+      r[TO.TAXABLE_SS]!,
+    ].map(cents),
+  ).map(str) as [string, string, string, string, string, string, string, string, string, string, string, string];
+  return { wages, pension, preTax, conversions, roth, hsa, interest, dividends, gains, rental, other, socialSecurity };
 }
 
 /** The stored year table of one path (`sim_run_path.year_table`). `detail` must come from `run`. */
@@ -225,9 +250,11 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
     }
 
     const status = yr(t, YR.FILING_STATUS) === 1 ? 1 : 0;
+    const taxIn = detail.taxIn.subarray(t * TAX_IN, (t + 1) * TAX_IN);
+    const taxOut = detail.taxOut.subarray(t * TAX_OUT, (t + 1) * TAX_OUT);
     const tax = taxYearDetail(
-      detail.taxIn.subarray(t * TAX_IN, (t + 1) * TAX_IN),
-      detail.taxOut.subarray(t * TAX_OUT, (t + 1) * TAX_OUT),
+      taxIn,
+      taxOut,
       status,
       yr(t, YR.PAYROLL),
     );
@@ -257,6 +284,7 @@ export function toYearTable(detail: PathDetail, run: PreparedRun): YearTable {
       conversions: str(cents(yr(t, YR.CONVERSIONS))),
       investment: { realizedGains: str(cents(gains)), dividends: str(cents(dividends)), coupons: str(cents(coupons)) },
       tax,
+      taxedIncome: taxedIncomeOf(taxIn, taxOut),
       surplusSaved: str(surplusCents),
       growth: str(growth),
       ending: {

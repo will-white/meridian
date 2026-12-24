@@ -235,7 +235,7 @@ describe("yearDrawer (§5.5 item 7, C37, C52)", () => {
     expect(d.cash.sources.find((l) => l.label === "Withdrawn from pre_tax_a")).toEqual({ label: "Withdrawn from pre_tax_a", cents: "5344991", detail: "of which RMD $31,756.54" });
     expect(d.tax.income.find((l) => l.label === "Pre-tax withdrawals")).toEqual({ label: "Pre-tax withdrawals", cents: "7586898", detail: "of which RMD $45,076.52" });
     // 6,264,840 ÷ (4,606,800 + 2,763,600) = 0.85 → 8500 bp.
-    expect(d.tax.income.at(-1)).toEqual({ label: "of which taxable", cents: "6264840", indent: true, detail: "85% of benefits" });
+    expect(d.tax.income.at(-1)).toEqual({ label: "Taxable Social Security", cents: "6264840", detail: "85% of $73,704.00 received" });
   });
 
   it("every R1 row, in both units: the two lists add up to the same total, within a cent of rounding absorbed", () => {
@@ -249,6 +249,51 @@ describe("yearDrawer (§5.5 item 7, C37, C52)", () => {
         expect(sum(d.cash.uses), `${row.year}`).toBe(BigInt(d.cash.sourcesTotal));
       }
     }
+  });
+
+  it("RP-1: the income lines add up to adjusted gross income: the engine's parts by hand", () => {
+    const base = exampleYearRow();
+    // Wages 90,000 with 10,000 deferred = 80,000; pension 30,000 of which 80% taxable = 24,000;
+    // sales gained 5,000 against 9,000 of carried losses, so 3,000 of loss is used; bond interest
+    // 700 and last year's bill interest 300 = 1,000; an HSA withdrawal of 2,000 not for medical
+    // costs; benefits of 20,000, 85% taxable = 17,000. 80 + 24 − 3 + 1 + 2 + 17 = 121 thousand.
+    const row: YearRow = {
+      ...base,
+      income: { ...base.income, wages: "9000000", pensionAnnuity: "3000000", socialSecurity: ["2000000"], total: "14000000" },
+      investment: { realizedGains: "500000", dividends: "0", coupons: "70000" },
+      tax: { ...base.tax, agiCents: "12100000", taxableSocialSecurityCents: "1700000" },
+      taxedIncome: { wages: "8000000", pension: "2400000", preTax: "0", conversions: "0", roth: "0", hsa: "200000", interest: "100000", dividends: "0", gains: "-300000", rental: "0", other: "0", socialSecurity: "1700000" },
+    };
+    const { tax } = yearDrawer(row, exampleYearTable().accounts);
+    expect(tax.income).toEqual([
+      { label: "Wages", cents: "8000000", detail: "after $10,000.00 of pre-tax contributions" },
+      { label: "Pensions and annuities", cents: "2400000", detail: "of $30,000.00 received" },
+      { label: "HSA withdrawals not for medical costs", cents: "200000" },
+      { label: "Interest", cents: "100000" },
+      { label: "Capital loss used", cents: "-300000" },
+      { label: "Taxable Social Security", cents: "1700000", detail: "85% of $20,000.00 received" },
+    ]);
+    expect(tax.incomeTotal).toBe("12100000");
+    expect(tax.income.reduce((s, l) => s + BigInt(l.cents), 0n)).toBe(12100000n);
+    // Gains above the carried losses are the net: 5,000 − 2,000.
+    const net = yearDrawer({ ...row, taxedIncome: { ...row.taxedIncome!, gains: "300000" } }, exampleYearTable().accounts).tax.income.find((l) => l.label === "Realized gains");
+    expect(net).toEqual({ label: "Realized gains", cents: "300000", detail: "after losses carried from earlier years" });
+  });
+
+  it("RP-1: a table stored without the parts adds up too, naming what it cannot itemize; benefits not taxed keep their line", () => {
+    for (const table of [R1_YEAR_TABLE, deflateYearTable(R1_YEAR_TABLE)]) {
+      for (const row of table.rows) {
+        const { tax } = yearDrawer(row, table.accounts);
+        expect(tax.incomeTotal).toBe(row.tax.agiCents);
+        expect(tax.income.reduce((s, l) => s + BigInt(l.cents), 0n), `${row.year}`).toBe(BigInt(row.tax.agiCents));
+      }
+    }
+    const base = exampleYearRow();
+    const old = yearDrawer({ ...base, income: { ...base.income, socialSecurity: ["2000000"], total: "2000000" }, tax: { ...base.tax, agiCents: "30000" } }, exampleYearTable().accounts);
+    expect(old.tax.income).toEqual([
+      { label: "Taxable Social Security", cents: "0", detail: "0% of $20,000.00 received" },
+      { label: "Not itemized (run the plan again for the detail)", cents: "30000" },
+    ]);
   });
 
   it("an accumulation row lists both sides with the note instead of an equality (C52)", () => {

@@ -148,6 +148,32 @@ export type YearPhase = z.infer<typeof YearPhase>;
 export const SocialSecurityParts = z.object({ spousal: Cents, survivor: Cents, withheld: Cents }).strict();
 export type SocialSecurityParts = z.infer<typeof SocialSecurityParts>;
 
+/**
+ * What made up a year's adjusted gross income, as the engine taxed it (review RP-1): the parts sum
+ * to `TaxYearDetail.agiCents` exactly. `wages` is after pre-tax and HSA payroll contributions;
+ * `pension` and `other` are the taxable parts; `interest` holds bond interest and last year's bill
+ * and cash interest, without the tax-exempt part; `gains` is net of losses carried in, and a
+ * negative figure is the capital loss used against other income; `roth` and `hsa` are the taxed
+ * parts of those withdrawals.
+ */
+export const TaxedIncome = z
+  .object({
+    wages: Cents,
+    pension: Cents,
+    preTax: Cents,
+    conversions: Cents,
+    roth: Cents,
+    hsa: Cents,
+    interest: Cents,
+    dividends: Cents,
+    gains: Cents,
+    rental: Cents,
+    other: Cents,
+    socialSecurity: Cents,
+  })
+  .strict();
+export type TaxedIncome = z.infer<typeof TaxedIncome>;
+
 export const YearRow = z
   .object({
     year: z.number().int(),
@@ -200,6 +226,8 @@ export const YearRow = z
     investment: z.object({ realizedGains: Cents, dividends: Cents, coupons: Cents }).strict(),
     /** The tax area's detail of the year (seams C37); payroll tax is its own line in it. */
     tax: TaxYearDetail,
+    /** Absent in tables stored before the engine recorded it. */
+    taxedIncome: TaxedIncome.optional(),
     surplusSaved: Cents,
     growth: Cents,
     ending: z
@@ -335,7 +363,7 @@ export interface DeflateYearRowOptions {
  * figure, so a percentile table still ends at the reported percentile) and every other total is
  * the deflated total. A group whose nominal parts sum to its nominal total is kept summing with
  * `addUp`: income, spending funded, withdrawals and RMDs by account and by bucket, the federal tax
- * and income tax, taxable income, and the ending balances. Growth is the plug of the roll-forward
+ * and income tax, taxable income, the parts of adjusted gross income, and the ending balances. Growth is the plug of the roll-forward
  * in today's dollars, `totalReal − (start + contributions + surplus saved − withdrawals)`, so the
  * row adds up in both units. Rates, ages, flags, events and the price levels are copied.
  */
@@ -460,6 +488,16 @@ export function deflateYearRow(row: YearRow, options: DeflateYearRowOptions = {}
     nextGainRateBp: tx.nextGainRateBp,
   };
 
+  // The parts of adjusted gross income.
+  let taxedIncome: TaxedIncome | undefined;
+  if (row.taxedIncome !== undefined) {
+    const nominal = row.taxedIncome;
+    const keys = Object.keys(TaxedIncome.shape) as Array<keyof TaxedIncome>;
+    const parts = group(tx.agiCents, flowOf(tx.agiCents), keys.map((k) => nominal[k]), flowOf);
+    taxedIncome = { ...nominal };
+    for (const [i, k] of keys.entries()) taxedIncome[k] = parts[i]!.toString();
+  }
+
   // Ending balances: the total is the engine's own today's-dollars figure.
   const en = row.ending;
   const totalReal = BigInt(en.totalReal);
@@ -503,6 +541,7 @@ export function deflateYearRow(row: YearRow, options: DeflateYearRowOptions = {}
       coupons: flow(row.investment.coupons),
     },
     tax,
+    ...(taxedIncome === undefined ? {} : { taxedIncome }),
     surplusSaved: surplusSaved.toString(),
     growth: growth.toString(),
     ending,
@@ -539,8 +578,13 @@ export interface PathStory {
   endingRealCents: string;
   /** The first year each bucket ended at zero after holding money, in that order (ties in `PlanBucket` order). */
   depletion: Array<{ bucket: PlanBucket; year: number }>;
-  /** The annualized real portfolio return over the first 10 drawdown years, this path's and the median path's; absent without a drawdown year. */
-  first10: { realReturnBp?: number; medianRealReturnBp?: number };
+  /**
+   * The annualized real portfolio return over the first 10 drawdown years, this path's and the
+   * median path's, and how many years each covers: a path that ran out sooner stops before the
+   * first year that ended with nothing, whose return says nothing about markets (review RP-2).
+   * Absent without such a year.
+   */
+  first10: { realReturnBp?: number; years?: number; medianRealReturnBp?: number; medianYears?: number };
   events: { cuts: number; raises: number; freezes: number; topUps: number; bandFloors: number; bandCeilings: number };
   /** Drawdown years whose funded spending fell below the plan (planned + goals), or had a shortfall. */
   belowPlanYears: number;
@@ -584,7 +628,12 @@ export function realReturnBp(rows: readonly YearRow[]): number | undefined {
   return Number(((g - ROOT_SCALE) * BP) / ROOT_SCALE);
 }
 
-const firstTen = (table: YearTable) => table.rows.filter((r) => r.phase !== "accumulation").slice(0, 10);
+/** The first ten drawdown years, up to the first one that ended with nothing left. */
+function firstTen(table: YearTable): YearRow[] {
+  const rows = table.rows.filter((r) => r.phase !== "accumulation").slice(0, 10);
+  const empty = rows.findIndex((r) => BigInt(r.ending.total) <= 0n);
+  return empty < 0 ? rows : rows.slice(0, empty);
+}
 
 /**
  * The path story of a stored table (§3.12), pure and integer-only. `medianTable` is the stored
@@ -643,11 +692,13 @@ export function pathStory(table: YearTable, medianTable?: YearTable): PathStory 
     story.failureYear = failedRow.year;
     story.failureAges = failedRow.ages.filter((_, i) => failedRow.alive[i] === true);
   }
-  const own = realReturnBp(firstTen(table));
-  if (own !== undefined) story.first10.realReturnBp = own;
+  const ownRows = firstTen(table);
+  const own = realReturnBp(ownRows);
+  if (own !== undefined) Object.assign(story.first10, { realReturnBp: own, years: ownRows.length });
   if (medianTable !== undefined) {
-    const median = realReturnBp(firstTen(medianTable));
-    if (median !== undefined) story.first10.medianRealReturnBp = median;
+    const medianRows = firstTen(medianTable);
+    const median = realReturnBp(medianRows);
+    if (median !== undefined) Object.assign(story.first10, { medianRealReturnBp: median, medianYears: medianRows.length });
   }
   return story;
 }

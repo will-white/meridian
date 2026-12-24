@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { BaselinePreviewResponse, BaselineRefreshResponse, ProfileResponse } from "@meridian/shared";
 import { api } from "../../lib/api.js";
 import { baselineBanner, baselineChangeLines, baselineConflictText, effectiveChangeLines } from "../../lib/retirementStates.js";
 import { ErrorText } from "../ui.js";
 import { invalidateRetirement, profileKey, useBaselinePreview } from "./queries.js";
+import { useModal } from "./useModal.js";
 
 /**
  * The as-of date of the balances the plan starts from, with Refresh for the owner (§5.2). A
@@ -45,7 +46,7 @@ export function BaselineBanner({ profile, today, isViewer }: { profile: ProfileR
 
 function RefreshDialog({ today, onClose }: { today: string; onClose: (applied: boolean) => void }) {
   const qc = useQueryClient();
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useModal();
   const preview = useBaselinePreview(today, true);
   const apply = useMutation({
     mutationFn: (expectedHash: string) => api<BaselineRefreshResponse>("/retirement/baseline/refresh", { method: "POST", body: { today, expectedHash } }),
@@ -58,11 +59,6 @@ function RefreshDialog({ today, onClose }: { today: string; onClose: (applied: b
       if (baselineConflictText(e) !== null) void preview.refetch();
     },
   });
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, []);
   const conflict = baselineConflictText(apply.error);
   return (
     <dialog

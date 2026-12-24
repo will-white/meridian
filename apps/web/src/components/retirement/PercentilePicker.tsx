@@ -15,10 +15,15 @@ export function PercentilePicker({ summary, percentile, path, loading, error, on
     const t = setTimeout(() => onChange(at), 350);
     return () => clearTimeout(t);
   }, [at, percentile, onChange]);
+  // The slider moves with the chip at once: a slider still resting elsewhere would take the choice back.
+  const choose = (p: number) => {
+    setAt(p);
+    onChange(p);
+  };
   const { chips, shortcuts } = percentileChoices(summary, percentile);
   const known = percentileErrorText(error);
   const chip = (c: PercentileChoice, text: string) => (
-    <button key={c.label} type="button" className="ret-chip" aria-pressed={c.selected} onClick={() => onChange(c.percentile)}>
+    <button key={c.label} type="button" className="ret-chip" aria-pressed={c.selected} onClick={() => choose(c.percentile)}>
       {text}
     </button>
   );

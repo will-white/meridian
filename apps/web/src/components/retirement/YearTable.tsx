@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { deflateYearTable, type StrategyConfig, type YearTable as YearTableData } from "@meridian/shared";
 import { bucketLabel, BUCKETS } from "../../lib/retirementFormat.js";
 import { yearTableFileName } from "../../lib/retirementScenario.js";
@@ -40,6 +40,13 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
   const [shown, setShown] = useState<"table" | "balances" | "withdrawals">("table");
   const [year, setYear] = useState<number | null>(null);
   const theme = useChartTheme();
+  const body = useRef<HTMLTableSectionElement>(null);
+  /** The detail closes on the year it last showed: the row is chosen by a click anywhere, and the arrows move on. */
+  const close = () => {
+    const last = year;
+    setYear(null);
+    setTimeout(() => body.current?.querySelector<HTMLElement>(`button[data-year="${last}"]`)?.focus(), 0);
+  };
   const options = { dollars, ...(people === undefined ? {} : { people }), ...(strategy === undefined ? {} : { strategy }) };
   const view = yearTableView(table, { ...options, expanded } satisfies YearTableRequest);
   const inUnit = useMemo(() => (dollars === "today" ? deflateYearTable(table) : table), [table, dollars]);
@@ -107,7 +114,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
                   ])}
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={body}>
                 {view.rows.map((r) => (
                   <tr key={r.year} className={r.tone === undefined ? "" : `ret-year-${r.tone}`} onClick={() => setYear(r.year)}>
                     {groups.flatMap((g) => [
@@ -115,7 +122,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
                         const text = r.cells[view.columns.indexOf(c)];
                         return c.id === "year" ? (
                           <th key={c.id} scope="row" className="ret-years-first">
-                            <button type="button" className="link" aria-label={`${r.year}: cash and tax`}>
+                            <button type="button" className="link" data-year={r.year} aria-label={`${r.year}: cash and tax`}>
                               {text}
                             </button>
                           </th>
@@ -155,7 +162,7 @@ export function YearTable({ table, scenario, percentile, dollars, people, strate
           hasPrevious={open > 0}
           hasNext={open < inUnit.rows.length - 1}
           onStep={(by) => setYear(inUnit.rows[open + by]!.year)}
-          onClose={() => setYear(null)}
+          onClose={close}
         />
       )}
     </Card>

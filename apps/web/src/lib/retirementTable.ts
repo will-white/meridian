@@ -1,4 +1,4 @@
-import { addUp, deflateYearTable, PLANNER_DISCLAIMER, type PlanBucket, type StrategyConfig, type StrategyEvent, type YearRow, type YearTable, type YearTableAccount } from "@meridian/shared";
+import { addUp, deflateYearTable, PLANNER_DISCLAIMER, type PlanBucket, type StrategyConfig, type StrategyEvent, type TaxedIncome, type YearRow, type YearTable, type YearTableAccount } from "@meridian/shared";
 import { money } from "./format.js";
 import { ageLabel, bpExact, BUCKETS, bucketLabel, csvMoney, percentText, priceLevelText, ratioBp } from "./retirementFormat.js";
 
@@ -274,8 +274,9 @@ export interface CashLists {
 }
 
 export interface TaxLists {
-  /** What entered the return. */
+  /** What entered adjusted gross income; adds up to `incomeTotal`. */
   income: DrawerLine[];
+  incomeTotal: string;
   /** AGI, deductions and taxable income with its parts. */
   computation: DrawerLine[];
   /** The tax by component, adding up to the federal total. */
@@ -317,6 +318,61 @@ export function socialSecurityPartsText(parts: YearRow["income"]["socialSecurity
 }
 
 /**
+ * "What you were taxed on": what entered adjusted gross income, adding up to it (review RP-1). The
+ * figures are the engine's own parts (`YearRow.taxedIncome`): wages after pre-tax contributions, the
+ * taxable part of a pension or annuity, gains net of earlier losses, last year's bill and cash
+ * interest. A run stored before the engine recorded them lists the year's amounts instead, with
+ * what they leave unexplained on its own line.
+ */
+function taxedIncomeLines(row: YearRow): { lines: DrawerLine[]; total: string } {
+  const agi = row.tax.agiCents;
+  const inc = row.income;
+  const inv = row.investment;
+  const parts: TaxedIncome = row.taxedIncome ?? {
+    wages: inc.wages,
+    pension: inc.pensionAnnuity,
+    preTax: row.withdrawals.byBucket.pre_tax,
+    conversions: row.conversions,
+    roth: "0",
+    hsa: "0",
+    interest: inv.coupons,
+    dividends: inv.dividends,
+    gains: inv.realizedGains,
+    rental: inc.rental,
+    other: inc.other,
+    socialSecurity: row.tax.taxableSocialSecurityCents,
+  };
+  const lines: DrawerLine[] = [];
+  const add = (label: string, cents: string, detail?: string, keep = false) => {
+    if (!keep && BigInt(cents) === 0n) return;
+    lines.push(detail === undefined ? { label, cents } : { label, cents, detail });
+  };
+  // Each part is rounded on its own, so a difference of a few cents is not a difference.
+  const beyondRounding = (a: bigint) => a > DRAWER_ROUNDING_CENTS || a < -DRAWER_ROUNDING_CENTS;
+  const deferred = BigInt(inc.wages) - BigInt(parts.wages);
+  add("Wages", parts.wages, beyondRounding(deferred) ? `after ${money(deferred.toString())} of pre-tax contributions` : undefined);
+  const received = (whole: string, taxed: string) => (beyondRounding(BigInt(whole) - BigInt(taxed)) ? `of ${money(whole)} received` : undefined);
+  add("Pensions and annuities", parts.pension, received(inc.pensionAnnuity, parts.pension));
+  add("Pre-tax withdrawals", parts.preTax, BigInt(row.withdrawals.rmdTotal) > 0n ? `of which RMD ${money(row.withdrawals.rmdTotal)}` : undefined);
+  add("Roth conversions", parts.conversions);
+  add("Roth earnings withdrawn early", parts.roth);
+  add("HSA withdrawals not for medical costs", parts.hsa);
+  add("Interest", parts.interest);
+  add("Dividends", parts.dividends);
+  if (BigInt(parts.gains) < 0n) add("Capital loss used", parts.gains);
+  else add("Realized gains", parts.gains, beyondRounding(BigInt(inv.realizedGains) - BigInt(parts.gains)) ? "after losses carried from earlier years" : undefined);
+  add("Rental", parts.rental);
+  add("Other income", parts.other, received(inc.other, parts.other));
+  const benefits = BigInt(sumCents(inc.socialSecurity));
+  const taxableBp = ratioBp(parts.socialSecurity, benefits);
+  // Benefits that are not taxed at all still get their line: that is worth knowing.
+  add("Taxable Social Security", parts.socialSecurity, taxableBp === undefined ? undefined : `${percentText(taxableBp)} of ${money(benefits.toString())} received`, benefits !== 0n);
+  const rest = BigInt(agi) - lines.reduce((s, l) => s + BigInt(l.cents), 0n);
+  add("Not itemized (run the plan again for the detail)", rest.toString());
+  return { lines, total: agi };
+}
+
+/**
  * The drawer of one row, in the row's unit (pass a row of `deflateYearTable` for today's
  * dollars). "Where the money came from and went": income + withdrawals = federal tax (less the tax
  * on income before spending started) + payroll tax + employee contributions + spending + surplus
@@ -324,7 +380,7 @@ export function socialSecurityPartsText(parts: YearRow["income"]["socialSecurity
  * sides are the same total but for each cell's own rounding; that difference (at most
  * `DRAWER_ROUNDING_CENTS`) is absorbed by the largest use (`addUp`), and a larger one is shown as
  * its own line. An accumulation row lists both sides with the note instead (C52). "What you were
- * taxed on" lists the income lines, AGI, deductions and taxable income, then the tax by component.
+ * taxed on" lists the parts of AGI, then AGI, deductions and taxable income, then the tax by component.
  */
 export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], people?: readonly string[]): YearDrawer {
   const inc = row.income;
@@ -385,24 +441,7 @@ export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], 
   uses = uses.filter((l) => BigInt(l.cents) !== 0n);
 
   const tx = row.tax;
-  const benefits = BigInt(sumCents(inc.socialSecurity));
-  const taxablePart: DrawerLine = { label: "of which taxable", cents: tx.taxableSocialSecurityCents, indent: true };
-  const taxableBp = ratioBp(tx.taxableSocialSecurityCents, benefits);
-  if (taxableBp !== undefined) taxablePart.detail = `${percentText(taxableBp)} of benefits`;
-  const preTax: DrawerLine = { label: "Pre-tax withdrawals", cents: row.withdrawals.byBucket.pre_tax };
-  if (BigInt(row.withdrawals.rmdTotal) > 0n) preTax.detail = `of which RMD ${money(row.withdrawals.rmdTotal)}`;
-  const income = [
-    { label: "Wages", cents: inc.wages },
-    { label: "Pensions and annuities", cents: inc.pensionAnnuity },
-    preTax,
-    { label: "Roth conversions", cents: row.conversions },
-    { label: "Bond interest", cents: row.investment.coupons },
-    { label: "Dividends", cents: row.investment.dividends },
-    { label: "Realized gains", cents: row.investment.realizedGains },
-    { label: "Rental", cents: inc.rental },
-    { label: "Other income", cents: inc.other },
-  ].filter((l) => BigInt(l.cents) !== 0n);
-  if (benefits !== 0n) income.push({ label: "Social Security received", cents: benefits.toString() }, taxablePart);
+  const { lines: income, total: incomeTotal } = taxedIncomeLines(row);
 
   const computation: DrawerLine[] = [
     { label: "Adjusted gross income", cents: tx.agiCents },
@@ -428,6 +467,7 @@ export function yearDrawer(row: YearRow, accounts: readonly YearTableAccount[], 
     { label: "20% additional tax (HSA, not for medical costs)", cents: tx.hsaPenaltyCents },
   ];
   const taxLists: TaxLists = {
+    incomeTotal,
     income,
     computation,
     taxes,
