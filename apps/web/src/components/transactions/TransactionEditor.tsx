@@ -4,7 +4,7 @@ import type { PayeeList, TransactionView } from "@meridian/shared";
 import { api, query } from "../../lib/api.js";
 import { useDebounced } from "../../lib/useDebounced.js";
 import { NOTES_MAX, PAYEE_MAX, transactionEditBody, transactionEditForm, type TransactionEditBody, type TransactionEditForm } from "../../lib/register.js";
-import { ErrorText } from "../ui.js";
+import { ErrorText, LoadErrors } from "../ui.js";
 
 /**
  * A row's payee, notes and tags (audit a8-ledger-ui-04): the fields the household owns, which a
@@ -56,6 +56,7 @@ export function TransactionEditor({ transaction: t, pending, error, onSave }: { 
         </button>
       </span>
       {problem && <p className="error">{problem}</p>}
+      <LoadErrors of={[suggestions]} />
       <ErrorText error={error} />
     </form>
   );

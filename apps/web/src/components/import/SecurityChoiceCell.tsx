@@ -3,7 +3,7 @@ import type { AssetClass, PreviewSecurityRef, SecurityChoice, SecurityType, Secu
 import { ASSET_CLASSES, assetClassLabel } from "../../lib/investments.js";
 import { SECURITY_TYPES, securityLabel, securityTypeLabel } from "../../lib/investmentForms.js";
 import { securityBadge } from "../../lib/importMapping.js";
-import { Badge } from "../ui.js";
+import { Badge, CurrentOption } from "../ui.js";
 
 /**
  * A preview row's security (imports design §5): the resolved ticker and name
@@ -62,6 +62,7 @@ export function SecurityChoiceCell({
                   {securityLabel(s)}
                 </option>
               ))}
+              {choice?.kind === "existing" && <CurrentOption value={choice.securityId} options={candidates} label="(linked security)" />}
             </select>
           </label>
           {security.isNew && editing && choice?.kind !== "existing" && (

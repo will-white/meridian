@@ -2,7 +2,7 @@
 
 Scope: the web app's shell (`App`, `main.tsx`, `Layout`, the query client, the API client, the auth status), its stylesheet and responsive layout, the service worker and its updates, date formatting of timestamps, and the accessibility checks the shell checklist covers, including the page files those checks exposed (register, Accounts, Connections, the Investments period picker, the dashboard chart, the CSV pickers).
 
-All fifteen findings were judged real and fixed; none was rejected or deferred. The decisions are recorded in `docs/phase-1-plan.md`, "Decisions made during the audit", 83 to 89, and `docs/phase-2-plan.md`, A27. The README describes the update notice.
+All fifteen findings were judged real and fixed; none was rejected or deferred. Reviewers found 12 and 13 incomplete and reported one new finding; see "Second round" at the end, which supersedes what 12 and 13 say below about colours, retries and which pages were covered. The decisions are recorded in `docs/phase-1-plan.md`, "Decisions made during the audit", 83 to 89, and `docs/phase-2-plan.md`, A27. The README describes the update notice.
 
 Checks: `pnpm typecheck` and `pnpm lint` pass; `pnpm --filter @meridian/web test` passes (29 files, 337 tests); `pnpm build` passes. The built app (the API serving `apps/web/dist`) was checked in headless Chromium on port 3491 (the Phase 2 plan seed, an owner, a viewer "kid", long account and payee names) and on 3492 (two builds served one after the other, for the update). The scripts and their output are in the lane's scratch directory, `laneB/b8`: `check-b8.cjs` (the findings' browser checks; `before-browser*.txt` against the build before the fix, `after-browser*.txt` after it), `sw-check.cjs` with `after-sw.txt` (the update offer), `routes.cjs` with `after-routes.txt` (22 routes at 360, 390, 430, 768, 820 and 1280 px in light and dark: no page overflow, one `<main>` with an `<h1>`, a route title, no console or page error), and the screenshots `after_*.png`.
 
@@ -227,4 +227,54 @@ Tests:
 ## Not changed
 
 - The register at phone width scrolls inside its box rather than stacking each row; Category and Amount are a sideways swipe away inside the table at 360 px. A stacked phone layout for the register is a design change (it needs the table's semantics kept under a grid display) and is not needed for the finding, whose defect was the page scrolling.
-- The plan grid's 0.35-opacity "⋯" menu glyph (plan-area styling, noted by the auditor and not reported) is unchanged.
+- The plan grid's 0.35-opacity "⋯" menu glyph (plan-area styling, noted by the auditor and not reported) was left in the first round; the second round fixed it.
+
+## Second round
+
+Reviewers reported 12 and 13 as incomplete and one new finding (the "Can't reach Meridian" notice stays after the API is back). Their evidence was lost, so each was judged again from the code and in a browser. All three are real and fixed; none was rejected. Decisions 136 and 137 in `docs/phase-1-plan.md`.
+
+The new tests are in `apps/web/src/components/shellAudit.round2.test.tsx`. Run against the code before this round, 37 of its 96 tests failed; the 59 that passed are pages that were already right, and guards (a change is not sent twice, the API's own 4xx and 500 are not repeated). One of the 37 (the import log) failed only because `ImportLogs` was not exported then; its defect is visible in the old source.
+
+The browser checks ran against two builds of the app, before and after this round, each served by the API on its own database (the plan seed and the investment seed together, plus a pending row, a dismissed alert, a rule and a failed connection) behind a small proxy that could answer 502 or refuse connections, as Caddy does or as an unreachable server does. Headless Chromium, 1280 and 390 px.
+
+### b8-web-layout-12 (low), incomplete: text colours below 4.5:1
+
+Status: fixed.
+
+What was wrong: the first round measured one colour (muted) on seven computed backgrounds. A crawl of 25 pages with their editors, drawers and menus opened, in both schemes and at both widths, computed each text's colour against what is painted under it, opacity included. Of 58,070 measurements before the fix, these kinds were below AA: the plan's "⋯" menu glyph (0.35 opacity, 1.60 to 1.94:1); a future month's carried amount (2.90 light, 4.28 dark); every text of a pending register row (0.75 opacity, from 3.38 light); placeholders in dark fields (3.76); green amounts on tinted rows (3.93 to 4.33 light); muted text in an overspent bucket cell (4.39 light); red in the same cell (4.49 dark). The stylesheets also allowed failures the seed did not show: a closed alert at 0.6 opacity, and warn, ok and accent text on the notice and import bars.
+
+What changed: the tokens, so that all seven text colours pass on every tint any stylesheet uses; no text is faded with `opacity`; `::placeholder` uses the muted colour. The charts' fallback colours follow.
+
+Tests: suite "b8-web-layout-12, second round": every text token on every surface in both schemes, with the tints read from the stylesheets; the only faded elements are disabled buttons and two inputs hidden on purpose; the placeholder colour; the charts' fallbacks. Browser: the same crawl after the fix made 54,593 measurements, none below 4.5:1 (3:1 for large text). The canvas charts' labels are not text a crawl can read; they use the ink and muted tokens.
+
+### b8-web-layout-13 (low), incomplete: loads that failed looked empty
+
+Status: fixed.
+
+What was wrong:
+- An empty state on a failed load: Goals ("No goals"), Alerts, Recurring (both lists), a plan cell's transactions, a recurring item's charges, a connection's import log ("No imports yet."), the three CSV imports ("Create an account first", "Add a brokerage… first"), tables with only a header for sessions and members, "(removed)" and "(deleted category)" in rules whose lists had not loaded, and "Loading the valuation…" for good in Portfolio.
+- Errors nobody saw: the queries that fill selects or name rows (categories, accounts, securities, goals, payees, jobs, settings) on most pages; a sign-out that failed. A select whose list failed showed its first option ("All accounts", "none") although a value was set.
+- An account's investment page, and a performance detail, were replaced by the error when a background refetch failed, with what was typed.
+- "The app tries again on its own" was untrue after two retries, and for changes, which are never retried. A connection lost halfway through an answer, or an answer that is not JSON, surfaced as the browser's text. While the browser reported itself offline, queries waited without an error and saves hung on "Saving…".
+
+What changed: decision 136. `api()` names all of these (codes `network`, `gateway`, `unreadable`), with a message of its own for changes; `LoadErrors` and `CurrentOption` in `components/ui.tsx`, used on every page and panel that loads data; `networkMode: "always"`.
+
+Tests: suites "b8-web-layout-13, second round". Each of the 24 routes is rendered with every query it makes failed, with none answered, and with each query failed alone; the panels likewise; then the API client's failures. Browser: with the API down (502, and refused), every route shows an error, claims nothing and does not widen the page; before, /goals and /import claimed "No goals" and "Create an account first".
+
+### New: the "Can't reach Meridian" notice stays after the API is back
+
+Status: fixed.
+
+What was wrong: once its two retries had failed, no query was sent again until the window regained focus, so on a screen nobody touched the notice, the errors of pages that had not loaded and the full-screen "The API is unreachable" all stayed.
+
+What changed: `watchRecovery` (decision 136). The full-screen message no longer changes to "Loading…" during each new attempt.
+
+Tests: suite "b8-web-layout, second round: the app recovers on its own once the API answers", on a simulated clock: recovery without a touch and no polling afterwards; a change is not repeated; one request that keeps getting 504 is asked at a bounded rate; the API's own answers are not repeated; nothing is sent while the window is hidden. Browser, both widths:
+
+| After the API is back | Before | After |
+|---|---|---|
+| The notice, after a 20 s outage | still there after 60 s | gone after 2.9 s |
+| A page that had failed to load | still an error after 40 s | loaded after 8.0 to 8.2 s |
+| The full-screen message | still there after 40 s | the plan on screen after 0.8 s |
+
+No request was sent in the 20 s after recovery.

@@ -38,7 +38,7 @@ export function previewQueryOptions<TBody extends { csvText: string }, TResponse
   const keyBody = body === null ? null : { ...body, csvText: body.csvText.length };
   return queryOptions({
     queryKey: [...PREVIEW_KEY, path, fileKey, keyBody] as const,
-    queryFn: () => api<TResponse>(path, { method: "POST", body }),
+    queryFn: () => api<TResponse>(path, { method: "POST", body, read: true }),
     enabled: body !== null,
     staleTime: INVESTMENTS_STALE_MS,
     gcTime: 60_000,

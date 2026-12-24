@@ -87,7 +87,8 @@ export function SecuritiesPage() {
       .sort((a, b) => Number(b.needsReview) - Number(a.needsReview) || Number(b.held) - Number(a.held) || (a.ticker ?? a.name).localeCompare(b.ticker ?? b.name));
   }, [all, chip, q, showArchived]);
   const reviewCount = all.filter((s) => s.needsReview && !s.archived).length;
-  const noExactMatch = q.trim() !== "" && !all.some((s) => (s.ticker ?? "").toUpperCase() === q.trim().toUpperCase());
+  // Only a loaded list can lack the ticker (audit b8-web-layout-13).
+  const noExactMatch = securities.data !== undefined && q.trim() !== "" && !all.some((s) => (s.ticker ?? "").toUpperCase() === q.trim().toUpperCase());
 
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateSecurityBody }) => api<SecurityView>(`/investments/securities/${id}`, { method: "PATCH", body }),
@@ -160,7 +161,7 @@ export function SecuritiesPage() {
           </button>
         </p>
       )}
-      {securities.isLoading && <p className="muted">Loading…</p>}
+      {securities.isPending && <p className="muted">Loading…</p>}
       {securities.data && all.length === 0 && (
         <Card>
           <Empty>

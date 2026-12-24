@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import type { CategoryView, PayeeList, PayeeView } from "@meridian/shared";
 import { api, query } from "../lib/api.js";
 import { useDebounced } from "../lib/useDebounced.js";
-import { Card, Empty, ErrorText } from "../components/ui.js";
+import { Card, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import "./PayeesPage.css";
 
@@ -99,7 +99,7 @@ export function PayeesPage() {
         <input type="search" placeholder="Search payees" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search payees" maxLength={100} />
       </div>
       {notice && <p className="notice">{notice}</p>}
-      <ErrorText error={payees.error} />
+      <LoadErrors of={[payees, categories]} />
       <ErrorText error={patch.error} />
       <Card>
         <p className="muted">
@@ -161,6 +161,7 @@ export function PayeesPage() {
                             {c.name}
                           </option>
                         ))}
+                        <CurrentOption value={p.defaultCategoryId ?? ""} options={categories.data ?? []} label={categories.data ? "(deleted category)" : "(a category)"} />
                       </select>
                     </td>
                     <td className="nowrap">

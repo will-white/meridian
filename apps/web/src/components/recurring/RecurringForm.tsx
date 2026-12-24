@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Cadence, type AccountView, type Bucket, type CategoryView, type PayeeView, type RecurringView } from "@meridian/shared";
-import { ErrorText } from "../ui.js";
+import { CurrentOption, ErrorText } from "../ui.js";
 import { CADENCE_LABELS, MONTH_NAMES, categoryPlanHint, expectedLabel, scheduleSummary } from "./recurringFormat.js";
 import { createBodyFromForm, emptyForm, formFromItem, type CreateBody, type RecurringFormState, type UpdateBody, updateBodyFromForm } from "./recurringForm.js";
 
@@ -102,6 +102,7 @@ export function RecurringForm(props: Props) {
                 </optgroup>
               );
             })}
+            <CurrentOption value={form.categoryId} options={visibleCategories} label={item?.categoryId === form.categoryId && item.categoryName ? item.categoryName : "(current category)"} />
           </select>
           {chosenCategory && <span className="muted small">{categoryPlanHint(chosenCategory.bucket)}</span>}
         </label>
@@ -114,6 +115,7 @@ export function RecurringForm(props: Props) {
                 {a.name}
               </option>
             ))}
+            <CurrentOption value={form.accountId} options={visibleAccounts} label={item?.accountId === form.accountId && item.accountName ? item.accountName : "(current account)"} />
           </select>
         </label>
         <label>
@@ -127,6 +129,7 @@ export function RecurringForm(props: Props) {
                   {a.name}
                 </option>
               ))}
+            <CurrentOption value={form.transferAccountId} options={visibleAccounts} label="(current account)" />
           </select>
         </label>
       </div>

@@ -136,7 +136,7 @@ export function PortfolioPage() {
         </div>
       </div>
       <ErrorText error={portfolio.error} />
-      {!p && portfolio.isLoading && <p className="muted">Loading…</p>}
+      {!p && portfolio.isPending && <p className="muted">Loading…</p>}
       {p && p.accounts.length === 0 && (
         <Card>
           <Empty>
@@ -149,7 +149,7 @@ export function PortfolioPage() {
         <Card>
           <Empty>No values yet: SimpleFIN balances arrive with the next sync, prices after market close; or import positions.</Empty>
           {/* The valuation summary is not requested without an as-of date: the expanded rows explain instead of waiting for it. */}
-          <AccountsTable portfolio={p} accounts={p.accounts} valuations={valuationByAccount} valuationsRequested={false} expanded={expanded} onExpand={setExpanded} why={why} onWhy={setWhy} today={today} />
+          <AccountsTable portfolio={p} accounts={p.accounts} valuations={valuationByAccount} valuationsRequested={false} valuationsFailed={false} expanded={expanded} onExpand={setExpanded} why={why} onWhy={setWhy} today={today} />
         </Card>
       )}
       {p && p.asOf !== null && (
@@ -225,12 +225,12 @@ export function PortfolioPage() {
                 </p>
               </>
             )}
-            {!s && series.isLoading && <p className="muted">Loading the series…</p>}
+            {!s && series.isPending && <p className="muted">Loading the series…</p>}
           </Card>
 
           <Card title="Accounts" actions={<span className="muted small">{fidelitySummary(p.fidelityCounts)}</span>}>
             <ErrorText error={summary.error} />
-            <AccountsTable portfolio={p} accounts={p.accounts} valuations={valuationByAccount} valuationsRequested={true} expanded={expanded} onExpand={setExpanded} why={why} onWhy={setWhy} today={today} />
+            <AccountsTable portfolio={p} accounts={p.accounts} valuations={valuationByAccount} valuationsRequested={true} valuationsFailed={summary.data === undefined && summary.isError} expanded={expanded} onExpand={setExpanded} why={why} onWhy={setWhy} today={today} />
           </Card>
         </>
       )}
@@ -252,6 +252,7 @@ function AccountsTable({
   accounts,
   valuations,
   valuationsRequested,
+  valuationsFailed,
   expanded,
   onExpand,
   why,
@@ -263,6 +264,8 @@ function AccountsTable({
   valuations: Map<string, AccountValuationView>;
   /** False in the "No values yet" state, where GET /valuation/summary is never sent: an expanded row explains instead of loading. */
   valuationsRequested: boolean;
+  /** The summary could not be loaded (its error is above the table): an expanded row is not still loading. */
+  valuationsFailed: boolean;
   expanded: string | null;
   onExpand: (id: string | null) => void;
   /** The account whose "why?" panel is open. */
@@ -361,7 +364,7 @@ function AccountsTable({
                 </tr>
                 {open && (
                   <tr className="inv-detail">
-                    <td colSpan={8}>{v ? <AccountDetail v={v} /> : valuationsRequested ? <span className="muted">Loading the valuation…</span> : <NoValueYet account={a} />}</td>
+                    <td colSpan={8}>{v ? <AccountDetail v={v} /> : valuationsRequested ? <span className="muted">{valuationsFailed ? "The valuation could not be loaded." : "Loading the valuation…"}</span> : <NoValueYet account={a} />}</td>
                   </tr>
                 )}
                 {whyOpen && canWhy && (

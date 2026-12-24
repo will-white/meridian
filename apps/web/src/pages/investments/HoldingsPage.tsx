@@ -25,7 +25,7 @@ import {
   signedMoney,
   splitLabel,
 } from "../../lib/investments.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, Empty, LoadErrors } from "../../components/ui.js";
 import { AccountWarnings } from "../../components/investments/AccountWarnings.js";
 import { FidelityBadge } from "../../components/investments/FidelityBadge.js";
 import { LotsDrawer } from "../../components/investments/LotsDrawer.js";
@@ -108,9 +108,8 @@ export function HoldingsPage() {
           <AsOfPicker value={asOf} today={today} />
         </div>
       </div>
-      <ErrorText error={holdings.error} />
-      <ErrorText error={accounts.error} />
-      {!h && holdings.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[holdings, accounts]} />
+      {!h && holdings.isPending && <p className="muted">Loading…</p>}
       {h && noAccounts && (
         <Card>
           <Empty>

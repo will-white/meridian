@@ -16,7 +16,7 @@ import { useIsViewer } from "../components/investments/queries.js";
 import { RowActions } from "../components/transactions/RowActions.js";
 import { RulePrompt } from "../components/transactions/RulePrompt.js";
 import { SplitEditor } from "../components/transactions/SplitEditor.js";
-import { Badge, Empty, ErrorText } from "../components/ui.js";
+import { Badge, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import "./TransactionsPage.css";
 
 type Transfers = "include" | "exclude" | "only";
@@ -198,6 +198,7 @@ export function TransactionsPage() {
               {a.name}
             </option>
           ))}
+          <CurrentOption value={f.accountId} options={accounts.data ?? []} label="(selected account)" />
         </select>
         <select value={f.categoryId} onChange={(e) => setFilter({ categoryId: e.target.value, uncategorized: false })} aria-label="Category">
           <option value="">All categories</option>
@@ -208,6 +209,7 @@ export function TransactionsPage() {
                 {c.name}
               </option>
             ))}
+          <CurrentOption value={f.categoryId} options={categories.data ?? []} label="(selected category)" />
         </select>
         <select value={f.transfers} onChange={(e) => setFilter({ transfers: e.target.value as Transfers })} aria-label="Transfers">
           <option value="include">With transfers</option>
@@ -257,7 +259,7 @@ export function TransactionsPage() {
           )}
         </div>
       )}
-      <ErrorText error={txns.error} />
+      <LoadErrors of={[txns, accounts, categories, goals, recurring]} />
       <ErrorText error={update.error} />
       <ErrorText error={recategorize.error} />
       {txns.isPending && <p className="muted">Loading transactions…</p>}
@@ -385,6 +387,7 @@ export function TransactionsPage() {
                               {c.name}
                             </option>
                           ))}
+                        <CurrentOption value={t.categoryId ?? ""} options={categories.data ?? []} label={t.categoryName ?? "(its category)"} />
                       </select>
                       <button className="link small" onClick={() => setSplitting(splitting === t.id ? null : t.id)} title="Split this transaction across categories">
                         split

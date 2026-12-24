@@ -58,8 +58,8 @@ export interface ChartTheme {
   dark: boolean;
 }
 
-const FALLBACK_LIGHT: ChartTheme = { ink: "#0f172a", muted: "#556274", line: "#e2e8f0", accent: "#0369a1", bad: "#b91c1c", warn: "#b45309", panel: "#ffffff", dark: false };
-const FALLBACK_DARK: ChartTheme = { ink: "#e2e8f0", muted: "#94a3b8", line: "#1e293b", accent: "#38bdf8", bad: "#f87171", warn: "#fbbf24", panel: "#111a2e", dark: true };
+const FALLBACK_LIGHT: ChartTheme = { ink: "#0f172a", muted: "#475569", line: "#e2e8f0", accent: "#075985", bad: "#a31616", warn: "#92400e", panel: "#ffffff", dark: false };
+const FALLBACK_DARK: ChartTheme = { ink: "#e2e8f0", muted: "#a3b1c6", line: "#1e293b", accent: "#38bdf8", bad: "#fb8a8a", warn: "#fbbf24", panel: "#111a2e", dark: true };
 
 /** Read the app's colour tokens off `:root` so canvas text and grids match the stylesheet in both schemes. */
 export function readChartTheme(): ChartTheme {

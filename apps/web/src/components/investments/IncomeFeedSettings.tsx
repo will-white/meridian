@@ -55,7 +55,7 @@ export function IncomeFeedSettings({ feed }: { feed: IncomeView["feed"] }) {
       <div className="row wrap inc-feed-category">
         <label>
           Income category
-          <select value={feed.categoryId ?? ""} disabled={setCategory.isPending || categories.isLoading} onChange={(e) => setCategory.mutate(e.target.value === "" ? null : e.target.value)} aria-label="Investment income category">
+          <select value={feed.categoryId ?? ""} disabled={setCategory.isPending || categories.data === undefined} onChange={(e) => setCategory.mutate(e.target.value === "" ? null : e.target.value)} aria-label="Investment income category">
             <option value="">— none (feeds off) —</option>
             {incomeCategories.map((c) => (
               <option key={c.id} value={c.id}>

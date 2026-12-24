@@ -1,5 +1,6 @@
 import type { AssetClass, SecurityType, SecurityView } from "@meridian/shared";
 import { ASSET_CLASSES, assetClassLabel } from "../../lib/investments.js";
+import { CurrentOption } from "../ui.js";
 import { SECURITY_TYPES, securityLabel, securityTypeLabel } from "../../lib/investmentForms.js";
 
 export interface NewSecurityDraft {
@@ -54,6 +55,7 @@ export function SecurityPicker({
             {securityLabel(s)}
           </option>
         ))}
+        {securityId !== null && <CurrentOption value={securityId} options={options} label="(selected security)" />}
         {allowCreate && <option value={NEW}>— new security… —</option>}
       </select>
       {create && (

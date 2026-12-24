@@ -276,7 +276,7 @@ export function PlanPage() {
           onDismiss={() => setRulePrompt(null)}
         />
       )}
-      {plan.isLoading && <p className="muted">Loading the plan…</p>}
+      {plan.isPending && <p className="muted">Loading the plan…</p>}
       {plan.data && plan.data.rows.length === 0 && <Empty>No categories yet. Create a few below, then plan your first month.</Empty>}
       {plan.data && plan.data.rows.length > 0 && (
         <PlanGrid

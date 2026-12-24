@@ -119,7 +119,7 @@ export function ConnectionsPage() {
         <ErrorText error={remove.error} />
         {/* Audit a8-ledger-ui-06: a list that did not load is an error, never "no connections". */}
         <ErrorText error={connections.error} />
-        {connections.isLoading && <p className="muted">Loading…</p>}
+        {connections.isPending && <p className="muted">Loading…</p>}
         {connections.data !== undefined && simplefin.length === 0 && <Empty>No SimpleFIN connections yet.</Empty>}
         <ul className="list">
           {simplefin.map((c) => (
@@ -304,40 +304,44 @@ function HoldingsLine({ connection }: { connection: ConnectionView }) {
   );
 }
 
-function ImportLogs({ connectionId }: { connectionId: string }) {
+export function ImportLogs({ connectionId }: { connectionId: string }) {
   const logs = useQuery({ queryKey: ["imports", connectionId], queryFn: () => api<ImportLogView[]>(`/connections/${connectionId}/imports`) });
-  if (logs.isLoading) return <p className="muted small">Loading log…</p>;
-  if (!logs.data?.length) return <p className="muted small">No imports yet.</p>;
+  // A log that did not load is an error, never "no imports" (audit b8-web-layout-13).
+  if (logs.data === undefined) return logs.error ? <ErrorText error={logs.error} /> : <p className="muted small">Loading log…</p>;
+  if (logs.data.length === 0) return <p className="muted small">No imports yet.</p>;
   return (
-    <table className="table small">
-      <thead>
-        <tr>
-          <th>Started</th>
-          <th>Kind</th>
-          <th>Status</th>
-          <th>Result</th>
-        </tr>
-      </thead>
-      <tbody>
-        {logs.data.map((l) => (
-          <tr key={l.id}>
-            <td>{new Date(l.startedAt).toLocaleString()}</td>
-            <td>{l.kind}</td>
-            <td>
-              <Badge tone={l.status === "ok" ? "ok" : l.status === "error" ? "bad" : "info"}>{l.status}</Badge>
-            </td>
-            <td>
-              {l.stats
-                ? Object.entries(l.stats)
-                    .filter(([, v]) => v !== 0)
-                    .map(([k, v]) => `${k} ${v}`)
-                    .join(" · ")
-                : l.message}
-              {l.errors.length > 0 && <span className="error"> · {l.errors.length} error(s)</span>}
-            </td>
+    <>
+      <ErrorText error={logs.error} />
+      <table className="table small">
+        <thead>
+          <tr>
+            <th>Started</th>
+            <th>Kind</th>
+            <th>Status</th>
+            <th>Result</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {logs.data.map((l) => (
+            <tr key={l.id}>
+              <td>{new Date(l.startedAt).toLocaleString()}</td>
+              <td>{l.kind}</td>
+              <td>
+                <Badge tone={l.status === "ok" ? "ok" : l.status === "error" ? "bad" : "info"}>{l.status}</Badge>
+              </td>
+              <td>
+                {l.stats
+                  ? Object.entries(l.stats)
+                      .filter(([, v]) => v !== 0)
+                      .map(([k, v]) => `${k} ${v}`)
+                      .join(" · ")
+                  : l.message}
+                {l.errors.length > 0 && <span className="error"> · {l.errors.length} error(s)</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

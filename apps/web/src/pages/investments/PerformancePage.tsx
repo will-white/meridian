@@ -8,7 +8,7 @@ import { money, shortDate } from "../../lib/format.js";
 import { localToday } from "../../lib/plan.js";
 import { asOfFromParams, changeTone, formatRate, periodFromParams, periodQuery, signedMoney } from "../../lib/investments.js";
 import { benchmarkFromParams, benchmarkNote, detailRequestBody, excessText, growthEndText, mwrCell, mwrShownRate, twrCell } from "../../lib/performanceView.js";
-import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
+import { Badge, Card, CurrentOption, Empty, LoadErrors } from "../../components/ui.js";
 import { useChartTheme } from "../../components/charts/EChart.js";
 import { seriesColor } from "../../components/charts/chartOptions.js";
 import { AccountWarnings } from "../../components/investments/AccountWarnings.js";
@@ -144,6 +144,7 @@ export function PerformancePage() {
                   {a.name}
                 </option>
               ))}
+              <CurrentOption value={accountId} options={investmentAccounts} label="(selected account)" />
             </select>
           </label>
           <label className="inline perf-filter">
@@ -156,12 +157,13 @@ export function PerformancePage() {
                   {o.label}
                 </option>
               ))}
+              {benchmarkParam && <CurrentOption value={benchmarkParam} options={benchmarkOptions} label="(selected security)" />}
             </select>
           </label>
         </div>
       </div>
-      <ErrorText error={performance.error} />
-      {!v && performance.isLoading && <p className="muted">Loading…</p>}
+      <LoadErrors of={[performance, accounts, held]} />
+      {!v && performance.isPending && <p className="muted">Loading…</p>}
       {v && v.accounts.length === 0 && (
         <Card>
           <Empty>

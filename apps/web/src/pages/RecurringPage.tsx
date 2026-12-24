@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router";
 import { DetectResponse, type AccountView, type CategoryView, type JobView, type PayeeList, type RecurringList, type RecurringStatus, type RecurringView } from "@meridian/shared";
 import { api, query } from "../lib/api.js";
 import { money, shortDate } from "../lib/format.js";
-import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
+import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { ChargesPanel } from "../components/recurring/ChargesPanel.js";
 import { RecurringForm } from "../components/recurring/RecurringForm.js";
 import { SuggestionCard, type Panel } from "../components/recurring/SuggestionCard.js";
@@ -150,7 +150,7 @@ export function RecurringPage() {
           </button>
         </div>
       </div>
-      <ErrorText error={detect.error} />
+      <LoadErrors of={[detect, jobs]} />
       <ErrorText error={mutations.remove.error} />
       {open === null && <ErrorText error={mutations.update.error} />}
       {scanNotice && (
@@ -165,6 +165,7 @@ export function RecurringPage() {
       {adding && (
         <Card title="Add a recurring item">
           <p className="muted small">For bills the detector cannot see yet (a yearly renewal, a new lease). The item starts active and links its charges as they post.</p>
+          <ErrorText error={payees.error} />
           <RecurringForm
             mode="create"
             initial={addInitial}
@@ -181,8 +182,9 @@ export function RecurringPage() {
 
       <Card title={`Suggested${suggested.length > 0 ? ` (${suggested.length})` : ""}`} actions={<span className="muted small">detected from your charges; confirm to plan them</span>}>
         <ErrorText error={suggestions.error} />
-        {suggestions.isLoading && <p className="muted">Loading…</p>}
-        {!suggestions.isLoading && suggested.length === 0 && <Empty>Nothing to review. New series show up here after a sync or a scan.</Empty>}
+        {suggestions.isPending && <p className="muted">Loading…</p>}
+        {/* Only a loaded list can be empty (audit b8-web-layout-13). */}
+        {suggestions.data !== undefined && suggested.length === 0 && <Empty>Nothing to review. New series show up here after a sync or a scan.</Empty>}
         {suggested.length > 0 && (
           <ul className="rec-suggestions">
             {suggested.map((item) => (
@@ -224,9 +226,9 @@ export function RecurringPage() {
           <span className="muted small rec-totals">{recurringTotalsLabel(items.length, totals, direction)}</span>
         )}
       </div>
-      <ErrorText error={list.error} />
-      {list.isLoading && <p className="muted">Loading…</p>}
-      {!list.isLoading && items.length === 0 && (
+      <LoadErrors of={[list, categories, accounts, focusLookup]} />
+      {list.isPending && <p className="muted">Loading…</p>}
+      {list.data !== undefined && items.length === 0 && (
         <Empty>
           {tab === "active" && "No active recurring items. Confirm a suggestion above or add one by hand."}
           {tab === "paused" && "Nothing is paused."}
