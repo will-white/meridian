@@ -35,7 +35,7 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 3. **Trust the certificate and install the app** on each phone and computer (README, "Install the app"). Neither this nor the Tailscale certificate was tried on a real device.
 4. **Connect SimpleFIN** and check three months of real transactions for duplicates and transfer pairing (the Phase 1 gate).
 5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades. Read the preview before importing. Schwab's positions layout was built from a constructed sample.
-6. **For each brokerage, import the trade history before its first statement or feed balance if you can,** with the deposits. See [Open](#open). Then compare the account with its statement on a chosen date, on Investments > Reconcile (the Phase 3 gate).
+6. **For each brokerage, import the trade history with its deposits,** before or after connecting it. Then compare the account with its statement on a chosen date, on Investments > Reconcile (the Phase 3 gate).
 7. **Prices:** decide whether to use Tiingo (`PRICE_PROVIDER`, a free key). Without it, values come from statements, trades and prices you type.
 8. **Budget one full month** here beside the current app (the Phase 2 gate).
 9. **Retirement figures:** confirm those that `docs/phase-4-gate.md` and `docs/phase-5-gate.md` list under "Figures you must confirm", first whether Roth conversions count toward Colorado's subtraction. Answer the questions in the Phase 5 document if a default does not suit you.
