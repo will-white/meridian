@@ -384,14 +384,19 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     const empty = path.join(newDir("empty"), "empty.sql.gz.enc");
     expect(encrypt("", empty).status).toBe(0);
 
-    for (const [label, backup, extra] of [
-      ["wrong passphrase", file, { BACKUP_PASSPHRASE: "wrong passphrase" }],
-      ["cut short", cut, {}],
-      ["empty dump", empty, {}],
+    const other = path.join(newDir("other"), "other.sql.gz.enc");
+    writeFileSync(other, "-- a dump that was never encrypted\n");
+    // Each says what the owner has to do: another passphrase, or another file.
+    for (const [label, backup, extra, says] of [
+      ["wrong passphrase", file, { BACKUP_PASSPHRASE: "wrong passphrase" }, "wrong BACKUP_PASSPHRASE, not the one it was made with"],
+      ["cut short", cut, {}, "the passphrase is right, but the file is damaged or cut short"],
+      ["empty dump", empty, {}, "is not a complete dump (no end marker)"],
+      ["another file", other, {}, "it is not a backup made by backup.sh"],
     ] as const) {
       const result = run(RESTORE, ["--yes", backup], baseEnv(newDir("r"), { POSTGRES_DB: live, ...extra }));
       expect(result.status, label).toBe(1);
       expect(result.stderr, label).toContain("nothing was changed");
+      expect(result.stderr, label).toContain(says);
       expect(result.stdout, label).not.toContain("Restore complete");
       expect(await userCount(live), label).toBe(1);
     }

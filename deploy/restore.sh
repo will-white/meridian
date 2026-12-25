@@ -161,15 +161,19 @@ work=$(mktemp -d) || die "cannot create a temporary directory"
 trap 'rm -rf "$work"' EXIT
 
 decrypt_stream() {
-  { openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" || echo "decrypt exited $? (wrong BACKUP_PASSPHRASE, or a damaged file)" >> "$work/errors"; } \
-    | { gzip -dc || echo "gunzip exited $? (the file is damaged or cut short)" >> "$work/errors"; }
+  { openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" || echo "decrypt exited $?" >> "$work/errors"; } \
+    | { gzip -dc || echo "gunzip exited $?" >> "$work/errors"; }
 }
-problems() { tr '\n' ' ' < "$work/errors"; }
+problems() { tr '\n' ' ' < "$work/errors" | sed -e 's/ $//'; }
 
-# 1. Read the whole backup before touching anything.
+# 1. Read the whole backup before touching anything. The first two bytes tell a wrong passphrase
+# from a damaged file: only the right one turns them into gzip's mark.
+[ "$(head -c 8 "$file" 2>/dev/null)" = "Salted__" ] || die "$file does not read back: it is not a backup made by backup.sh, or was damaged on the way here - nothing was changed"
+[ "$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" 2>/dev/null | head -c 2)" = "$(printf '\037\213')" ] \
+  || die "$file does not read back: wrong BACKUP_PASSPHRASE, not the one it was made with (or, less likely, the file is damaged at its start) - nothing was changed"
 : > "$work/errors"
 end=$(decrypt_stream | tail -n 20)
-[ -z "$(problems)" ] || die "$file does not read back: $(problems)- nothing was changed"
+[ -z "$(problems)" ] || die "$file does not read back: the passphrase is right, but the file is damaged or cut short; use another copy or an earlier backup ($(problems)) - nothing was changed"
 printf '%s\n' "$end" | grep -qx -- '-- PostgreSQL database dump complete' || die "$file is not a complete dump (no end marker) - nothing was changed"
 psql_admin -Atc "select 1" > /dev/null || die "cannot reach Postgres at $PGHOST:$PGPORT as $POSTGRES_USER - nothing was changed"
 
@@ -215,7 +219,7 @@ if [ -n "$(problems)" ]; then
   if [ -n "$refused" ] && grep -q '^psql exited' "$work/errors"; then
     die "the restore did not complete: Postgres stopped it with \"$refused\" (the backup file itself reads back to its end) - the new database was dropped and nothing else was changed"
   fi
-  die "the restore did not complete: $(problems)- the new database was dropped and nothing else was changed"
+  die "the restore did not complete: $(problems) - the new database was dropped and nothing else was changed"
 fi
 contents=$(psql -X -Atq -F ' ' -d "$staging" -c "select
   (select count(*) from drizzle.__drizzle_migrations),

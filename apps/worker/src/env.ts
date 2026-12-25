@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { availableParallelism, hostname } from "node:os";
+import { availableParallelism, cpus, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { defaultThreads, MAX_THREADS } from "@meridian/retirement/node";
 import { parsePriceProviderId, placeholderSecretProblem, secretsKeyProblem, type PriceProviderId } from "@meridian/shared";
@@ -174,8 +174,7 @@ export interface RetirementConfig {
 
 /**
  * The processors a container's CPU limit (compose `cpus`, `docker run --cpus`) allows, or null
- * without one. Node does not count it: `availableParallelism()` was 4 under `--cpus=1` on a
- * 4-processor machine (measured with 22.23.4). Read where cgroup v2, then v1, shows it inside a container.
+ * without one. Read where cgroup v2, then v1, shows it inside a container.
  */
 export function containerCpuLimit(root = "/sys/fs/cgroup"): number | null {
   const read = (file: string): string => {
@@ -193,6 +192,17 @@ export function containerCpuLimit(root = "/sys/fs/cgroup"): number | null {
 }
 
 /**
+ * The processors the simulations may count on, whatever a container's limit. `availableParallelism()`
+ * leaves the limit out on cgroup v1 (4 under `--cpus=1` on 4 processors) and rounds it down on v2
+ * (1 under `--cpus=1.5`; both measured with 22.23.4), where taking one off it for the other services
+ * and then applying the limit would count it twice: one thread instead of two. So with a limit the machine's own
+ * processors count, and the limit is applied once, by `readRetirementThreads`.
+ */
+export function machineParallelism(cpuLimit: number | null, os: { available: () => number; processors: () => number } = { available: availableParallelism, processors: () => cpus().length }): number {
+  return cpuLimit === null ? os.available() : Math.max(os.available(), os.processors());
+}
+
+/**
  * `RETIREMENT_THREADS` (§3.10): unset, empty or `auto` → the engine's `defaultThreads`
  * (`min(8, max(1, parallelism − 1))`), and no more than a container's CPU limit rounded up; a whole
  * number 1 to 64 as given; `inline` → 0. Anything else falls back to `auto`, with a warning for the
@@ -205,7 +215,7 @@ export function readRetirementThreads(
   cpuLimit: number | null = parallelism === undefined ? containerCpuLimit() : null,
 ): { threads: number; warning: string | null } {
   const raw = env["RETIREMENT_THREADS"]?.trim().toLowerCase() ?? "";
-  const auto = Math.min(defaultThreads(parallelism ?? availableParallelism()), cpuLimit === null ? MAX_THREADS : Math.max(1, Math.ceil(cpuLimit)));
+  const auto = Math.min(defaultThreads(parallelism ?? machineParallelism(cpuLimit)), cpuLimit === null ? MAX_THREADS : Math.max(1, Math.ceil(cpuLimit)));
   if (raw === "" || raw === "auto") return { threads: auto, warning: null };
   if (raw === "inline") return { threads: 0, warning: null };
   if (/^\d+$/.test(raw)) {
@@ -295,7 +305,7 @@ export interface WorkerConfig {
    * `PRICE_PROVIDER=none` with the `PRICE_DEFAULTS` (see `priceConfigOf`).
    */
   prices?: Partial<PriceConfig>;
-  /** `WORKER_HEARTBEAT_FILE`: touched after every pass over the queue, for the container's healthcheck (unset: none). */
+  /** `WORKER_HEARTBEAT_FILE`: written after every pass over the queue, with the time of the lane silent longest, for the container's healthcheck (unset: none). */
   heartbeatFile?: string;
   /**
    * Simulations and studies (`RETIREMENT_THREADS`, `RETIREMENT_RUN_MAX_MS`, `RETIREMENT_STUDY_MAX_MS`,
