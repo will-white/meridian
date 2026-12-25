@@ -1,0 +1,82 @@
+# The checks of every pull request and of main. They need no repository secret: the stack job
+# makes its own throwaway settings. The long Phase 5 gate is in long-gate.yml.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request stops the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Types, lint, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm build
+
+  test:
+    name: Tests, ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shared and web
+            run: |
+              pnpm --filter @meridian/shared test
+              pnpm --filter @meridian/web test
+          - name: retirement
+            run: |
+              pnpm --filter @meridian/retirement reference:check
+              pnpm --filter @meridian/retirement test
+          - name: db 1/2
+            run: pnpm --filter @meridian/db exec vitest run --shard=1/2
+          - name: db 2/2
+            run: pnpm --filter @meridian/db exec vitest run --shard=2/2
+          - name: worker
+            run: pnpm --filter @meridian/worker test
+          - name: api 1/3
+            run: pnpm --filter @meridian/api exec vitest run --exclude 'src/deploy*.test.ts' --shard=1/3
+          - name: api 2/3
+            run: pnpm --filter @meridian/api exec vitest run --exclude 'src/deploy*.test.ts' --shard=2/3
+          - name: api 3/3
+            run: pnpm --filter @meridian/api exec vitest run --exclude 'src/deploy*.test.ts' --shard=3/3
+          - name: deploy scripts
+            # These suites skip themselves where a tool is missing; here that is a failure.
+            run: |
+              pg_dump --version && psql --version && openssl version && gzip --version && docker compose version
+              pnpm --filter @meridian/api exec vitest run src/deployConfig.test.ts src/deployStack.test.ts src/deployScripts.test.ts
+    services:
+      db:
+        # The release the stack runs (deploy/services.yml).
+        image: postgres:16.15-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: meridian_test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/meridian_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ${{ matrix.run }}
