@@ -295,7 +295,7 @@ export interface WorkerConfig {
    * `PRICE_PROVIDER=none` with the `PRICE_DEFAULTS` (see `priceConfigOf`).
    */
   prices?: Partial<PriceConfig>;
-  /** `WORKER_HEARTBEAT_FILE`: touched after every pass over the queue, for the container's healthcheck (unset: none). */
+  /** `WORKER_HEARTBEAT_FILE`: written after every pass over the queue, with the time of the lane silent longest, for the container's healthcheck (unset: none). */
   heartbeatFile?: string;
   /**
    * Simulations and studies (`RETIREMENT_THREADS`, `RETIREMENT_RUN_MAX_MS`, `RETIREMENT_STUDY_MAX_MS`,
