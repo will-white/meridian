@@ -583,6 +583,27 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(status).not.toMatch(/damaged|PASSPHRASE|gunzip|decrypt/);
   });
 
+  it("a backup whose dump carries Postgres 16.16's column marks restores on any 16.x, and no row is taken for one", async () => {
+    const { file } = goodBackup();
+    const mark = "ALTER TABLE ONLY public.account ALTER COLUMN id SET (pg_attver=26835680);";
+    const plain = decrypt(file).stdout;
+    // On a server before 16.16 (the checks on GitHub run 16.15) the marks would stop the restore.
+    const root = newDir("marks");
+    const marked = path.join(root, "marked.sql.gz.enc");
+    encrypt(plain.replace(MARKER, () => `${mark}\nCREATE TABLE public.probe (t text);\nCOPY public.probe (t) FROM stdin;\n${mark}\n\\.\n${mark}\n${MARKER}`), marked);
+    const target = `${source.databaseName}_marks`;
+    const result = run(RESTORE, ["--target-db", target, marked], baseEnv(root));
+    expect(result.status, result.stderr).toBe(0);
+    const url = new URL(TEST_DATABASE_URL!);
+    url.pathname = `/${target}`;
+    const sql = postgres(url.toString(), { max: 1, onnotice: () => {} });
+    try {
+      expect((await sql<{ t: string }[]>`select t from probe`).map((r) => r.t)).toEqual([mark]);
+    } finally {
+      await sql.end();
+    }
+  });
+
   describe("the monthly restore check (Phase 6, I1)", () => {
     const DAY = 86_400;
     const epoch = (iso: string) => Date.parse(iso) / 1000;

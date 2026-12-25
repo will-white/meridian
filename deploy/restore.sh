@@ -164,6 +164,12 @@ decrypt_stream() {
   { openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" || echo "decrypt exited $?" >> "$work/errors"; } \
     | { gzip -dc || echo "gunzip exited $?" >> "$work/errors"; }
 }
+# Postgres 16.16 keeps a mark of its own on every column. A pg_dump older than its server writes it
+# out ("... SET (pg_attver=...)"), and a server older than 16.16 refuses it. It is bookkeeping, not
+# data: leave those lines out, but none of the rows between COPY and its "\.".
+portable() {
+  LC_ALL=C sed -e '/^COPY .* FROM stdin;$/,/^\\\.$/b' -e '/^ALTER TABLE ONLY [^ ]* ALTER COLUMN [^ ]* SET (pg_attver=[0-9]*);$/d'
+}
 problems() { tr '\n' ' ' < "$work/errors" | sed -e 's/ $//'; }
 
 # 1. Read the whole backup before touching anything. The first two bytes tell a wrong passphrase
@@ -209,7 +215,7 @@ db_exists "$staging" && die "the database \"$staging\" already exists - nothing 
 say "restoring $file into a new database \"$staging\" on $PGHOST"
 psql_admin -c "CREATE DATABASE \"$staging\"" || die "cannot create the database \"$staging\""
 : > "$work/errors"
-decrypt_stream | psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "$staging" > "$work/psql.out" 2>&1 || echo "psql exited $?" >> "$work/errors"
+decrypt_stream | portable | psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "$staging" > "$work/psql.out" 2>&1 || echo "psql exited $?" >> "$work/errors"
 if [ -n "$(problems)" ]; then
   tail -n 5 "$work/psql.out" >&2
   psql_admin -c "DROP DATABASE IF EXISTS \"$staging\"" > /dev/null 2>&1
