@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import type { Db, DbOrTx } from "../index.js";
 import { connection, importLog, job } from "../schema/index.js";
 import { lastErrorsKeepingSyncGaps } from "./syncGaps.js";
@@ -65,13 +65,26 @@ export async function hurryJob(tx: DbOrTx, id: string, payload: Record<string, u
   return row;
 }
 
-/** Atomically claim the next due job (FOR UPDATE SKIP LOCKED), or undefined when the queue is idle. */
-export async function claimNextJob(db: Db, workerId: string): Promise<JobRow | undefined> {
+/** The retirement planner's jobs: minutes of processor time, and no writes outside the planner's own tables. */
+export const SIMULATION_JOB_TYPES = ["retirement.simulate", "retirement.study"] as const satisfies readonly JobType[];
+
+/**
+ * The worker runs two jobs side by side over this one queue (docs/improvements.md, app lane): one
+ * of `SIMULATION_JOB_TYPES`, and one of anything else ("quick": syncs, prices, rules, detection).
+ * A new job type is quick unless it is listed above, so jobs that write the ledger share a lane.
+ */
+export type JobLane = "quick" | "simulation";
+export const JOB_LANES: readonly JobLane[] = ["quick", "simulation"];
+
+/** Atomically claim the next due job (FOR UPDATE SKIP LOCKED), of one lane when it is named, or undefined when none is due. */
+export async function claimNextJob(db: Db, workerId: string, lane?: JobLane): Promise<JobRow | undefined> {
+  const simulations = sql.join(SIMULATION_JOB_TYPES.map((t) => sql`${t}`), sql`, `);
+  const ofLane = lane === undefined ? sql`` : lane === "simulation" ? sql`and type in (${simulations})` : sql`and type not in (${simulations})`;
   const rows = await db.execute<JobRow>(sql`
     update "job" set status = 'running', locked_by = ${workerId}, started_at = now(), attempts = attempts + 1
     where id = (
       select id from "job"
-      where status = 'queued' and run_at <= now()
+      where status = 'queued' and run_at <= now() ${ofLane}
       order by run_at asc, created_at asc
       for update skip locked
       limit 1
@@ -144,13 +157,14 @@ export const STALE_JOB_MESSAGE = "The worker stopped before this job finished (i
  * stays single. A SimpleFIN job's open import log rows are closed as errors, and a sync's
  * connection records the attempt as a failed sync does, so the scheduler spaces the next one
  * from it (and, like one, keeps its sync.gap notices: audit a3-sync-core, second round).
+ * `held` are the jobs the calling worker is running at this moment: never stale, however long they take.
  */
-export async function requeueStaleJobs(db: Db, olderThanMinutes = 30): Promise<StaleJobsOutcome> {
+export async function requeueStaleJobs(db: Db, olderThanMinutes = 30, held: readonly string[] = []): Promise<StaleJobsOutcome> {
   const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
   const stale = await db
     .select()
     .from(job)
-    .where(and(eq(job.status, "running"), lt(job.startedAt, cutoff)));
+    .where(and(eq(job.status, "running"), lt(job.startedAt, cutoff), held.length > 0 ? notInArray(job.id, [...held]) : undefined));
   const outcome: StaleJobsOutcome = { requeued: 0, failed: 0 };
   for (const row of stale) {
     const spent = row.attempts >= row.maxAttempts;

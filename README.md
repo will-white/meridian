@@ -155,7 +155,7 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 | `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
 
-Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took 1.3 to 1.8 seconds on three threads in the containers on a 4-processor virtual machine. Before the engine was made faster, 100,000 paths took about 20 seconds on two threads and one study of each kind 17 to 98 seconds. A stored run is about 0.3 MB, or 1.2 MB for 100,000 paths. A study is stopped by `RETIREMENT_STUDY_MAX_MS`.
+A bank sync, a price fetch and the other quick jobs go on while a run or a study goes; runs and studies wait for each other. The default 10,000 paths took 1.3 to 1.8 seconds on three threads in the containers on a 4-processor virtual machine. Before the engine was made faster, 100,000 paths took about 20 seconds on two threads and one study of each kind 17 to 98 seconds. A stored run is about 0.3 MB, or 1.2 MB for 100,000 paths. A study is stopped by `RETIREMENT_STUDY_MAX_MS`.
 
 ## Install the app
 
