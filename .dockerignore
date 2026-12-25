@@ -1,0 +1,11 @@
+# What no image needs, so that `docker compose build` neither reads nor sends it: the settings,
+# the backups (their folder belongs to the backup container and other users cannot read it), and
+# what a development checkout holds.
+.git
+.env
+.env.*
+**/node_modules
+**/dist
+deploy/backups
+deploy/backup-config
+deploy/secrets
