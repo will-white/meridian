@@ -17,6 +17,7 @@ import {
   findSameTrades,
   finishTradesImport,
   importHoldingSnapshot,
+  journaled,
   importOfxBankRows,
   importTradesInTx,
   listImports,
@@ -37,6 +38,7 @@ import {
   resolveSecurity,
   security,
   transaction,
+  previewImportUndo,
   undoImport,
   unlistedSecurities,
   type AuditContext,
@@ -96,6 +98,7 @@ import {
   tradeSecurityKey,
   UndoImportBody,
   UndoImportResponse,
+  UndoPreviewResponse,
   UndoImportResult,
   UuidParams,
   type AccountType,
@@ -294,10 +297,23 @@ interface PositionsWritten {
 }
 
 /** The positions of a file as the account's set of one day (§3.7): securities resolved or created, sub-lots added up, implied prices rebuilt, the valuation queued. */
-async function commitPositions(
-  tx: DbOrTx,
-  o: { accountId: string; asOf: IsoDate; positions: readonly MappedPosition[]; choices: readonly RowChoice[]; importLogId: string; setBalance?: boolean | undefined; statementTotalCents?: bigint | undefined; today: IsoDate; ctx: AuditContext },
-): Promise<PositionsWritten> {
+function commitPositions(tx: DbOrTx, o: PositionsCommit): Promise<PositionsWritten> {
+  return journaled(tx, o.importLogId, () => writePositions(tx, o));
+}
+
+interface PositionsCommit {
+  accountId: string;
+  asOf: IsoDate;
+  positions: readonly MappedPosition[];
+  choices: readonly RowChoice[];
+  importLogId: string;
+  setBalance?: boolean | undefined;
+  statementTotalCents?: bigint | undefined;
+  today: IsoDate;
+  ctx: AuditContext;
+}
+
+async function writePositions(tx: DbOrTx, o: PositionsCommit): Promise<PositionsWritten> {
   const choices = choiceMap(o.choices);
   const created = new Set<string>();
   const aggregates = new Map<string, PositionAggregate>();
@@ -809,6 +825,9 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
     await enqueueJob(app.db, "recurring.detect", { reason: "ledger" }, { dedupe: true });
     return result;
   });
+
+  /** What that undo would take back and what it would leave. Nothing is changed. */
+  r.post("/import/:id/undo/preview", { schema: { params: UuidParams, response: { 200: UndoPreviewResponse } } }, (request) => previewImportUndo(app.db, request.params.id, auditContext(request)));
 
   /** Phase 6: the latest imports of files, whatever their kind, newest first. */
   r.get("/import/history", { schema: { response: { 200: z.array(ImportHistoryItem) } } }, async () => {

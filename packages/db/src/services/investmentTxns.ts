@@ -23,8 +23,9 @@ import type { Db, DbOrTx } from "../index.js";
 import { account, investmentTxn, security, transaction, transactionAlias } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { qtyFromDb, qtyToDb } from "./decimalDb.js";
-import { loadInvestmentAccount, rememberBefore, type InvestmentAccountRow } from "./holdings.js";
-import { DUPLICATE_MAX_DAYS, ingestTransactions, type IncomingTransaction } from "./ingest.js";
+import { loadInvestmentAccount, type InvestmentAccountRow } from "./holdings.js";
+import { journaled, noteIncomeRows } from "./importJournal.js";
+import { ingestTransactions, type IncomingTransaction } from "./ingest.js";
 import { unfeedReinvestedDividends } from "./investmentIncome.js";
 import { enqueueJob } from "./jobs.js";
 import { lockLedger } from "./ledgerLock.js";
@@ -536,7 +537,7 @@ function ownedTwinStillApplies(kind: OwnedLedgerTwinKind, shape: Pick<TxnShape, 
  * the twin's kind, else given the row's date and amount when they changed. Returns true when
  * the twin was deleted (the caller clears the link).
  */
-async function followOwnedTwin(tx: DbOrTx, twin: { id: string; kind: OwnedLedgerTwinKind }, next: { type: InvestmentTxnType; securityId: string | null; date: IsoDate; amountCents: bigint }, prev: { date: IsoDate; amountCents: bigint }): Promise<boolean> {
+export async function followOwnedTwin(tx: DbOrTx, twin: { id: string; kind: OwnedLedgerTwinKind }, next: { type: InvestmentTxnType; securityId: string | null; date: IsoDate; amountCents: bigint }, prev: { date: IsoDate; amountCents: bigint }): Promise<boolean> {
   if (!ownedTwinStillApplies(twin.kind, next)) {
     await deleteOwnedLedgerRow(tx, twin.id);
     return true;
@@ -658,7 +659,7 @@ async function incomeFeedOf(tx: DbOrTx, accountId: string): Promise<"off" | "lin
  * any account that already holds a matching row), else — for cash transfers in accounts
  * without a feed — create the derived ledger row and let it pair with the other side.
  */
-async function settleLedgerSide(tx: DbOrTx, row: TxnRow, acct: InvestmentAccountRow, memo: string | null): Promise<{ linked: number; ledgerCreated: number; transfersPaired: number }> {
+export async function settleLedgerSide(tx: DbOrTx, row: TxnRow, acct: InvestmentAccountRow, memo: string | null): Promise<{ linked: number; ledgerCreated: number; transfersPaired: number }> {
   if (!isLinkable(row)) return { linked: 0, ledgerCreated: 0, transfersPaired: 0 };
   const linked = await linkToLedger(tx, [{ id: row.id, accountId: row.accountId, date: row.date, amountCents: row.amountCents }]);
   if (linked > 0 || acct.simplefinFed || !isCashTransfer(row)) return { linked, ledgerCreated: 0, transfersPaired: 0 };
@@ -1167,54 +1168,6 @@ export function unlistedSecurities(trades: readonly MappedTrade[], stored: Reado
   return (t) => (t.securityUnlisted ? (stored.get(t.externalId)?.securityId ?? byKey.get(keyOf(t))) : undefined);
 }
 
-/** The columns a file's import may change, as an import log keeps them (bigints as text). */
-const TRADE_FIELDS = ["date", "sequence", "type", "securityId", "quantity", "price", "amountCents", "feeCents", "splitNum", "splitDen", "transferDirection", "rawDescription", "costBasisCents", "acquiredDate"] as const;
-type TradeFields = Record<(typeof TRADE_FIELDS)[number], string | number | null>;
-export interface UpdatedTradeRow {
-  id: string;
-  was: TradeFields;
-  left: TradeFields;
-}
-
-const tradeFields = (r: TxnRow): TradeFields => Object.fromEntries(TRADE_FIELDS.map((k) => [k, typeof r[k] === "bigint" ? r[k].toString() : r[k]])) as TradeFields;
-
-/**
- * Put back the investment rows an import changed, except one changed since (by hand or by a
- * later import). Its ledger row follows as after an edit. Lots picked by hand that the import
- * dropped are not brought back. The caller holds the ledger lock and rebuilds the lots.
- */
-export async function restoreTradeRows(tx: DbOrTx, rows: readonly UpdatedTradeRow[]): Promise<{ restored: number; accountIds: string[] }> {
-  const accounts = new Set<string>();
-  let restored = 0;
-  const transferDates: IsoDate[] = [];
-  for (const { id, was, left } of rows) {
-    const [row] = await tx.select().from(investmentTxn).where(eq(investmentTxn.id, id)).for("update");
-    if (!row || row.userEdited) continue;
-    const now = tradeFields(row);
-    if (TRADE_FIELDS.some((k) => now[k] !== left[k])) continue;
-    if (was.securityId !== null && (await tx.select({ id: security.id }).from(security).where(eq(security.id, String(was.securityId)))).length === 0) continue;
-    const cents = (v: string | number | null) => (v === null ? null : BigInt(v));
-    const set = { ...was, amountCents: cents(was.amountCents)!, feeCents: cents(was.feeCents)!, costBasisCents: cents(was.costBasisCents) } as Partial<TxnInsert> & Pick<TxnRow, "type" | "securityId" | "date" | "amountCents">;
-    if (row.transferGroupId && (["type", "securityId", "quantity", "transferDirection"] as const).some((k) => was[k] !== left[k])) {
-      const legs = await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, row.transferGroupId)).returning({ accountId: investmentTxn.accountId });
-      for (const l of legs) accounts.add(l.accountId);
-    }
-    if (set.securityId !== row.securityId) await writeLotPicks(tx, id, []);
-    const twin = row.ledgerTransactionId ? await ownedLedgerTwin(tx, row) : null;
-    if (twin && (await followOwnedTwin(tx, twin, set, row))) set.ledgerTransactionId = null;
-    const [back] = await tx.update(investmentTxn).set({ ...set, updatedAt: new Date() }).where(eq(investmentTxn.id, id)).returning();
-    if (back!.ledgerTransactionId === null) await settleLedgerSide(tx, back!, await loadInvestmentAccount(tx, row.accountId), null);
-    if (back!.type === "transfer" && back!.securityId !== null) transferDates.push(back!.date);
-    accounts.add(row.accountId);
-    restored++;
-  }
-  if (transferDates.length > 0) {
-    transferDates.sort();
-    for (const a of (await pairInvestmentTransfers(tx, { since: transferDates[0]!, until: transferDates[transferDates.length - 1]! })).touchedAccounts) accounts.add(a);
-  }
-  return { restored, accountIds: [...accounts] };
-}
-
 interface DesiredRow {
   trade: MappedTrade;
   values: TxnInsert;
@@ -1338,7 +1291,6 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
 
   // 2. Diff or insert.
   let fresh: DesiredRow[] = [];
-  const updatedRows = new Map<string, TxnRow>();
   const unpairedGroups = new Set<string>();
   let picksCleared = 0;
   for (const d of desired) {
@@ -1409,21 +1361,10 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     }
     patch.updatedAt = new Date();
     await tx.update(investmentTxn).set(patch).where(eq(investmentTxn.id, row.id));
-    updatedRows.set(row.id, row);
     result.updated++;
   }
   for (const groupId of unpairedGroups) {
     await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, groupId));
-  }
-
-  // What the updated rows were, and are now, is kept with the file, so an undo puts them back (Phase 6 review, OFX-1).
-  if (input.importLogId && updatedRows.size > 0) {
-    const updated: UpdatedTradeRow[] = [];
-    const changedIds = [...updatedRows.keys()];
-    for (let i = 0; i < changedIds.length; i += 500) {
-      for (const now of await tx.select().from(investmentTxn).where(inArray(investmentTxn.id, changedIds.slice(i, i + 500)))) updated.push({ id: now.id, was: tradeFields(updatedRows.get(now.id)!), left: tradeFields(now) });
-    }
-    await rememberBefore(tx, input.importLogId, { trades: updated });
   }
 
   // The same trade from another kind of file, or entered by hand, is not a second one.
@@ -1550,6 +1491,10 @@ export interface TradesWritten {
 
 /** What `importTrades` writes, inside the caller's transaction (an OFX statement commits its trades with its positions); `finishTradesImport` follows the commit. */
 export async function importTradesInTx(tx: DbOrTx, input: ImportTradesInput): Promise<TradesWritten> {
+  return journaled(tx, input.importLogId, () => writeTrades(tx, input));
+}
+
+async function writeTrades(tx: DbOrTx, input: ImportTradesInput): Promise<TradesWritten> {
   const acct = await loadInvestmentAccount(tx, input.accountId);
   const future = input.trades.find((t) => t.date > input.today);
   if (future) throw new PlanError(400, "future_date", `Row ${future.rowIndex} is dated ${future.date}, after today`);
@@ -1560,7 +1505,6 @@ export async function importTradesInTx(tx: DbOrTx, input: ImportTradesInput): Pr
   // lock before its first write, or it could hold a bank row a lock holder waits for while it waits for the lock
   // (a10-conformance-ledger-01, second round).
   await lockLedger(tx);
-  const linkableBefore = input.importLogId ? await linkableLedgerRows(tx, input) : [];
   const upserted = await upsertInvestmentTxns(tx, {
     accountId: input.accountId,
     trades: input.trades,
@@ -1638,50 +1582,8 @@ export async function importTradesInTx(tx: DbOrTx, input: ImportTradesInput): Pr
   }
   // Cash rows of the file that got no ledger row this time: already present from an earlier commit, or linked to a bank twin.
   const ledgerSkipped = Math.max(0, cashInFile - ledgerCreated - linkedNow);
-  if (input.importLogId) await rememberMarkedRows(tx, input.importLogId, linkableBefore);
+  if ((await incomeFeedOf(tx, input.accountId)) !== "off") await noteIncomeRows(tx, input.accountId);
   return { upserted, ledgerCreated, ledgerSkipped, transfersPaired };
-}
-
-/** A bank row an import marked as a transfer when it linked a cash movement to it: what the undo puts back. */
-export interface MarkedLedgerRow {
-  id: string;
-  categoryId: string | null;
-}
-
-/** The posted rows of the account a cash movement of the file may be linked to, and so marked as a transfer. */
-async function linkableLedgerRows(tx: DbOrTx, input: ImportTradesInput): Promise<MarkedLedgerRow[]> {
-  const cash = input.trades.filter((t) => t.type === "transfer" && t.quantity === null);
-  if (cash.length === 0) return [];
-  const dates = cash.map((t) => t.date).sort();
-  const amounts = [...new Set(cash.map((t) => t.amountCents))];
-  const out: MarkedLedgerRow[] = [];
-  for (let i = 0; i < amounts.length; i += 500) {
-    out.push(
-      ...(await tx
-        .select({ id: transaction.id, categoryId: transaction.categoryId })
-        .from(transaction)
-        .where(
-          and(
-            eq(transaction.accountId, input.accountId),
-            eq(transaction.isTransfer, false),
-            inArray(transaction.amountCents, amounts.slice(i, i + 500)),
-            gte(transaction.date, addDays(dates[0]!, -DUPLICATE_MAX_DAYS)),
-            lte(transaction.date, addDays(dates[dates.length - 1]!, DUPLICATE_MAX_DAYS)),
-          ),
-        )),
-    );
-  }
-  return out;
-}
-
-async function rememberMarkedRows(tx: DbOrTx, importLogId: string, before: readonly MarkedLedgerRow[]): Promise<void> {
-  const marked: MarkedLedgerRow[] = [];
-  for (let i = 0; i < before.length; i += 500) {
-    const slice = before.slice(i, i + 500);
-    const now = new Set((await tx.select({ id: transaction.id }).from(transaction).where(and(inArray(transaction.id, slice.map((r) => r.id)), eq(transaction.isTransfer, true)))).map((r) => r.id));
-    marked.push(...slice.filter((r) => now.has(r.id)));
-  }
-  if (marked.length > 0) await rememberBefore(tx, importLogId, { marked });
 }
 
 /** The jobs a trades import asks for once it is committed, and its result. */

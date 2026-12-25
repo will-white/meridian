@@ -157,6 +157,50 @@ export const UndoImportBody = z.object({
 export const UndoImportResponse = UndoImportResult.extend({ rowsRestored: z.number().int(), positionsRestored: z.boolean(), balanceRestored: z.boolean() });
 export type UndoImportResponse = z.infer<typeof UndoImportResponse>;
 
+/**
+ * `POST /api/import/:id/undo/preview`: what undoing an import now would take back and what it
+ * would leave. The undo is carried out and rolled back, so it says what the undo does; nothing is
+ * changed. An import that cannot be undone answers as the undo itself does (409 `superseded`, ...).
+ */
+export const UndoPreviewResponse = UndoImportResponse.extend({
+  /** Rows the import added that go: register rows and investment transactions. */
+  ledgerRemoved: z.number().int(),
+  tradesRemoved: z.number().int(),
+  /** Of those, the ones worked on by hand since; `editedTrades` of them make the undo ask for `force`. */
+  workedOn: z.number().int(),
+  editedTrades: z.number().int(),
+  /** Rows the import changed that were changed again since: by hand or by the feed (left alone), or by a later import (put back when that one is undone). */
+  rowsChangedSince: z.number().int(),
+  rowsLeftToLater: z.number().int(),
+  /** Rows that get their category, transfer mark or pair back. */
+  categoriesRestored: z.number().int(),
+  /** Rows whose split lines come back, and rows changed since that end up without any. */
+  splitsRestored: z.number().int(),
+  splitsLost: z.number().int(),
+  /** Sales whose hand-picked lots come back, or do not. */
+  picksRestored: z.number().int(),
+  picksLost: z.number().int(),
+  /** The day whose positions or balance the import wrote. */
+  day: IsoDateString.nullable(),
+  /** The balance of that day was changed since and stays. */
+  balanceKept: z.boolean(),
+  created: z.object({
+    /** Names of what the import created and nothing uses any more: removed. */
+    securities: z.array(z.string()),
+    payees: z.array(z.string()),
+    tags: z.array(z.string()),
+    /** Other names and numbers it learned for securities. */
+    identifiers: z.number().int(),
+    /** Created by the import and left in place. */
+    kept: z.array(z.object({ kind: z.enum(["security", "payee", "tag"]), name: z.string(), reason: z.enum(["in_use", "edited"]) })),
+  }),
+  /** Later imports into the same account: rows their files also list go with this one. */
+  laterImports: z.number().int(),
+  /** Made before imports kept what they changed: securities, payees, split lines and lot picks stay as they are now. */
+  old: z.boolean(),
+});
+export type UndoPreviewResponse = z.infer<typeof UndoPreviewResponse>;
+
 /** `GET /api/import/history`: the latest imports of files, whatever their kind. */
 export const ImportHistoryItem = CsvImportHistoryItem.extend({ kind: ImportLogKind, positionsDate: IsoDateString.nullable() });
 export type ImportHistoryItem = z.infer<typeof ImportHistoryItem>;

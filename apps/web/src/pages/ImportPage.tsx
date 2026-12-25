@@ -25,7 +25,7 @@ import { undoResultText } from "../lib/ledgerCorrections.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import { ImportsAreOwnerOnly, PositionsImport } from "../components/import/PositionsImport.js";
-import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo } from "../components/import/ImportHistory.js";
+import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo, ImportUndoPanel } from "../components/import/ImportHistory.js";
 import { OfxImport } from "../components/import/OfxImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
 import { nextFileKey, PREVIEW_KEY } from "../components/import/previewQuery.js";
@@ -300,7 +300,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
               {commit.data.importLogId && !undo.data && (
                 <button
                   className="link"
-                  disabled={undo.isPending}
+                  disabled={undo.isPending || undo.askedId !== null}
                   onClick={() => undo.ask(commit.data!.importLogId!)}
                 >
                   Undo this import
@@ -311,7 +311,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
         </Card>
       )}
       {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
-      <ErrorText error={undo.error} />
+      <ImportUndoPanel undo={undo} />
     </>
   );
 }

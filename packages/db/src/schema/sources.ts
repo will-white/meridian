@@ -1,4 +1,4 @@
-import { boolean, date, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigserial, boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export interface ConnectionError {
   code: string;
@@ -112,6 +112,50 @@ export const importLog = pgTable(
     message: text("message"),
   },
   (t) => [index("import_log_connection_idx").on(t.connectionId, t.startedAt)],
+);
+
+/** The tables whose rows an import's journal keeps (`import_change`): the ones with a journal trigger. */
+export const JOURNAL_TABLES = [
+  "transaction",
+  "split",
+  "transaction_tag",
+  "transaction_alias",
+  "transfer_dismissal",
+  "payee",
+  "tag",
+  "security",
+  "security_alias",
+  "investment_txn",
+  "lot",
+  "lot_pick",
+] as const;
+export type JournalTable = (typeof JOURNAL_TABLES)[number];
+/** A row as the journal keeps it: every column as text, by its name in the database. */
+export type RowImage = Record<string, string | null>;
+
+/**
+ * What the import of a file did to each row it touched, so that undoing it puts the row back
+ * (docs/improvements.md, import lane). Written by the trigger function `import_journal` of the
+ * migration that made this table, never by the app's own statements: while a transaction has
+ * `meridian.import_log_id` set (`journaled` in services/importJournal.ts), every insert, update and
+ * delete on a journal table lands here, those of cascades included. One row per import and row:
+ * `before` is what the first change found (null: the import made the row), `after` what the last
+ * one left (null: it is gone). For rows an import makes by the thousand `after` stays `{}`: their
+ * own `import_log_id` finds them. Undoing the import removes its journal.
+ */
+export const importChange = pgTable(
+  "import_change",
+  {
+    importLogId: uuid("import_log_id").notNull().references(() => importLog.id, { onDelete: "cascade" }),
+    tableName: text("table_name", { enum: JOURNAL_TABLES }).notNull(),
+    /** The row's id, or `<first>:<second>` for the two tables keyed by a pair. */
+    rowKey: text("row_key").notNull(),
+    /** Orders the imports that changed one row. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    before: jsonb("before").$type<RowImage>(),
+    after: jsonb("after").$type<RowImage>(),
+  },
+  (t) => [primaryKey({ name: "import_change_pk", columns: [t.importLogId, t.tableName, t.rowKey] }), index("import_change_row_idx").on(t.tableName, t.rowKey)],
 );
 
 /** Background jobs for the worker. The API only enqueues; the worker claims with SKIP LOCKED. */

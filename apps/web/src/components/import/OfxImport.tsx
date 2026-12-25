@@ -12,7 +12,7 @@ import { localToday } from "../../lib/plan.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
 import { Suspects } from "./Suspects.js";
-import { IMPORT_HISTORY_KEY, useImportUndo } from "./ImportHistory.js";
+import { IMPORT_HISTORY_KEY, useImportUndo, ImportUndoPanel } from "./ImportHistory.js";
 import {
   accountsFor,
   correctionText,
@@ -224,14 +224,14 @@ function Statement({ overview, current, accounts, fileBase64, fileKey, today }: 
             <p className="notice">
               {ofxResultText(commit.data)}{" "}
               {(commit.data.trades?.securitiesCreated ?? 0) + (commit.data.positions?.securitiesCreated ?? 0) > 0 && <Link to="/investments/securities?chip=review">Review the new securities</Link>}{" "}
-              <button type="button" className="link" disabled={undo.isPending} onClick={() => undo.ask(commit.data.importLogId)}>
+              <button type="button" className="link" disabled={undo.isPending || undo.askedId !== null} onClick={() => undo.ask(commit.data.importLogId)}>
                 Undo this import
               </button>
             </p>
           )}
           {commit.data && !undo.data && <Notes of={(commit.data.trades?.warnings ?? []).map((w) => (w.rowIndex !== undefined ? `row ${w.rowIndex + 1}: ${w.message}` : w.message))} />}
           {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
-          <ErrorText error={undo.error} />
+          <ImportUndoPanel undo={undo} />
         </Card>
       )}
     </>

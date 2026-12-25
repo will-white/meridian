@@ -4,6 +4,7 @@ import type { Db, DbOrTx } from "../index.js";
 import { importLog, transaction, transactionAlias } from "../schema/index.js";
 import { csvDuplicates, importCsvRows, namedImportAccount, recordSuspects, type CsvImportResult } from "./csvImport.js";
 import { importStatementBalance } from "./holdings.js";
+import { journaled } from "./importJournal.js";
 import { DUPLICATE_MAX_DAYS, PENDING_POSTS_WITHIN_DAYS, type TxnRow } from "./ingest.js";
 import { lockLedger } from "./ledgerLock.js";
 import { daysBetween, fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
@@ -177,7 +178,7 @@ export async function importOfxBankRows(db: Db, input: ImportOfxBankInput): Prom
     await lockLedger(tx);
     const found = await matchOfxBankRows(tx, input.accountId, { ...input.mapping, corrections: [] }, input.range);
     const suspects = input.importSuspects ? 0 : found.suspects.size;
-    if (!input.importSuspects) await recordSuspects(tx, input.accountId, found.suspects, input.importLogId);
+    if (!input.importSuspects) await journaled(tx, input.importLogId, () => recordSuspects(tx, input.accountId, found.suspects, input.importLogId));
     const result = await importCsvRows(tx, { accountId: input.accountId, rows: found.rows, importLogId: input.importLogId, sameDay: true });
     const balanceWritten = input.balance ? await importStatementBalance(tx, { accountId: input.accountId, date: input.balance.date, balanceCents: input.balance.amountCents, importLogId: input.importLogId, today: input.today }) : null;
     return { ...result, duplicates: result.duplicates - suspects, suspects, balanceWritten };

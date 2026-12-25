@@ -840,3 +840,39 @@ export async function restoreImportDay(tx: DbOrTx, accountId: string, record: Im
   }
   return { positionsRestored: record.positions, balanceRestored };
 }
+
+/**
+ * A day's record of a later import holds this import's values as "what was there". When this one
+ * is undone they are replaced by the ones from before it, so undoing the later one ends there too:
+ * for the balance and the positions of the same day, and for the account's own balance.
+ */
+export async function handOnImportDay(tx: DbOrTx, accountId: string, undone: { id: string; startedAt: Date }, record: ImportDayRecord): Promise<void> {
+  const later = await tx
+    .select({ id: importLog.id, day: sql<ImportDayRecord>`${importLog.rawPayload} #> '{before,day}'` })
+    .from(importLog)
+    .where(
+      and(
+        ne(importLog.id, undone.id),
+        sql`${importLog.startedAt} >= ${undone.startedAt.toISOString()}::timestamptz`,
+        sql`${importLog.rawPayload} ->> 'accountId' = ${accountId}`,
+        sql`${importLog.rawPayload} #> '{before,day}' is not null`,
+        sql`not coalesce(${importLog.stats}, '{}'::jsonb) ? 'undoneAt'`,
+      ),
+    )
+    .orderBy(asc(importLog.startedAt), asc(importLog.id));
+  const text = (v: unknown) => JSON.stringify(v, (k, x: unknown) => (k === "importLogId" ? undefined : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+  for (const part of ["account", "balance", "positions"] as const) {
+    if (part === "positions" && !record.positions) continue;
+    const left = text(record.left[part]);
+    if (text(record.was[part]) === left) continue;
+    for (const l of later) {
+      if (part !== "account" && l.day.date !== record.date) continue;
+      if (text(l.day.was[part]) !== left) break;
+      const unchanged = text(l.day.left[part]) === left;
+      Object.assign(l.day.was, { [part]: record.was[part] });
+      if (unchanged) Object.assign(l.day.left, { [part]: record.was[part] });
+      await rememberBefore(tx, l.id, { day: l.day });
+      if (!unchanged) break;
+    }
+  }
+}

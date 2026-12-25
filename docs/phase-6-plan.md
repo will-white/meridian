@@ -155,7 +155,7 @@ One section per lane; each lane writes only in its own.
 **O3, investments and undo.** As designed in §2.7 and §2.8. Also:
 
 - `undoImport` is in the new `importUndo.ts`. It also puts back the bank rows an import had marked as transfers and a bank balance it recorded. "Edited by hand" includes memo, basis and lot picks.
-- Not reverted by an undo: rows the import updated rather than created, and securities it created.
+- Not reverted by an undo: rows the import updated rather than created, and securities it created. (Both are since the improvements: `docs/improvements.md`, import lane.)
 - A positions CSV imported before this release has no `before`, so it cannot be undone (409 `not_undoable`).
 - An empty position list is not written: it would empty the account.
 
@@ -231,7 +231,7 @@ The rules for ids and days are in the design, §2.3, §2.4, §2.6, §2.7 and §2
 Of the gate's open items:
 
 - *A CSV row dated before the statement begins* is now a suspect if it and the file's row are alone: no other row of that amount and text within 5 days. Where there are several, all are imported; a purchase too many can be seen and deleted, one too few cannot.
-- *Undo of changed rows* works, as above. Still not undone: securities the import added, split lines and lot picks that a change had dropped, positions CSVs imported before this release, imports made before this fix (they stored no former values).
+- *Undo of changed rows* works, as above. Still not undone at the time (closed since, `docs/improvements.md`): securities the import added, split lines and lot picks that a change had dropped, positions CSVs imported before this release, imports made before this fix (they stored no former values).
 - *Simulation speed*: measured again and missed at that time. Met since: see "Condition 6" below.
 - Left alone: two scratch databases on the build machine, `meridian_test_175d372f7369` and `meridian_test_b8b45d2f336d`, whose owner is not known.
 

@@ -136,7 +136,7 @@ export function securityAuditJson(row: SecurityRow, aliases: readonly SecurityAl
   };
 }
 
-async function loadAliases(db: DbOrTx, securityIds: readonly string[]): Promise<Map<string, SecurityAliasRecord[]>> {
+export async function loadAliases(db: DbOrTx, securityIds: readonly string[]): Promise<Map<string, SecurityAliasRecord[]>> {
   const out = new Map<string, SecurityAliasRecord[]>();
   if (securityIds.length === 0) return out;
   const rows = await db
