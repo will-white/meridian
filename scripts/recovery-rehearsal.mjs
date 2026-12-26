@@ -559,6 +559,14 @@ async function main() {
   for (const command of readmeCommands(HEADING, 1)) await succeeds(b, command);
   await b.healthy();
 
+  section("A new BACKUP_PASSPHRASE: README, \"If a key or the passphrase is lost\"");
+  const [old] = readdirIn(b, "/backups/daily");
+  b.set({ BACKUP_PASSPHRASE: hex(32) });
+  for (const command of readmeCommands("**`BACKUP_PASSPHRASE`.**")) await succeeds(b, command);
+  const stale = b.compose(`exec -T backup /restore.sh --check /backups/daily/${old}`, { fails: true });
+  check(stale.code !== 0 && stale.out.includes("wrong BACKUP_PASSPHRASE"), "a file made before does not open with the new one", stale.out);
+  await b.healthy();
+
   section("A lost SECRETS_KEY: README, \"The encryption key\"");
   const rowsBefore = b.sql(`select count(*) from "transaction"`);
   b.set({ SECRETS_KEY: randomBytes(32).toString("base64") });

@@ -292,7 +292,15 @@ What a backup does not hold, and so is new here: Caddy's certificate authority (
 
 ### If a key or the passphrase is lost
 
-**`BACKUP_PASSPHRASE`.** Backups made with it cannot be opened by anyone, and there is no way around that. While the old server still runs nothing is lost: its `.env` has the passphrase. To change to a new one, set it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d`, then `exec backup /backup.sh` and `exec backup /restore-check.sh`. Files made before still need the old passphrase: keep it as long as you keep them, or delete them. If both the server and the passphrase are gone, start again with an empty database, the bank feed's 93 days, and the files your bank and broker let you download.
+**`BACKUP_PASSPHRASE`.** Nobody can open a backup without the passphrase it was made with. While the old server still runs nothing is lost: its `.env` has the passphrase. To change to a new one, set it in `.env`, then:
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d
+docker compose -f deploy/docker-compose.yml exec backup /backup.sh
+docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh
+```
+
+Files made before still need the old passphrase: keep it as long as you keep them. If both the server and the passphrase are gone, start again with an empty database, the 93 days the bank feed gives, and the files your bank and broker let you download.
 
 **A wrong `BACKUP_PASSPHRASE`** stops the restore with "wrong BACKUP_PASSPHRASE, not the one it was made with", and nothing is changed. Correct it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d db backup` again (a container keeps the settings it was started with), and repeat the restore. When the restore says instead that the file is damaged or cut short, the passphrase is right: copy the file again, or take the backup before it.
 

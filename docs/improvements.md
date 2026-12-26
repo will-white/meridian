@@ -31,3 +31,45 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 | Connections to the database, API and worker | at most 5 | at most 6 |
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
+
+## Operations lane
+
+### 1. Checks on GitHub
+
+`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in nine parallel jobs, the deploy scripts and the retirement reference check among them; and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate (`GATE=full`) weekly, by hand, and when that file changes.
+
+Decisions:
+
+- *Read-only, no secrets.* `contents: read`; the stack job makes its own keys. Actions are named by full commit id, and only GitHub's own are used (checkout, setup-node, cache). `deployStack.test.ts` holds the workflows to this.
+- *One place for each version.* Node comes from `.node-version`, pnpm from `packageManager`, Postgres is the release the stack runs; a test compares them with the images.
+- *The deploy suites skip themselves without their tools*; their job first proves that `pg_dump`, `psql`, `openssl` and Compose are there.
+- *No layer cache for the images.* A build from nothing takes about a minute and is what a new server does.
+- *GitHub starts the weekly and manual runs only once the workflow is on `main`.*
+
+### 2. Recovery on a new server
+
+`node scripts/recovery-rehearsal.mjs` plays it with two Compose projects, separate volumes and a copy of the checkout each. It takes its commands out of `README.md`, so a README that is wrong fails the checks. Server A gets an owner and a viewer with authenticators, six accounts, CSV, OFX, trades and positions, lots, a rule, a plan, a goal, a bank feed from a fake SimpleFIN server over https, and a retirement run. It is backed up and destroyed. Server B has the backup file, the two keys and new passwords for the rest. Every table must come back row for row, the answers behind the main pages must be equal, both members sign in with their old authenticators, and the fake bank must accept the decrypted access URL.
+
+It also checks `docker stop` and `start` of each service, the users the containers run as, a processor limit, the off-site copy to a WebDAV server over HTTP (working, gone, and back), a wrong passphrase, a changed one, a lost `SECRETS_KEY`, and a backup four migrations old.
+
+What it and a rehearsal by hand found, now fixed:
+
+| Found | Now |
+| --- | --- |
+| The README had no steps for a new server, and nothing on a lost passphrase | "Moving to a new server, or starting again after a loss" and "If a key or the passphrase is lost" |
+| The steps for a lost `SECRETS_KEY` were one sentence, without the passkeys | The commands in full, and the list of what is done again |
+| A wrong passphrase and a damaged file gave the same message, its parts in either order | `restore.sh` tells them apart: only the right passphrase gives gzip's first two bytes |
+| A backup made by a `pg_dump` older than its 16.16 server stopped on a 16.15 server (`unrecognized parameter "pg_attver"`) | `restore.sh` leaves out that server-internal mark; no row is touched. The README says to rebuild the backup container with `POSTGRES_IMAGE` |
+| The database could count as healthy during its very first start, just before Postgres restarts | The healthcheck asks over TCP |
+| Under cgroup v2 Node already rounds a processor limit down, so 1.5 processors gave one simulation thread and not two | The limit is counted once (`machineParallelism`) |
+| No rule kept `.env`, the backups or a checkout's own `node_modules` out of an image build (the Dockerfiles copy named folders, so no secret was in an image) | `.dockerignore`, and one for `deploy/` |
+
+By hand (2026-12-25): a server built from the code of 14 November, 13 migrations, filled in Chromium, with a passkey. Its backup restored under the current code, which applied the four newer migrations; the same passkey signed in on the new server, and 35 pages opened without a console error.
+
+Decisions:
+
+- *Restore before the app starts.* An empty Meridian lets whoever opens it first create the owner, so the README starts only the database and the backup container until the restore is done.
+- *Two days are never compared.* Pages say "today", so a run that comes near midnight waits for it to pass.
+- *Caddy stays on `caddy:2-alpine`.* The checks now start the stack behind the newest one.
+
+Not covered: a real phone or browser that trusts the new certificate authority, a real SimpleFIN Bridge, and a passkey in the automated run.
