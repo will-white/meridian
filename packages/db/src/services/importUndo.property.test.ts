@@ -22,6 +22,8 @@ const FIRST = "2026-08-01";
 const AUDIT: AuditContext = { userId: null, batchId: "00000000-0000-4000-8000-0000000007a1" };
 const ONE = 100_000_000n;
 /** More worlds for a long run: `UNDO_WORLDS=2000`; one of them again: `UNDO_SEED=<seed>`. */
+/** Seeds to skip, for a long run over worlds not tried yet. */
+const FROM = Number(process.env["UNDO_FROM"] ?? 0);
 const WORLDS = Number(process.env["UNDO_WORLDS"] ?? 60);
 const ONLY = process.env["UNDO_SEED"];
 
@@ -141,7 +143,7 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
       for (const r of listed.filter((x) => x.accountId === accountId && x.externalId.startsWith(prefix))) {
         if (chance(0.4)) continue;
         const one = { ...r };
-        const change = int(0, 7);
+        const change = int(0, 4);
         if (change === 0) one.amountCents = amount();
         if (change === 1) one.date = addDays(one.date, one.date < "2026-10-10" ? 1 : -1);
         if (change === 2) one.description = `${one.description} 2`;
@@ -199,7 +201,7 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
       for (const r of traded.filter((x) => x.accountId === accountId)) {
         if (chance(0.4)) continue;
         const other = trade(accountId);
-        const change = int(0, 7);
+        const change = int(0, 4);
         // The institution corrects a trade: another one under the same id, another day, another count, another security.
         if (change === 0) rows.push({ ...other, externalId: r.externalId });
         else if (change === 1) rows.push({ ...r, date: day() });
@@ -276,6 +278,18 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
     for (let i = int(0, 2); i > 0; i--) await files.csv();
     for (let i = int(0, 2); i > 0; i--) await files.ofx();
     for (let i = int(1, 3); i > 0; i--) await files.trades(int(3, 9));
+    if (chance(0.6)) {
+      // Two purchases to pick from and a sale that `handWork` can cover with either.
+      const accountId = pick(brokers);
+      const base = { ...trade(accountId), ticker: "VTI", name: "VTI fund", price: 10n * ONE, splitNum: null, splitDen: null, transferDirection: null };
+      const own: Trade[] = [
+        { ...base, type: "buy", kind: "buy", date: FIRST, quantity: 12n * ONE, amountCents: -12000n, externalId: `csvid:t${++ids}`, rawDescription: "BUY" },
+        { ...base, type: "buy", kind: "buy", date: addDays(FIRST, 3), quantity: 12n * ONE, amountCents: -12000n, externalId: `csvid:t${++ids}`, rawDescription: "BUY" },
+        { ...base, type: "sell", kind: "sell", date: "2026-10-09", quantity: 2n * ONE, amountCents: 2000n, externalId: `csvid:t${++ids}`, rawDescription: "SELL" },
+      ];
+      traded.push(...own);
+      await importTrades(db, { accountId, trades: own.map(({ accountId: _a, ...r }, rowIndex) => ({ ...r, rowIndex, sequence: rowIndex })), importLogId: await newLog(accountId, "csv.trades"), today: TODAY, ctx: AUDIT });
+    }
     if (chance(0.5)) await files.positions();
     const handWork = async () => {
       for (const r of await db.select().from(transaction)) {
@@ -343,7 +357,7 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
     return order.join(",");
   };
 
-  const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: WORLDS }, (_, i) => i + 1);
+  const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: WORLDS }, (_, i) => FROM + i + 1);
   /** Every world is tried; the message names each that failed, with its first difference. */
   const inEachWorld = async (check: (seed: number) => Promise<void>) => {
     const failed: string[] = [];
@@ -377,7 +391,9 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
       }
     });
     // The worlds held what the undo is about.
-    if (seeds.length >= 60) for (const k of ["ledgerRemoved", "tradesRemoved", "rowsRestored", "categoriesRestored", "splitsRestored", "picksRestored", "securities", "payees", "forgotten", "positionsRestored", "balanceRestored"]) expect(seen[k], k).toBeGreaterThan(0);
+    // What a few worlds would hardly miss, and what takes more of them (hand-worked cases: importRestore.test.ts).
+    if (seeds.length >= 300) for (const k of ["splitsRestored", "picksRestored"]) expect(seen[k], k).toBeGreaterThan(0);
+    if (seeds.length >= 60) for (const k of ["ledgerRemoved", "tradesRemoved", "rowsRestored", "categoriesRestored", "securities", "payees", "forgotten", "positionsRestored", "balanceRestored"]) expect(seen[k], k).toBeGreaterThan(0);
     // Nothing was edited after an import here, so nothing may be left out.
     expect(seen).toMatchObject({ rowsChangedSince: 0, splitsLost: 0, picksLost: 0, kept: 0 });
   }, 1_800_000);
@@ -437,6 +453,8 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
         if (!tradesBefore.has(r.id) || r.type !== "buy" || w.next() > 0.2) continue;
         await updateInvestmentTxn(t.db, r.id, { quantity: 77n * ONE }, { ...AUDIT, today: TODAY });
         quantity.set(r.id, "77.00000000");
+        // The register row a trade was or is linked to follows the trade.
+        for (const link of [tradesBefore.get(r.id)!.ledgerTransactionId, r.ledgerTransactionId]) if (link) touched.add(link);
         edits++;
       }
       await undoImport(t.db, log, AUDIT, { force: true });

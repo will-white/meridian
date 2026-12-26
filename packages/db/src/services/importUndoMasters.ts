@@ -88,9 +88,10 @@ async function inUse(tx: DbOrTx, importLogId: string, table: "payee" | "tag" | "
             or exists (select 1 from household_setting where benchmark_security_id = ${id}::uuid)
             or exists (select 1 from account_reconciliation where rows::text like ${`%${id}%`})`;
   if ((await tx.execute(query)).length > 0) return true;
-  // What undoing a later import would put back names it.
+  // What undoing a later import would put back names it: a row that import removed, or changed and that is still there.
+  const row = (name: "transaction" | "investment_txn" | "security_alias") => sql`(c.table_name = ${name} and exists (select 1 from ${sql.identifier(name)} r where r.id = c.row_key::uuid))`;
   const [pending] = await tx.execute<{ any: boolean }>(sql`
-    select exists (select 1 from import_change c where c.import_log_id <> ${importLogId}::uuid and ${table === "tag" ? sql`c.table_name = 'transaction_tag' and c.before ->> 'tag_id' = ${id}` : sql`c.table_name in ('transaction', 'investment_txn', 'security_alias') and c.before ->> ${`${table}_id`} = ${id}`})
+    select exists (select 1 from import_change c where c.import_log_id <> ${importLogId}::uuid and ${table === "tag" ? sql`c.table_name = 'transaction_tag' and c.before ->> 'tag_id' = ${id}` : sql`c.table_name in ('transaction', 'investment_txn', 'security_alias') and c.before ->> ${`${table}_id`} = ${id} and (c.after is null or ${row("transaction")} or ${row("investment_txn")} or ${row("security_alias")})`})
         or (${table === "security"} and exists (select 1 from import_log l where l.id <> ${importLogId}::uuid and ${heldByDay(id)})) as any`);
   return pending!.any;
 }

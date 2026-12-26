@@ -111,6 +111,16 @@ describe.skipIf(!TEST_DATABASE_URL)("what an import undo puts back", () => {
     expect(await previewImportUndo(t.db, one, AUDIT)).toMatchObject({ ledgerRemoved: 1, workedOn: 1 });
   });
 
+  it("an import that only corrected a row leaves nothing behind once the row went with its own import", async () => {
+    const id = await newAccount();
+    const one = await importRows(id, [row("z1", -2000n, { description: "ONLY HERE" })]);
+    const two = await importRows(id, [row("z1", -2500n, { description: "ONLY HERE" })]);
+    expect(await previewImportUndo(t.db, one, AUDIT)).toMatchObject({ ledgerRemoved: 1, laterImports: 1, created: { payees: [expect.stringMatching(/only here/i)], kept: [] } });
+    await undo(one);
+    expect((await payeeNames()).some((x) => /only here/i.test(x))).toBe(false);
+    expect(await previewImportUndo(t.db, two, AUDIT)).toMatchObject({ removed: 0, rowsRestored: 0, rowsChangedSince: 0, rowsLeftToLater: 0 });
+  });
+
   it("a row whose amount was changed by hand after the import is left alone, and counted", async () => {
     const id = await newAccount();
     await importRows(id, [row("amt", -2000n)]);

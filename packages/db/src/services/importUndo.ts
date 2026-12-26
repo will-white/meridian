@@ -198,6 +198,7 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   // Rows left without their other half: the pair goes, and the rules run again (`releaseTransferPairs`).
   const alone = await releaseFromLaterImports(tx, [...restore.pairs], restore.unfit);
   const released = await releaseTransferPairs(tx, alone, await loadRules(tx));
+  await restore.waitForPartners(tx);
   const lonely: string[] = [];
   for (const ids of chunks([...restore.groups])) lonely.push(...(await tx.execute<{ id: string }>(sql`select transfer_group_id::text as id from investment_txn where transfer_group_id in ${ids} group by transfer_group_id having count(*) = 1`)).map((r) => r.id));
   const freed: IsoDate[] = [];

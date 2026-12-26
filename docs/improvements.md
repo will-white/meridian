@@ -31,3 +31,24 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 | Connections to the database, API and worker | at most 5 | at most 6 |
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
+
+## Import lane
+
+### 1. Undo restores exactly what was there
+
+While a file is imported, every row the import changes or drops is kept in a journal (`import_change`, migration 0017). Undo puts those rows back, removes what the import created and nothing else uses, and shows both lists before it runs.
+
+Decisions:
+
+- *Triggers write the journal, not the import code* (`packages/db/drizzle/0017_import_journal.sql`). They write only while a transaction names an import (`journaled`, `importJournal.ts`), so syncs and edits by hand cost one setting check. Pairing, categorizing and rebuilding lots reach many tables; a list kept by hand in each of them had missed split lines and picks. The journal is dropped with the undo and with its import log.
+- *Columns that belong together go back together*: the bank's values; category, transfer mark, pair and split lines; payee; notes; a trade's values; its share-transfer pair; its register row. A set goes back only where it still is as the import left it. So a category you pick after an import stays while the amount goes back.
+- *An amount wins over split lines entered since.* When the former amount returns, new lines that do not add up to it are dropped. The preview counts them.
+- *Several imports, any order.* A row a later import changed again keeps the later value. The older value moves into that import's journal, and undoing that one puts it back. Two halves of a pair wait for the same import. Only the positions of one day keep the old rule: last import first (`superseded`).
+- *What the import created goes unless something needs it.* A security goes with its fetched and implied prices when no trade, position, price entered by hand, other name, look-through allocation, benchmark setting or reconciliation refers to it. A payee goes when no row and no recurring item does; an item that is only a suggestion does not count. Rules name payees by text and work without the payee. A tag goes when no row carries it. What was edited since stays. The preview names each thing that stays, with the reason (`importUndoMasters.ts`).
+- *A later import that also uses such a thing takes it over*, so it goes with the last of them.
+- *The preview is the undo itself, rolled back* (`previewImportUndo`, `POST /api/import/:id/undo/preview`), so the two cannot disagree. It is a POST, so a viewer is refused.
+- *A row the undo deletes does not come back because a later file listed it too.* That file added nothing for it. The preview says how many later imports there are; import that file again.
+- *Imports from before this release* are undone as before, from what their log kept, and the preview says that this is less.
+- *Not put back:* the time a row was last changed; the ids of lots that a rebuild makes again (nothing outside the lots refers to them); the income feed's own rows, which the worker writes again.
+
+Tests: `importUndo.property.test.ts` builds random ledgers and random files of every kind and compares a dump of every table an import can touch. One test undoes the last import first and compares after each undo; one undoes several in a random order and compares at the end; one edits rows by hand in between, and checks that the edits stay and every other row is what it was. `UNDO_WORLDS` sets how many worlds, `UNDO_SEED` repeats one. The cases worked out by hand are in `importRestore.test.ts`.

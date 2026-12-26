@@ -58,7 +58,7 @@ export class RowRestore {
   /** Pair ids and transfer groups that may name one row now. */
   readonly pairs = new Set<string>();
   readonly groups = new Set<string>();
-  /** Rows whose amount went back while their pair stays: the pair no longer fits. */
+  /** Rows whose amount went back while their pair stays: the pair may no longer fit. */
   readonly unfit: string[] = [];
 
   private readonly tradeGroups: Group[] = [];
@@ -66,8 +66,10 @@ export class RowRestore {
   /** By investment row, and by the ledger rows it is or was linked to. */
   private readonly tradeFate = new Map<string, Standing>();
   private readonly linkedFate = new Map<string, Standing>();
+  private tradesNow = new Set<string>();
   private ledgerNow = new Map<string, RowImage>();
   private readonly gone: Record<JournalTable, JournalEntry[]>;
+  private readonly unpaired: Array<{ entry: JournalEntry; by: { importLogId: string; seq: number } }> = [];
   private pickIds: string[] = [];
   private pickSells = new Map<string, string>();
 
@@ -89,6 +91,7 @@ export class RowRestore {
   private async planTrades(tx: DbOrTx): Promise<void> {
     const entries = this.journal.of("investment_txn").filter((e) => e.before && e.after);
     const now = await currentImages(tx, "investment_txn", entries.map((e) => e.key));
+    this.tradesNow = new Set(now.keys());
     const securities = await existingIds(tx, "security", entries.map((e) => get(e.before, "security_id")));
     for (const entry of entries) {
       const row = now.get(entry.key);
@@ -196,13 +199,25 @@ export class RowRestore {
       await insertImage(tx, "transaction", image!);
       this.dates.push(e.before!["date"]!);
       const pair = get(e.before, "transfer_pair_id");
-      if (pair) this.pairs.add(pair);
+      if (!pair) continue;
+      this.pairs.add(pair);
+      const other = this.ledgerGroups.find((g) => g.columns === CATEGORY && get(g.entry.before, "transfer_pair_id") === pair)?.standing;
+      if (other?.at === "later") this.unpaired.push({ entry: e, by: other.by });
+    }
+  }
+
+  /** Ledger rows that returned without their other half, which waits for a later import: undoing that one joins the two again. */
+  async waitForPartners(tx: DbOrTx): Promise<void> {
+    const now = await currentImages(tx, "transaction", this.unpaired.map((u) => u.entry.key));
+    for (const { entry, by } of this.unpaired) {
+      const row = now.get(entry.key);
+      if (row && get(row, "transfer_pair_id") === null) await this.journal.give(tx, { ...entry, after: row }, by);
     }
   }
 
   private async writeTrades(tx: DbOrTx): Promise<void> {
     const values = await this.settle(tx, this.tradeGroups, (g, at) => {
-      if (g.columns === TRADE) this.count(at);
+      if (g.columns === TRADE) this.count(at, this.tradesNow.has(g.entry.key));
     });
     const images = [...values.values()];
     const accounts = await existingIds(tx, "account", images.map((v) => get(v, "counterparty_account_id")));
@@ -235,7 +250,7 @@ export class RowRestore {
     const categoryBack = new Set<string>();
     const values = await this.settle(tx, this.ledgerGroups, (g, at) => {
       if (g.columns === BANK) {
-        if (!this.linkedFate.has(g.entry.key)) this.count(at);
+        if (!this.linkedFate.has(g.entry.key)) this.count(at, this.ledgerNow.has(g.entry.key));
         if (at === "same" && changedColumns(g.entry, ["amount_cents"]).length > 0) amountBack.add(g.entry.key);
       } else if (at === "same" && g.columns === CATEGORY) {
         categoryBack.add(g.entry.key);
@@ -381,10 +396,11 @@ export class RowRestore {
     return values;
   }
 
-  private count(at: Standing["at"]): void {
+  /** A row that is gone, deleted or undone with the import that made it, is nothing to report. */
+  private count(at: Standing["at"], there: boolean): void {
     if (at === "same") this.counts.rowsRestored++;
     else if (at === "later") this.counts.rowsLeftToLater++;
-    else this.counts.rowsChangedSince++;
+    else if (there) this.counts.rowsChangedSince++;
   }
 
   private async rowsWithSplits(tx: DbOrTx, ids: readonly string[]): Promise<Set<string>> {
@@ -423,7 +439,9 @@ export class RowRestore {
 export async function releaseFromLaterImports(tx: DbOrTx, pairIds: readonly string[], unfit: readonly string[]): Promise<string[]> {
   const rest: string[] = [];
   let open: Array<{ id: string; pair: string }> = [];
-  for (const ids of chunks(unfit)) open.push(...(await tx.execute<{ id: string; pair: string }>(sql`select id::text as id, transfer_pair_id::text as pair from "transaction" where id in ${ids} and transfer_pair_id is not null`)));
+  for (const ids of chunks(unfit)) open.push(...(await tx.execute<{ id: string; pair: string }>(sql`
+    select t.id::text as id, t.transfer_pair_id::text as pair from "transaction" t where t.id in ${ids} and t.transfer_pair_id is not null
+      and not exists (select 1 from "transaction" o where o.transfer_pair_id = t.transfer_pair_id and o.id <> t.id and o.amount_cents = -t.amount_cents)`)));
   let pairs = new Set([...pairIds, ...open.map((r) => r.pair)]);
   for (let round = 0; round < 20 && (open.length > 0 || pairs.size > 0); round++) {
     const next = new Set<string>();
