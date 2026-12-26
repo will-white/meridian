@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mapTradesCsvRows, type IsoDate, type TradesCsvMappingInput } from "@meridian/shared";
-import { account, investmentTxn, rule, transaction } from "../schema/index.js";
+import { account, importLog, investmentTxn, rule, transaction } from "../schema/index.js";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { INV_SEED_NOW, INV_SEED_TODAY, seedInvestmentFixture, type InvestmentSeed } from "../test/investmentSeed.js";
 import { createGoal, listGoals } from "./goals.js";
@@ -42,10 +42,10 @@ describe.skipIf(!TEST_DATABASE_URL)("an automatic link leaves the household's ch
 
   const newAccount = async (name: string, type: "brokerage" | "ira") =>
     (await t.db.insert(account).values({ name, type, taxTreatment: type === "ira" ? "pre_tax" : "taxable", onBudget: false }).returning({ id: account.id }))[0]!.id;
-  const commit = async (accountId: string, rows: string[][]) => {
+  const commit = async (accountId: string, rows: string[][], importLogId?: string) => {
     const mapped = await mapTradesCsvRows([HEADER, ...rows], mapping);
     expect(mapped.errors).toEqual([]);
-    return importTrades(t.db, { accountId, trades: mapped.trades, today: TODAY, ctx: ctx() });
+    return importTrades(t.db, { accountId, trades: mapped.trades, today: TODAY, ctx: ctx(), ...(importLogId === undefined ? {} : { importLogId }) });
   };
   const bankRows = async (accountId: string, rows: Array<{ externalId: string; date: IsoDate; amountCents: bigint; description: string }>) => {
     await ingestTransactions(
@@ -177,5 +177,37 @@ describe.skipIf(!TEST_DATABASE_URL)("an automatic link leaves the household's ch
     expect(await ledgerRow(id("HB-1"))).toMatchObject({ isTransfer: true, notTransfer: false, amountCents: 30000n, date: "2026-09-28" });
     expect(await flowsOf(acct, "2026-09-13", "2026-09-30")).toEqual([["2026-09-28", 30000n, "ledger", id("HB-1")]]);
     expect(await goalMonth(acct, "2026-09")).toBe(30000n);
+  });
+
+  /**
+   * Improvements, fix round. Checking pays −1,000.00 on 10-01 and −1,250.00 on 10-02; the brokerage file has a
+   * deposit of +1,000.00, whose own ledger row pairs with the first. A corrected file says +1,250.00: the pair
+   * would hold −1,000.00 and +1,250.00, so it is released and the second payment is the other leg.
+   */
+  it("a corrected amount releases the pair of the row's own ledger row, which pairs with the leg that fits", async () => {
+    const checking = (await t.db.insert(account).values({ name: "Pairing checking", type: "checking", taxTreatment: "none" }).returning({ id: account.id }))[0]!.id;
+    const acct = await newAccount("Pairing brokerage", "brokerage");
+    const id = await bankRows(checking, [
+      { externalId: "pc1", date: "2026-10-01", amountCents: -100000n, description: "PAYMENT ONE" },
+      { externalId: "pc2", date: "2026-10-02", amountCents: -125000n, description: "PAYMENT TWO" },
+    ]);
+    const deposit = (amount: string) => [["2026-10-01", "ELECTRONIC FUNDS TRANSFER RECEIVED", "", "", "", "", amount, "PC-D"]];
+    const log = async () => (await t.db.insert(importLog).values({ kind: "csv.trades", status: "ok", rawPayload: { accountId: acct } }).returning({ id: importLog.id }))[0]!.id;
+    await commit(acct, deposit("1000.00"), await log());
+    const own = (await rowByExt(acct, "csvid:PC-D")).ledgerTransactionId!;
+    const pairOf = async (rowId: string) => (await ledgerRow(rowId)).transferPairId;
+    expect(await pairOf(own)).not.toBeNull();
+    expect(await pairOf(id("pc1"))).toBe(await pairOf(own));
+
+    await commit(acct, deposit("1250.00"), await log());
+    expect(await ledgerRow(own)).toMatchObject({ amountCents: 125000n, isTransfer: true });
+    expect(await ledgerRow(id("pc1"))).toMatchObject({ transferPairId: null, isTransfer: false });
+    expect(await pairOf(own)).not.toBeNull();
+    expect(await pairOf(id("pc2"))).toBe(await pairOf(own));
+
+    // The same by hand: at +900.00 no payment fits. The deposit is still a cash transfer, without a pair.
+    await updateInvestmentTxn(t.db, (await rowByExt(acct, "csvid:PC-D")).id, { amountCents: 90000n }, ctx());
+    expect(await ledgerRow(own)).toMatchObject({ amountCents: 90000n, transferPairId: null, isTransfer: true });
+    expect(await ledgerRow(id("pc2"))).toMatchObject({ transferPairId: null, isTransfer: false });
   });
 });

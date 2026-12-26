@@ -35,7 +35,7 @@ import { requestPriceRefresh } from "./prices.js";
 import { decodeCursor, encodeCursor } from "./queryText.js";
 import { loadRules } from "./rules.js";
 import { cashSecurity, createSecurity, learnAliases, requireSecurity, resolveSecurity } from "./securities.js";
-import { markAsTransfers, pairTransfersInDb, unpairTransfer } from "./transfers.js";
+import { markAsTransfers, pairTransfersInDb, repairChangedPairs, unpairTransfer } from "./transfers.js";
 
 /**
  * Investment transactions (imports design §3.9–§3.10 under plan decisions 5, 6 and 15; seams
@@ -533,7 +533,7 @@ function ownedTwinStillApplies(kind: OwnedLedgerTwinKind, shape: Pick<TxnShape, 
 }
 
 /**
- * Keep an owned twin in step with its row's new shape: deleted when the row is no longer of
+ * Keep an owned twin in step with its row's new shape (its caller then checks the twin's transfer pair, `repairChangedPairs`): deleted when the row is no longer of
  * the twin's kind, else given the row's date and amount when they changed. Returns true when
  * the twin was deleted (the caller clears the link).
  */
@@ -804,6 +804,8 @@ const SOURCE_OWNED = ["type", "transferDirection", "date", "securityId", "quanti
  */
 export async function updateInvestmentTxn(db: Db, id: string, patch: UpdateInvestmentTxnInput, ctx: AuditContext & { today: IsoDate }): Promise<{ item: InvestmentTxnRecord; rebuildWarnings: EngineWarning[] }> {
   return db.transaction(async (tx) => {
+    // It may write ledger rows and pair them, as an entry does (a10-conformance-ledger-01, second round).
+    await lockLedger(tx);
     const row = await requireTxn(tx, id);
     await loadInvestmentAccount(tx, row.accountId);
     const picksBefore = (await listLotPicks(tx, [id])).get(id) ?? [];
@@ -896,6 +898,7 @@ export async function updateInvestmentTxn(db: Db, id: string, patch: UpdateInves
 
     // Only a ledger row this side wrote follows the row (plan decisions 13 and 15); a bank row the linker matched is the owner's.
     const twin = await ownedLedgerTwin(tx, row);
+    const movedTwins = twin ? [twin.id] : [];
     if (twin) {
       if (ledgerTransactionId !== row.ledgerTransactionId) {
         // The link moved elsewhere (or was cleared): the twin would only duplicate the new row.
@@ -933,6 +936,7 @@ export async function updateInvestmentTxn(db: Db, id: string, patch: UpdateInves
         if (mirrorsCash) {
           const legAmountCents = -merged.amountCents;
           const legTwin = await ownedLedgerTwin(tx, leg);
+          if (legTwin) movedTwins.push(legTwin.id);
           if (legTwin) await followOwnedTwin(tx, legTwin, { type: leg.type, securityId: leg.securityId, date, amountCents: legAmountCents }, { date: leg.date, amountCents: leg.amountCents });
           await tx.update(investmentTxn).set({ date, amountCents: legAmountCents, userEdited, updatedAt: new Date() }).where(eq(investmentTxn.id, leg.id));
         } else if (leg.date !== date) {
@@ -940,6 +944,8 @@ export async function updateInvestmentTxn(db: Db, id: string, patch: UpdateInves
         }
       }
     }
+
+    if (merged.amountCents !== row.amountCents) await repairChangedPairs(tx, movedTwins, await loadRules(tx));
 
     const memo = patch.memo === undefined ? row.memo : patch.memo === null ? null : sanitizeText(patch.memo, 2000) || null;
     await tx
@@ -1293,6 +1299,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
   let fresh: DesiredRow[] = [];
   const unpairedGroups = new Set<string>();
   let picksCleared = 0;
+  const movedTwins: string[] = [];
   for (const d of desired) {
     const row = existing.get(d.values.externalId!);
     if (!row) {
@@ -1353,6 +1360,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
         patch.ledgerTransactionId = null;
         result.warnings.push({ rowIndex: d.trade.rowIndex, code: "ledger_row_removed", message: "The row is no longer a cash transfer or income; the ledger row written for it was removed" });
       }
+      if (twin && patch.amountCents !== undefined) movedTwins.push(twin.id);
     }
     // A row that became a cash transfer while linked to a bank row: that row is a transfer now
     // (an automatic mark: a rule's "not a transfer" and a hand category stay).
@@ -1363,6 +1371,7 @@ export async function upsertInvestmentTxns(tx: DbOrTx, input: UpsertInvestmentTx
     await tx.update(investmentTxn).set(patch).where(eq(investmentTxn.id, row.id));
     result.updated++;
   }
+  if (movedTwins.length > 0) await repairChangedPairs(tx, movedTwins, await loadRules(tx));
   for (const groupId of unpairedGroups) {
     await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(eq(investmentTxn.transferGroupId, groupId));
   }

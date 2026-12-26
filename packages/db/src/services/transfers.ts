@@ -1,4 +1,5 @@
 import { and, asc, gte, inArray, isNull, lte, ne, notExists, or, eq, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { randomUUID } from "node:crypto";
 import { addDays, dayDiff, pairTransfers, type IsoDate, type RuleLike } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
@@ -180,6 +181,30 @@ export async function releaseTransferPartners(tx: DbOrTx, removedIds: readonly s
  */
 export async function releaseTransferPairs(tx: DbOrTx, rowIds: readonly string[], rules?: readonly RuleLike[]): Promise<Array<{ id: string; date: IsoDate }>> {
   return releasePairs(tx, rowIds, rules, true);
+}
+
+/**
+ * After rows changed their amount: a pair of the given rows that is no longer equal and opposite is
+ * released (the rules run on its legs), and the pairing pass looks for the leg that fits now. The
+ * given rows stay transfers: they belong to cash transfers of an investment account. A pair whose
+ * two legs moved together is left alone. Returns how many pairs were found again.
+ */
+export async function repairChangedPairs(tx: DbOrTx, rowIds: readonly string[], rules: readonly RuleLike[]): Promise<number> {
+  if (rowIds.length === 0) return 0;
+  const legs = alias(transaction, "leg");
+  const uneven = await tx
+    .select({ pairId: transaction.transferPairId })
+    .from(transaction)
+    .innerJoin(legs, eq(legs.transferPairId, transaction.transferPairId))
+    .where(inArray(transaction.id, [...rowIds]))
+    .groupBy(transaction.transferPairId, transaction.id)
+    .having(sql`sum(${legs.amountCents}) <> 0`);
+  if (uneven.length === 0) return 0;
+  const ids = (await tx.select({ id: transaction.id }).from(transaction).where(inArray(transaction.transferPairId, uneven.map((u) => u.pairId!)))).map((r) => r.id);
+  const released = await releaseTransferPairs(tx, ids, rules);
+  await markAsTransfers(tx, ids.filter((id) => rowIds.includes(id)));
+  const dates = released.map((r) => r.date).sort();
+  return pairTransfersInDb(tx, { since: dates[0]!, until: dates[dates.length - 1]! });
 }
 
 async function releasePairs(tx: DbOrTx, ids: readonly string[], rules: readonly RuleLike[] | undefined, withSelf: boolean): Promise<Array<{ id: string; date: IsoDate }>> {
