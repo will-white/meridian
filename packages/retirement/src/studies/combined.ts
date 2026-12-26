@@ -50,10 +50,10 @@ const NARROW_PATHS = 2_000;
 const NARROWED = 20;
 const FINALISTS = 8;
 const MAX_SWEEPS = 6;
-/** The search ends long before this many combinations on any plan tried. */
-const MAX_TRIED = 700;
+/** The most combinations the steps may add on few paths, around the best on more, and in the last fine steps. They end before that on every plan tried; each has its own share, so that a long broad search cannot use up the fine one. */
+const MAX_STEPS = { rules: 100, broad: 300, narrow: 120, fine: 60 } as const;
 /** Combinations a progress bar expects before the search is done, and those of its last steps. */
-const EXPECTED_TRIED = 480;
+const EXPECTED_TRIED = 550;
 const EXPECTED_NARROW = 50;
 
 const specOf = (label: Combined): CandidateSpec => ({ key: candidateKey(label), label });
@@ -75,6 +75,8 @@ function changedParts(plan: Combined, label: Combined): CombinedPart[] {
   const key = candidateKey(plan);
   return COMBINED_PARTS.filter((part) => candidateKey(withPart(plan, part, label)) !== key);
 }
+
+const months = (age: Combined["ages"][number]) => age.years * 12 + age.months;
 
 /** The plan with some of a choice's parts: every subset of `parts`, by bit mask. */
 function versions(plan: Combined, choice: Combined, parts: readonly CombinedPart[]): Combined[] {
@@ -117,27 +119,29 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
   const narrowBudget = NARROWED * (n2 - n1) + EXPECTED_NARROW * n2;
   const score = async (labels: readonly Combined[]): Promise<ScoredEntry[]> => {
     const specs = labels.map(specOf);
-    const added = field.add(specs, MAX_TRIED - field.entries.length);
+    const added = field.add(specs);
     run.begin("screen", Math.max(added.length, EXPECTED_TRIED - field.entries.length + added.length) * n1 + narrowBudget + lastBudget);
     await field.score(added, "screen", n1);
     const keys = new Set(specs.map((s) => s.key));
     return field.scored().filter((e) => keys.has(e.key));
   };
-  /** One part after another, each time the best of that part's whole list with the others held, until a round changes nothing. */
-  const sweep = async (from: Combined, order: readonly CombinedPart[]): Promise<void> => {
+  /** One part after another, each time the best of that part's list with the others held, until a round changes nothing. */
+  const sweep = async (from: Combined, order: readonly CombinedPart[], agesFrom: (at: Combined) => readonly Combined[]): Promise<void> => {
     let at = from;
     for (let round = 0; round < MAX_SWEEPS; round++) {
       const before = candidateKey(at);
       for (const part of order) {
-        const line = await score([at, ...choices[part].map((c) => withPart(at, part, c))]);
+        const line = await score([at, ...(part === "claiming" ? agesFrom(at) : choices[part]).map((c) => withPart(at, part, c))]);
         if (line.length > 0) at = labelOf(lead(field, line));
       }
       if (candidateKey(at) === before) return;
     }
   };
   await score([plan]);
-  await sweep(plan, ["claiming", "conversions", "order"]);
-  for (const ages of corners(choices.claiming)) await sweep({ ...plan, ages }, ["conversions", "claiming", "order"]);
+  await sweep(plan, ["claiming", "conversions", "order"], () => choices.claiming);
+  // From elsewhere one person's age at a time: with every pair again the three starts would cost more than all the rest.
+  const oneAge = (at: Combined) => choices.claiming.filter((c) => c.ages.filter((age, i) => months(age) !== months(at.ages[i]!)).length <= 1);
+  for (const ages of corners(choices.claiming)) await sweep({ ...plan, ages }, ["conversions", "claiming", "order"], oneAge);
   // The order and the conversions both decide what leaves pre-tax money in the same years, so one can hide what the other is worth: every pair of them at the best ages.
   const { ages } = labelOf(lead(field, field.scored()));
   await score(choices.order.flatMap(({ order }) => choices.conversions.map((c) => ({ ...c, ages, order }))));
@@ -150,16 +154,21 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
       ...some(label.conversions).map((c) => ({ ...label, conversions: c })),
     ]);
   };
-  await climb(field, { steps: near(steps.near, true), beam: 3, beyond: 1, stage: "screen", paths: n1, limit: MAX_TRIED, after: narrowBudget + lastBudget });
+  // The conversion rules around the best ones as the Roth study would find them, at the plan's ages and order and at the best: variants of one good rule at many ages must not crowd out the others.
+  for (const at of [plan, labelOf(lead(field, field.scored()))]) {
+    const same = (label: Combined) => candidateKey({ ...label, conversions: plan.conversions }) === candidateKey({ ...at, conversions: plan.conversions });
+    await climb(field, { steps: near(steps.near, false), among: (spec) => same(labelOf(spec)), beam: 2, beyond: 1, stage: "screen", paths: n1, limit: field.entries.length + MAX_STEPS.rules, after: narrowBudget + lastBudget });
+  }
+  await climb(field, { steps: near(steps.near, true), beam: 3, beyond: 1, stage: "screen", paths: n1, limit: field.entries.length + MAX_STEPS.broad, after: narrowBudget + lastBudget });
 
   // The best again on more paths, and the last steps from there.
   const broad = field.scored();
   const going = distinct(field.best(Infinity, broad), NARROWED);
   run.begin("refine", narrowBudget + lastBudget);
   await field.score([field.must(field.naiveKey), ...field.leading(1, broad), ...going], "refine", n2);
-  const narrow = { stage: "refine", paths: n2, limit: MAX_TRIED, after: lastBudget } as const;
-  await climb(field, { ...narrow, steps: near(steps.near, true), beam: 2, beyond: 1 });
-  await climb(field, { ...narrow, steps: near(steps.fine, false), beam: 1, beyond: 0 });
+  const narrow = { stage: "refine", paths: n2, after: lastBudget } as const;
+  await climb(field, { ...narrow, limit: field.entries.length + MAX_STEPS.narrow, steps: near(steps.near, true), beam: 2, beyond: 1 });
+  await climb(field, { ...narrow, limit: field.entries.length + MAX_STEPS.fine, steps: near(steps.fine, false), beam: 1, beyond: 0 });
 
   // ---- The full count ----
 
@@ -200,7 +209,6 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
 
 /** Everyone as early as possible, everyone as late, and the first person late with the second early: where the plan's own ages may not lead. */
 function corners(rows: readonly Combined[]): Combined["ages"][] {
-  const months = (age: Combined["ages"][number]) => age.years * 12 + age.months;
   const extreme = (person: number, sign: 1 | -1) => rows.map((r) => r.ages[person]!).reduce((a, b) => (sign * (months(b) - months(a)) > 0 ? b : a));
   const people = rows[0]!.ages.map((_, i) => i);
   if (people.length === 0) return [];
@@ -211,7 +219,6 @@ function corners(rows: readonly Combined[]): Combined["ages"][] {
 
 /** One person a step earlier or later in the list of ages that person can choose from. */
 function neighbouringAges(ages: Combined["ages"], rows: readonly Combined[]): Combined["ages"][] {
-  const months = (age: Combined["ages"][number]) => age.years * 12 + age.months;
   return ages.flatMap((own, i) => {
     const line = [...new Map(rows.map((r) => [months(r.ages[i]!), r.ages[i]!])).values()].sort((a, b) => months(a) - months(b));
     const at = line.findIndex((a) => months(a) === months(own));

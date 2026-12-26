@@ -1,2 +1,0 @@
-ALTER TABLE "plan_study" DROP CONSTRAINT "plan_study_kind_check";--> statement-breakpoint
-ALTER TABLE "plan_study" ADD CONSTRAINT "plan_study_kind_check" CHECK ("kind" IN ('withdrawal_order', 'roth_conversion', 'claiming', 'safe_spending', 'earliest_retirement', 'sensitivity', 'combined'));

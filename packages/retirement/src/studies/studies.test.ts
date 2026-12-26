@@ -266,7 +266,7 @@ describe("candidate lists", () => {
     };
     expect(keys({ settings: { charges: chargesOff() } }).filter((k) => /t\d|aca/.test(k))).toEqual([]);
     const quoted = (doc: RetirementProfileDocInput) => void (doc.spending.healthcare.marketplace = { p1: { benchmarkMonthlyCents: "90000", quotedAtAge: 51 } });
-    expect(keys({ doc: quoted }).filter((k) => k.includes("aca"))).toEqual(["fill:b1:aca", "fill:b2:aca", "fill:b1:aca:s5000", "fill:b2:aca:s5000"]);
+    expect(keys({ doc: quoted }).filter((k) => k.includes("aca"))).toEqual(["fill:b1:aca", "fill:b2:aca", "fill:t0:aca", "fill:b1:aca:s5000", "fill:b2:aca:s5000", "fill:t0:aca:s5000"]);
     // The plan's own rule is the current plan, once.
     const rule = { kind: "fill" as const, bracket: 1, underAcaLimit: false, shareBp: 10_000, window: {} };
     expect(keys({ settings: { conversions: rule } }).slice(0, 4)).toEqual(["none", "fill:b1", "fill:b0", "fill:b2"]);

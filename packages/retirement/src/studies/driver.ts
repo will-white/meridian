@@ -117,6 +117,8 @@ function sameFutures(a: Track, b: Track): boolean {
 export interface Climb {
   /** The choices one step from another. */
   readonly steps: (spec: CandidateSpec) => readonly CandidateSpec[];
+  /** Only the candidates this holds for are stepped from; every one when absent. */
+  readonly among?: (spec: CandidateSpec) => boolean;
   /** How many of the best to step from in a round, and how many of the leaders that fail too many futures: a smaller step of such a rule may not. */
   readonly beam: number;
   readonly beyond: number;
@@ -133,7 +135,7 @@ export async function climb(field: Field, o: Climb): Promise<void> {
   const left = new Set<string>();
   for (;;) {
     // Only those with the climb's own count compare fairly.
-    const known = field.scored().filter((e) => e.track.paths >= o.paths);
+    const known = field.scored().filter((e) => e.track.paths >= o.paths && (o.among?.(e) ?? true));
     const at = [...distinct(field.best(known.length, known), o.beam), ...field.leading(o.beyond, known)].filter((e) => !left.has(e.key));
     if (at.length === 0) return;
     for (const e of at) left.add(e.key);

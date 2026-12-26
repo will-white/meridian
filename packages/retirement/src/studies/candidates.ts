@@ -161,6 +161,8 @@ export function conversionLabels(frozen: StudyInput, window: HouseholdWindow): {
   const lower: Partial<FillRule>[] = [
     ...(surcharges ? [{ bracket: 2, irmaaTier: 0 }, { bracket: 3, irmaaTier: 0 }, { bracket: 3, irmaaTier: 1 }] : []),
     ...(marketplace ? [{ bracket: 1, underAcaLimit: true }, { bracket: 2, underAcaLimit: true }] : []),
+    // The two lines that cost the most to cross, together: before Medicare the one binds, after it the other.
+    ...(surcharges && marketplace ? [{ irmaaTier: 0, underAcaLimit: true }] : []),
   ];
   return {
     none,

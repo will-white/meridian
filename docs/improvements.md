@@ -105,3 +105,54 @@ Decisions:
 - *Caddy stays on `caddy:2-alpine`.* The checks now start the stack behind the newest one.
 
 Not covered: a real phone or browser that trusts the new certificate authority, a real SimpleFIN Bridge, and a passkey in the automated run.
+
+## Combined retirement study
+
+### 1. "What works best together?"
+
+A seventh question on Retirement > Decisions. It searches claiming ages, withdrawal order and Roth conversions at once, against the plan as it is (`packages/retirement/src/studies/combined.ts`, migration `0018_combined_study`). The answer page says what to change, what each part does, and what the gain becomes under other assumptions.
+
+How it searches. All pairs of ages, orders and conversion rules are 9,072 combinations for the couple of the live check, before any refinement. The study runs 350 to 700 of them:
+
+1. On 1,000 futures: one part at a time from the plan, then from three other pairs of ages (all early, all late, one of each); every pair of order and conversion rule at the best ages; then steps to the neighbours of the best three until nothing gains.
+2. On 2,000 futures: the best 20 again, the same steps from there, then finer ones.
+3. On the full count: the best eight, the plan, and the simpler versions of the leader, those that change fewer parts.
+4. The winner and the plan again on 10,000 futures the search has not used. Only these give the verdict and the figures.
+
+Compared with running every combination of the first lists (after-tax wealth; the loss is on fresh futures, against the best choice that any method found):
+
+| Method | G2, 756 combinations | G4, 756 combinations | G3, 2,100 (every second age) |
+| --- | --- | --- | --- |
+| Every combination of the lists | −14.9% | −31.8% | −14.2% |
+| Every combination, then steps | best | −0.7% | −14.1% |
+| Successive halving of all combinations | −14.7% | −7.6% | −18.7% |
+| Successive halving, then steps | best | −0.7% | −1.9% |
+| Several starts, then steps, then finer steps | −2.7% | best | best |
+| Pairs of order and conversions at the best ages, then steps, then finer steps | best | best | best |
+| **Both starts and pairs, then steps, then finer steps** | **best** | **best** | **best** |
+
+So the lists matter less than the steps after them: the best rules lie between the lists' entries. Starts alone missed G2's best, because order and conversions draw on the same pre-tax money and hide each other's worth.
+
+Decisions:
+
+- *Against the lucky winner:* the full count decides among the finalists, choices level with the leader (99%, or within 0.1% of what the plan leaves) count as equal, and of equals the one that changes the fewest parts wins. The figures shown are those of the fresh futures.
+- *Nothing is recommended that leaves distinguishably fewer futures funded*, as in the other studies; "nothing beats your plan" comes with its reasons.
+- *What a part contributes* is shown three ways: alone, added to the others, and its share. The share is the Shapley value, the average of what the part adds over every order of adding it; the shares add up to the whole to the cent.
+- *What the answer depends on:* the same choice against the plan with returns a point higher and lower and without IRMAA, marketplace and state tax, on the fresh futures; and at other heirs' rates, with the rate at which it turns. The search is not repeated under them, and the page says so.
+- *Three goals:* most left after tax (the default), most income over a lifetime, most futures funded.
+- *Claiming ages are whole years*, and a conversion rule is one rule for the whole window. A plan that changes its rule from year to year is not searched.
+
+### 2. The deeper Roth search
+
+The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. Six finalists instead of four.
+
+Gain over converting nothing, fresh futures of seed 1, and the two choices against each other on a third set (seed 777):
+
+| Household | Before | Now | Now less before, third set |
+| --- | --- | --- | --- |
+| G1 | $1,316,198 | $1,323,624 | $8,350 ± 1,178 |
+| G1m | $955,851 | $1,040,521 | $85,138 ± 1,158 |
+| G3 | $154,474 | $185,174 | $29,655 ± 776 |
+| G4 | $43,463 | $48,798 | $5,382 ± 131 |
+
+(± is one standard error.) G1m had lost 8%, not the 1% the gate document supposed: a fill below an IRMAA tier *and* the marketplace limit was never tried. The studies of the old search are marked out of date (`SEARCH_VERSION`), the engine version is unchanged.

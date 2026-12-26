@@ -166,7 +166,7 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G1 roth": ["774d4cca", "fill:b3:t1:s5000:to83"],
   "G1 roth, seed 12345": ["aab84144", "fill:b3:t1:s5000:to82"],
   "G1 order": ["ece9f8f3", "order:proportional"],
-  "G1m roth": ["9c4f149b", "fill:b2:t0:aca:to79"],
+  "G1m roth": ["701b908a", "fill:t0:aca:to79"],
   "G2 order": ["e85469f8", "order:bracket_fill:1"],
   "G3 claiming": ["d2dff9a5", "claim:p1-69-0:p2-62-0"],
   "G3 claiming, seed 12345": ["8bf9d464", "claim:p1-70-0:p2-62-0"],
@@ -176,6 +176,12 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G3 safe spending, seed 12345": ["eb02a215", "7710000"],
   "G3w earliest retirement": ["d0637f67", "p1-63:p2-61"],
   "G4 roth": ["5d74eff9", "fill:b0:s8500:to66"],
+  "G1 combined": ["7feafbe7", "claim:p1-70-0:p2-69-0|order:default|fill:b3:t1:s5000:to83"],
+  "G1m combined": ["43018604", "claim:p1-69-0:p2-69-0|order:default|fill:t0:aca:to78"],
+  "G2 combined": ["c5c9d717", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
+  "G2 combined, seed 12345": ["957e3804", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
+  "G3 combined": ["be5488a1", "claim:p1-68-0:p2-62-0|order:bracket_fill:0|fill:b1:s5000:to66"],
+  "G4 combined": ["44298fd8", "claim:p1-66-0|order:default|fill:b0:s7500:to67"],
 };
 export function expectPinned(name: string, r: StudyResult): void {
   const choice = r.answer === undefined ? r.winnerKey : r.answer.kind === "safe_spending" ? r.answer.annualCents : r.answer.kind === "earliest_retirement" ? (r.answer.answerKey ?? "none") : "";
