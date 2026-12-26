@@ -138,14 +138,38 @@ describe.skipIf(!TEST_DATABASE_URL)("the end of a history", () => {
       expect(await asked()).toEqual([]);
     });
 
-    it("a pending row is asked about once, and its posted form is not asked about again", async () => {
+    it("a pending row is asked about once it has posted, and once only, whatever happens between", async () => {
       await run();
       await sync([item("p1", "11", -1500n, "PAGES AND CO", true)]);
-      expect(await countPurchaseQuestions(t.db)).toBe(1);
-      await answer(false);
+      // Added and counted, not asked about: the hold may still go.
+      expect(await rows()).toEqual(BOTH.map((r) => r.replace("02 -8450 simplefin", "02 -8450 csv")));
+      expect(await countPurchaseQuestions(t.db)).toBe(0);
+      // A sync that lists neither form, as between a hold and its posting.
+      await sync([]);
       await sync([item("f1", "12", -1500n, "PAGES AND CO")]);
+      expect(await asked()).toEqual(["Everyday: 10 Book = 12 PAGES AND CO"]);
+      await answer(false);
+      for (let i = 0; i < 2; i++) await sync([item("f1", "12", -1500n, "PAGES AND CO")]);
       expect(await asked()).toEqual([]);
       expect(await rows()).toHaveLength(3);
+    });
+
+    it("a hold that goes takes nothing of the history with it", async () => {
+      await run();
+      await sync([item("p1", "11", -1500n, "HOLD 991", true)]);
+      const id = async (description: string) => (await t.db.select().from(transaction).where(eq(transaction.rawDescription, description)))[0]!.id;
+      const [book] = await t.db.select().from(transaction).where(eq(transaction.date, "2026-10-10"));
+      // A question of an earlier version about the pending row: neither shown nor answered.
+      await t.db.insert(purchaseQuestion).values({ historyId: book!.id, bankId: await id("HOLD 991") });
+      expect([await countPurchaseQuestions(t.db), await asked()]).toEqual([0, []]);
+      for (const same of [true, false]) await expect(answerPurchaseQuestion(t.db, { historyId: book!.id, bankId: await id("HOLD 991"), same }, AUDIT, CLOCK)).rejects.toMatchObject({ status: 404, code: "not_asked" });
+      await sync([]);
+      expect(await rows()).toEqual(["02 -8450 csv Groceries", "10 -1500 csv Books"]);
+      // Posted later under another text: asked about, and the answer keeps the category and the note.
+      await sync([item("f1", "13", -1500n, "PAGES AND CO")]);
+      const q = await answer(true);
+      expect(await rows()).toEqual(["02 -8450 csv Groceries", "13 -1500 simplefin Books"]);
+      expect((await t.db.select().from(transaction).where(eq(transaction.id, q.bank.id)))[0]).toMatchObject({ notes: "a gift" });
     });
 
     it("a pending row that posts with a tip: 13.00 is asked about only once it is the history's 15.00", async () => {
@@ -158,14 +182,14 @@ describe.skipIf(!TEST_DATABASE_URL)("the end of a history", () => {
       expect(await rows()).toEqual(["02 -8450 csv Groceries", "12 -1500 simplefin Books"]);
     });
 
-    it("a question goes when the pending row it is about goes, or posts as another amount", async () => {
+    it("a pending row that posts as another amount is no question, and one about a row the bank corrects goes", async () => {
       await run();
       await sync([item("p1", "11", -1500n, "PAGES AND CO", true)]);
       await sync([item("p1", "11", -1700n, "PAGES AND CO", false)]);
       expect(await asked()).toEqual([]);
-      await sync([item("p1", "11", -1700n, "PAGES AND CO"), item("p2", "12", -1500n, "KIOSK", true)]);
+      await sync([item("p1", "11", -1700n, "PAGES AND CO"), item("p2", "12", -1500n, "KIOSK")]);
       expect(await countPurchaseQuestions(t.db)).toBe(1);
-      await sync([item("p1", "11", -1700n, "PAGES AND CO")]);
+      await sync([item("p1", "11", -1700n, "PAGES AND CO"), item("p2", "12", -1600n, "KIOSK")]);
       expect(await asked()).toEqual([]);
     });
 
@@ -190,6 +214,70 @@ describe.skipIf(!TEST_DATABASE_URL)("the end of a history", () => {
         await answer(true);
       }
       expect(await rows()).toEqual([...["07", "08", "09", "10", "11"].map((d) => `${d} -400 simplefin Cafes`), "13 -400 simplefin -"]);
+    });
+
+    // The history's coffees of the 1st to the 10th, 4.00 each, under the bank's own words.
+    const DAYS = Array.from({ length: 10 }, (_, i) => String(i + 1).padStart(2, "0"));
+    const coffees = (words = "CORNER COFFEE") => history(...DAYS.map((d) => `${d},Everyday,Coffee,${words},Cafes,,,-4.00`));
+    const total = async () => (await rows()).length;
+
+    for (const via of ["feed", "csv"] as const) {
+      it(`${via}: a coffee paid in cash, which the bank does not have, does not swallow the one after the end`, async () => {
+        // The bank has the 1st and the 3rd to the 11th. Ten of the history and the 11th's: eleven coffees, 44.00.
+        await run(coffees());
+        const bank = ["01", ...DAYS.slice(2), "11"];
+        if (via === "feed") {
+          await sync(bank.map((d) => item(`c${d}`, d, -400n, "CORNER COFFEE")));
+          expect(await total()).toBe(11);
+          // If it asks, about the last one only, and "two purchases" leaves the eleven.
+          for (const q of await listPurchaseQuestions(t.db)) expect(q.bank.date).toBe("2026-10-11");
+        } else {
+          const list = mapped("csv2", bank.map((d) => [d, -400n, "CORNER COFFEE"]));
+          const { suspects } = await matchCsvFile(t.db, everyday, list);
+          await importCsvFile(t.db, { accountId: everyday, rows: list, importLogId: await log("csv") });
+          // Added, or listed for the household to say; never dropped in silence.
+          expect((await total()) + suspects.size).toBe(11);
+        }
+      });
+    }
+
+    it("a bank that lists fewer days than it was asked for: the coffees after the end are new", async () => {
+      // Asked from July on, it lists the 4th to the 12th. Ten of the history, and the 11th and 12th: twelve coffees, 48.00.
+      const list = ["04", "05", "06", "07", "08", "09", "10", "11", "12"].map((d) => item(`c${d}`, d, -400n, "CORNER COFFEE"));
+      const { id } = await run(coffees());
+      await sync(list);
+      expect(await total()).toBe(12);
+      // Nothing says whether this bank posts on the day or the next: the 11th's may be the 10th's.
+      expect(await asked()).toEqual(["Everyday: 10 CORNER COFFEE = 11 CORNER COFFEE"]);
+      await undoImport(t.db, id, AUDIT, { force: true });
+      await t.db.delete(transaction);
+      // Four purchases met once, each on its own day, say that it posts on the day. Sixteen rows, no question.
+      const once = [["05", 1100, "SHOP A"], ["06", 1200, "SHOP B"], ["07", 1300, "SHOP C"], ["08", 1400, "SHOP D"]] as const;
+      await run([coffees(), ...once.map(([d, c, words]) => `2026-10-${d},Everyday,Shop,${words},Things,,,-${c / 100}.00`)].join("\n"));
+      await sync([...list, ...once.map(([d, c, words]) => item(words, d, BigInt(-c), words))]);
+      expect(await total()).toBe(16);
+      expect(await asked()).toEqual([]);
+    });
+
+    it("two shops with one price and a word in common keep their own categories", async () => {
+      // Both 10.00: on one day, a day later, and with the bank's ids in either order.
+      const cat = async (words: string) => (await t.db.select({ name: category.name }).from(transaction).innerJoin(category, eq(category.id, transaction.categoryId)).where(eq(transaction.rawDescription, words)))[0]?.name;
+      for (const [books, fresh, theirBooks, theirFresh] of [["05", "05", "05", "05"], ["05", "06", "07", "06"], ["05", "05", "06", "05"]] as const) {
+        for (const ids of [["a", "b"], ["b", "a"]] as const) {
+          await t.db.delete(transaction);
+          await run(history(`${books},Everyday,Books,AMAZON BOOKS,Books,,,-10.00`, `${fresh},Everyday,Fresh,AMAZON FRESH,Groceries,,,-10.00`, "10,Everyday,Fuel,,Car,,,-1.00"));
+          await sync([item(ids[0], theirFresh, -1000n, "AMAZON FRESH"), item(ids[1], theirBooks, -1000n, "AMAZON BOOKS")]);
+          expect([await cat("AMAZON BOOKS"), await cat("AMAZON FRESH"), await total()]).toEqual(["Books", "Groceries", 3]);
+        }
+      }
+    });
+
+    it("a row entered by hand does not take the bank's row from the history's", async () => {
+      // The book of the 5th posts on the 6th, the day of a lunch of 15.00 entered by hand: two purchases, 30.00.
+      await run(history("05,Everyday,Book,,Books,,,-15.00", "12,Everyday,Fuel,,Car,,,-40.00"));
+      await t.db.insert(transaction).values({ accountId: everyday, date: "2026-10-06", amountCents: -1500n, rawDescription: "Lunch with Bob", source: "manual" });
+      await sync([item("f1", "06", -1500n, "PAGES AND CO")]);
+      expect(await rows()).toEqual(["06 -1500 manual -", "06 -1500 simplefin Books", "12 -4000 csv Car"]);
     });
 
     it("keeps an edit made on the bank's row", async () => {
@@ -242,6 +330,21 @@ describe.skipIf(!TEST_DATABASE_URL)("the end of a history", () => {
       expect(left[0]!.transferPairId).not.toBeNull();
       expect(await countPurchaseQuestions(t.db)).toBe(0);
     });
+
+    for (const withLines of [false, true]) {
+      it(`a bank's row that is half of a transfer gets no ${withLines ? "split lines" : "category"} from the answer`, async () => {
+        const savings = await newAccount("Savings", { type: "savings" });
+        // The history calls 200.00 spending; the bank shows both halves of a transfer.
+        await run(withLines ? history("10,Everyday,Put aside,,Books,,,-50.00", "10,Everyday,Put aside,,Clothing,,,-150.00") : history("10,Everyday,Put aside,,Books,,,-200.00"));
+        await sync([item("a", "11", -20000n, "XFER 1")]);
+        await sync([item("b", "11", 20000n, "XFER 1")], savings);
+        await pairTransfersInDb(t.db, { since: "2026-10-01", until: TODAY });
+        await answer(true);
+        const left = await t.db.select().from(transaction);
+        expect(left.map((r) => [r.externalId, r.isTransfer, r.categoryId, r.transferPairId !== null]).sort()).toEqual([["a", true, null, true], ["b", true, null, true]]);
+        expect(await t.db.select().from(split)).toEqual([]);
+      });
+    }
 
     it("a transfer with one half from the bank keeps its other half", async () => {
       await newAccount("Savings", { type: "savings" });

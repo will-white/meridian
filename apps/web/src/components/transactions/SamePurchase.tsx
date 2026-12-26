@@ -23,7 +23,7 @@ export function SamePurchaseList({ questions, viewer, busy, onAnswer }: { questi
     <section className="panel same-purchase" aria-labelledby="same-purchase-title">
       <h2 id="same-purchase-title">{one ? "One purchase may be here twice" : `${questions.length} purchases may be here twice`}</h2>
       <p className="small muted">
-        The bank sent {one ? "a transaction" : "transactions"} with the amount of {one ? "one" : "ones"} your imported history has, within a few days and under another text. Both are counted until {viewer ? "the owner answers" : "you answer"}.
+        The bank sent {one ? "a transaction" : "transactions"} with the amount of {one ? "one" : "ones"} your imported history has, within a few days. Both are counted until {viewer ? "the owner answers" : "you answer"}.
       </p>
       <ul>
         {questions.map((q) => {
@@ -63,7 +63,6 @@ function Row({ from, row }: { from: string; row: PurchaseQuestionView["history"]
     <p>
       <span className="muted small">{from}</span> {shortDate(row.date)} · {row.description} · <strong>{money(row.amountCents)}</strong>
       {row.categoryName !== null && ` · ${row.categoryName}`}
-      {row.pending && " · pending"}
     </p>
   );
 }

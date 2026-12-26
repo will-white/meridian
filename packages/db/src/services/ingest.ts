@@ -218,7 +218,7 @@ export const inOwnWords = (ends: ReadonlyMap<string | null, IsoDate>, rows: Read
   dayDistance: (row, item) => (item.date <= (ends.get(rows.get(row.id)?.importLogId ?? null) ?? "") ? purchaseDays(row, item) : Number.POSITIVE_INFINITY),
 });
 
-/** The days a bank's list covers, from the first to the last it could name a purchase of. */
+/** The days a bank's list covers: those of its first row and its last. What was asked for says less, a bank may give fewer days. */
 export interface ListedDays {
   from: IsoDate;
   to: IsoDate;
@@ -229,10 +229,12 @@ export interface ListedDays {
  * the items of it, as sequences (`alignPurchases`). A pair counts when the texts share something,
  * and without that when the item's day is one the history covers: up to its last one, each purchase of
  * the account is in it, whatever it calls it. After that day an equal amount alone is a question for
- * the household (`purchaseQuestions.ts`), so such a pair is left out. `rows` may hold rows of other
- * sources too, which need a common text: a bank file's coffee of today is not yesterday's.
+ * the household (`purchaseQuestions.ts`), so such a pair is left out, and so is one that
+ * may as well be a new purchase (not `sure`). `rows` may hold rows of other sources too,
+ * which need a common text: a bank file's coffee of today is not yesterday's. `feedLists`: the ids
+ * the feed lists now; a row named by another one was pending there and has posted.
  */
-export async function matchHistoryRows(tx: DbOrTx, accountId: string, rows: readonly TxnRow[], items: readonly Item[], listed: ListedDays): Promise<Map<string, TxnRow>> {
+export async function matchHistoryRows(tx: DbOrTx, accountId: string, rows: readonly TxnRow[], items: readonly Item[], listed: ListedDays, feedLists?: ReadonlySet<string>): Promise<Map<string, TxnRow>> {
   const out = new Map<string, TxnRow>();
   if (!rows.some(isHistoryRow) || items.length === 0) return out;
   const ends = await historyEnds(tx, accountId);
@@ -241,8 +243,20 @@ export async function matchHistoryRows(tx: DbOrTx, accountId: string, rows: read
   const byId = new Map(rows.map((r) => [r.id, r]));
   const itemOf = new Map(items.map((i) => [i.externalId, i]));
   const similarity = similarityCache();
-  for (const [externalId, id] of alignPurchases(rows.map(asCandidate), items, { maxDays: DUPLICATE_MAX_DAYS, end, listed })) {
-    const row = byId.get(id)!;
+  const atBank = new Map<string, "file" | "posted">();
+  for (const ids of chunk([...byId.keys()], 500)) {
+    const named = await tx
+      .select({ id: transactionAlias.transactionId, externalId: transactionAlias.externalId, source: transactionAlias.source })
+      .from(transactionAlias)
+      .where(and(inArray(transactionAlias.transactionId, ids), sql`${transactionAlias.externalId} not like 'hist:%'`));
+    for (const a of named) {
+      if (a.source !== "simplefin" || feedLists === undefined) atBank.set(a.id!, atBank.get(a.id!) ?? "file");
+      else if (!feedLists.has(a.externalId)) atBank.set(a.id!, "posted");
+    }
+  }
+  for (const [externalId, { rowId, sure }] of alignPurchases(rows.map((r) => ({ ...asCandidate(r), needsText: !isHistoryRow(r), atBank: atBank.get(r.id) })), items, { maxDays: DUPLICATE_MAX_DAYS, end, listed })) {
+    if (!sure) continue;
+    const row = byId.get(rowId)!;
     const item = itemOf.get(externalId)!;
     if ((isHistoryRow(row) && item.date <= endOf(row)) || similarity(row.rawDescription, item.description) > 0) out.set(externalId, row);
   }
@@ -298,7 +312,7 @@ export async function findSameTransactions(
   accountId: string,
   source: "simplefin" | "csv",
   items: readonly IncomingTransaction[],
-  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[]; sameDay?: boolean; listed?: ListedDays } = {},
+  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[]; sameDay?: boolean; listed?: ListedDays; feedLists?: ReadonlySet<string> } = {},
 ): Promise<Map<string, TxnRow>> {
   const out = new Map<string, TxnRow>();
   if (items.length === 0) return out;
@@ -396,7 +410,7 @@ export async function findSameTransactions(
   const listed = options.listed ?? { from: days[0]!, to: days[days.length - 1]! };
   const takeHistory = async (candidates: readonly TxnRow[], left: readonly IncomingTransaction[]) => {
     const waiting = left.filter((i) => !out.has(i.externalId));
-    for (const [ext, row] of await matchHistoryRows(tx, accountId, candidates.filter((r) => !used.has(r.id)), waiting.map(asIncoming), listed)) {
+    for (const [ext, row] of await matchHistoryRows(tx, accountId, candidates.filter((r) => !used.has(r.id)), waiting.map(asIncoming), listed, options.feedLists)) {
       out.set(ext, row);
       used.add(row.id);
     }
@@ -492,7 +506,8 @@ export async function foldInto(
 ): Promise<TxnRow> {
   const merged: TxnRow = { ...into };
   const takesTransfer = from.isTransfer && from.transferPairId === null && !into.isTransfer && !into.categoryLocked;
-  const takesCategory = !takesTransfer && !into.categoryLocked && (from.categoryLocked || (into.categoryId === null && from.categoryId !== null));
+  // A transfer has no category, and no split lines.
+  const takesCategory = !takesTransfer && !into.isTransfer && !into.categoryLocked && (from.categoryLocked || (into.categoryId === null && from.categoryId !== null));
   if (takesTransfer) {
     merged.isTransfer = true;
     merged.categoryId = null;
@@ -721,7 +736,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     // An OFX file can hold ids of two schemes (its own and content ids): a row one of its ids names is that id's purchase, not another's.
     const named = feed ? [] : [...[...existing.values()].map((r) => r.id), ...aliasedRows];
     const dates = items.map((i) => i.date).sort();
-    const listed = dates.length > 0 ? { listed: { from: options.windowStart !== undefined && options.windowStart < dates[0]! ? options.windowStart : dates[0]!, to: dates[dates.length - 1]! } } : {};
+    const listed = dates.length > 0 ? { listed: { from: dates[0]!, to: dates[dates.length - 1]! }, ...(feed ? { feedLists: new Set(byId.keys()) } : {}) } : {};
     const folds = await findSameTransactions(tx, options.accountId, options.source, replacing, { exclude: replacedIds, ...listed });
     const remaining = fresh.filter((f) => !replacements.has(f.externalId));
     const sameAs = await findSameTransactions(tx, options.accountId, options.source, remaining, {

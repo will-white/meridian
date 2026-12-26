@@ -34,6 +34,8 @@ export interface OfxBankMatches {
   suspects: Map<string, TxnRow>;
   /** Of those, the ones that are one part of a history's joined row. */
   parts: Map<string, Part>;
+  /** The duplicates that are rows of another app's history (`CsvFileMatches.inHistory`). */
+  inHistory: Map<string, TxnRow>;
   /** By the id a correction names: the ledger row, when there is one. */
   corrected: Map<string, TxnRow>;
 }
@@ -151,12 +153,12 @@ async function findSuspects(tx: DbOrTx, accountId: string, rows: readonly Mapped
 /** What the ledger has of a statement's rows: read only, the same rules as `importOfxBankRows`. */
 export async function matchOfxBankRows(db: DbOrTx, accountId: string, mapping: OfxBankMapping, range: Coverage): Promise<OfxBankMatches> {
   const { rows, listedIds, reused, changed } = await ownIds(db, accountId, mapping);
-  const { externalIds: duplicates, rowIds } = await csvDuplicates(db, accountId, rows, { sameDay: true });
+  const { externalIds: duplicates, rowIds, inHistory } = await csvDuplicates(db, accountId, rows, { sameDay: true });
   const open = rows.filter((r) => !duplicates.has(r.externalId));
   const suspects = await findSuspects(db, accountId, rows, open, listedIds, range, rowIds);
   const history = await probablyInHistory(db, accountId, open.filter((r) => !suspects.has(r.externalId)), new Set([...rowIds, ...[...suspects.values()].map((r) => r.id)]));
   const named = await rowsByFileId(db, accountId, [...new Set(mapping.corrections.map((c) => c.correctsId))]);
-  return { rows, reused, changed, duplicates, suspects: new Map([...suspects, ...history.rows]), parts: history.parts, corrected: new Map([...named].map(([id, k]) => [id, k.row])) };
+  return { rows, reused, changed, duplicates, suspects: new Map([...suspects, ...history.rows]), parts: history.parts, inHistory, corrected: new Map([...named].map(([id, k]) => [id, k.row])) };
 }
 
 export interface OfxBankImportResult extends CsvImportResult {
@@ -184,7 +186,7 @@ export async function importOfxBankRows(db: Db, input: ImportOfxBankInput): Prom
     await lockLedger(tx);
     const found = await matchOfxBankRows(tx, input.accountId, { ...input.mapping, corrections: [] }, input.range);
     const suspects = input.importSuspects ? 0 : found.suspects.size;
-    if (!input.importSuspects) await journaled(tx, input.importLogId, () => leaveOut(tx, input.accountId, found.suspects, found.parts, found.rows, input.importLogId));
+    if (!input.importSuspects) await journaled(tx, input.importLogId, () => leaveOut(tx, input.accountId, new Map([...found.inHistory, ...found.suspects]), found.parts, found.rows, input.importLogId));
     const result = await importCsvRows(tx, { accountId: input.accountId, rows: found.rows, importLogId: input.importLogId, sameDay: true });
     if (input.importSuspects) await keepFileRows(tx, input.accountId, found.suspects);
     const balanceWritten = input.balance ? await importStatementBalance(tx, { accountId: input.accountId, date: input.balance.date, balanceCents: input.balance.amountCents, importLogId: input.importLogId, today: input.today }) : null;

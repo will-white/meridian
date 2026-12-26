@@ -159,7 +159,7 @@ Decisions:
 - *Three goals:* most left after tax (the default), most income over a lifetime, most futures funded.
 - *Claiming ages are whole years*, and a conversion rule is one rule for the whole window. A plan that changes its rule from year to year is not searched.
 
-The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 with the reserve choices of 3 below (15 of 15, 61 minutes on a shared 4-processor machine; the seconds of G1 to G5 are from the run before them, which gave the same answers): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
+The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 with the reserve choices of 3 below (15 of 15, 61 minutes on a shared 4-processor machine; the seconds of G1 to G5 are from the run before them, which gave the same answers), and again with the further looks and G7 (17 of 17; G7 in 14 minutes, the others in 81, on a busier machine; no other answer moved): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
 
 | Household | Choice | Gain | Funded, plan and choice | From ages, order, conversions | Seconds, 3 threads and none |
 | --- | --- | --- | --- | --- | --- |
@@ -170,10 +170,11 @@ The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-
 | G4 | 66; 75% of the room under the 10% bracket, to 67 | $53,051 ± 865 | 6,973 and 6,991 (chance) | $3,640, none, $49,410 | 50, 102 |
 | G5 | 69 and 66; 75% of the room under the 12% bracket, to 89 | $1,274,469 ± 11,385 | 9,732 and 9,738 (chance) | $21,167, none, $1,253,302 | 161, 354 |
 | G6 | 69; 60% of the room under the 22% bracket, to 82 | $658,674 ± 6,846 | 9,780 and 9,779 (chance) | $27,235, none, $631,439 | 113, 242 |
+| G7, seed 778 | 70 and 68; the room under the 10% bracket, to 80 | $765,809 ± 4,947 | 9,961 and 9,965 (chance) | $45,691, none, $720,119 | 234, 422 |
 
 G2's order costs money alone and earns it beside the conversions; its share averages the two, and the page shows all three figures.
 
-Against the choice of each single study on a third set of futures (seed 777), it is ahead of all twenty-one by more than chance. The closest is the Roth study's:
+Against the choice of each single study on a third set of futures (seed 777), it is ahead of all twenty-four by more than chance. The closest is the Roth study's:
 
 | Household | Combined, less the Roth study's choice |
 | --- | --- |
@@ -184,10 +185,11 @@ Against the choice of each single study on a third set of futures (seed 777), it
 | G4 | $4,605 ± 325 |
 | G5 | $23,019 ± 643 |
 | G6 | $100,821 ± 2,638 |
+| G7, seed 778 | $273,702 ± 1,915 |
 
 G2 under seed 12345 gives the same choice. Asked again of G2's saved choice, the study says that nothing beats it.
 
-Limits: the search is not proved to find the best combination; it was compared with full lists on three households only. "Not fewer futures funded" is judged against your plan, not against the other choices: on G4 the combined choice leaves more money but funds 6,991 futures, the Roth study's choice alone 7,064. Look for "Most futures funded" when that matters more. It took 50 to 161 seconds on three threads against the 15-minute limit; without threads 102 to 354.
+Limits: the search is not proved to find the best combination; it was compared with full lists on three households only. "Not fewer futures funded" is judged against your plan, not against the other choices: on G4 the combined choice leaves more money but funds 6,991 futures, the Roth study's choice alone 7,064. Look for "Most futures funded" when that matters more. It took 50 to 234 seconds on three threads against the 15-minute limit; without threads 102 to 422.
 
 ### 2. The deeper Roth search
 
@@ -223,10 +225,10 @@ In the four that stay, 2 to 19 futures in 10,000 were won: too few to tell from 
 
 *The repair* (`conclude` and `nextReserve` in `packages/retirement/src/studies/driver.ts`). The first check is as it was. Only when it fails, up to two more choices are checked, one after the other, each with the plan it is compared with on 10,000 futures of its own that nothing has seen.
 
-- *Which one is next* is decided on all futures seen so far, those of the failed checks included, so what led by luck falls back. Up to eight choices are looked at, one of each other rule first. A reserve must fund no fewer futures than the plain plan there, net. If none does, it may fund one fewer in 10,000. Its middle future must gain too.
+- *Which one is next* is decided on all futures seen so far, those of the failed checks included, so what led by luck falls back. Eight choices are looked at, one of each other rule first. If none of them stands, the next eight are, up to four times, and a rule refused in three forms is left out then. A reserve must fund no fewer futures than the plain plan there, net. If none does, it may fund one fewer in 10,000. Its middle future must gain too.
 - *A stricter measure.* A choice without a gain passes the first check once in 40 (95%, two-sided), a reserve once in 400. All tries together let one through at most 3 times in 100 (2.5% + 2 × 0.25%), however the choices were found. "No more futures fail" is judged at 95% for a reserve as for a first choice.
 - *When none holds,* the first choice stays as "not confirmed", and the page lists the others that were tried.
-- `StudyConfirm.failed` keeps every failed check with its seed, and the reason `check_failed` its numbers. The parts and conditions of a combined answer are measured on the futures of the check that decided.
+- `StudyConfirm.failed` keeps every failed check with its seed, and the reason `check_failed` its numbers. A reserve with a clear average gain that the middle future has no part in is told as that, not as "not clear enough". The parts and conditions of a combined answer are measured on the futures of the check that decided.
 - Stored answers of all four comparison studies are marked out of date (`SEARCH_VERSION`).
 
 *Is trying again picking the lucky one?* The Roth study's own code ran on made-up futures, 600 studies in each world. Gains vary by $100,000 a future; futures won and lost are per 10,000:
@@ -246,12 +248,15 @@ The first check cannot see a loss of a few futures in 10,000 reliably, and could
 
 *On futures no study saw* (seeds 777, 778 and 779, plain runs), each of the 11 reserves the survey recommended had its gain again, by far more than chance (the claiming one by futures funded, its goal). Futures won and lost over the 30,000: 31 and 0, 0 and 0, 43 and 20, 45 and 34, 1 and 0, 0 and 3, 35 and 17, 4 and 4, 27 and 1, 14 and 1, 35 and 16.
 
+*The first eight can all be the wrong ones.* The review found a couple of 42 and 39 (G7 in the gates, seed 778) that got "not confirmed" although good choices stood further down: their plan funds 9,961 of 10,000 futures, 281 combinations in 19 rules were waiting, and the eight that gained most were all large conversions that lose the same few futures. Hence the further looks. The second eight held one that stands: the 10% bracket to 80 with claims at 70 and 68, $765,809 ± 4,947, 11 won and 7 lost on its check. On three seeds no study saw it gained $758,000 to $765,000, 32 won and 18 lost together. It ran 1,144,000 futures in place of 931,000. The made-up worlds were run again with the further looks: a reserve was let through in none of 1,200 studies where nothing gains, in 1 of 400 by futures funded with 20 won and 20 lost at random, and in 1 of 400 where every choice loses 12.
+
 *The known household* (single, born 1982; G6 in the gates). The whole 12% bracket to 80 fails its check (0 won, 10 lost). The answer is now 75% of that bracket to 77: $566,532 ± 5,163, 6 futures won and 3 lost. In the built app it took 94 s on three threads of a busy machine.
 
 *Known limits.*
 
 - A reserve is chosen for safety before money: it can gain clearly less than the choice that failed, once $1.9 million against $3.1 million.
-- With many combinations and a loss spread at random over them, unlike in any household seen, eight choices are too few to find the good ones: in 40 such made-up combined studies 29 first checks failed and no reserve was found. The answer is then "not confirmed", as before.
+- *Four times eight can still be too few.* In 40 made-up combined studies with a loss spread at random over the combinations, 30 first checks failed and no reserve was found. The answer is then "not confirmed", as before.
+- *A loss of a few futures in 10,000 can pass every count.* A single person born in 1990 (IRA $369,000, retiring at 61) is told, by the Roth study, to convert a quarter of the room under the 24% bracket to 77. The check won and lost too few to tell. Over 120,000 other futures it won 10 and lost 51, about 3 in 10,000, for a gain of $513,915 on average. Only far more futures would show that before the answer. "No more futures fail" means: none that 10,000 futures can show.
 - A study whose first choice fails takes longer: G6 81 s on three threads and 153 s without, against the 15-minute limit.
 
 ## Import lane
@@ -346,30 +351,49 @@ The undo took 20 s at first (with 40,827 rows): each created payee asked the who
 
 *Sequences instead of the nearest day* (`packages/shared/src/alignPurchases.ts`). A coffee at one price every morning that posts a day later was paired with the wrong day all along the history, and the last one was left over. The rows of one amount are now paired as two sequences in date order, by how long this bank takes to post, which the amounts met only once show. This applies wherever a feed or a bank's file meets a history.
 
+- *The likeliest reading wins, and doubt is said.* Each reading is weighed under four kinds of bank: one that dates a purchase on its day, one that does so a day later, one that takes up to three days, and an unknown one. A history row the bank does not have (cash, another card) counts as one in a hundred. A bank row after the history's end is joined only when the reading that makes it new is twenty times less likely; else it is a question, or listed for a file.
+- *The bank's list covers the days from its first row to its last,* not the days it was asked for. Many banks give fewer.
+- *Texts first.* Rows whose texts are each other's closest are paired first, then those that share something, then the rest by the amount. Two shops of one price that share a word keep their own categories.
+- *A row entered by hand* or by another file is the bank's row only with a text in common, so it no longer takes the bank's row away from the history's.
+- *What the bank is known to have* is not taken for missing: a row that one of its files named, or that it listed as pending and lists no more.
+- *A file is imported as its preview said.* The duplicates in the history are fixed together with the rows listed as probably there.
+
 *A file* (CSV, OFX, a newer export). A row left over with the amount of a free history row within 5 days, or of one part of a joined row, is listed in the preview as probably there and left out. Ticking "import as well" records it as another purchase, so the feed does not ask about it later. Undo of the file takes both back.
 
-*A sync or a linked account* has no preview. The row is added, both count, and Transactions shows both at the top with two buttons (`purchaseQuestions.ts`, migration `0020_purchase_question`); the dashboard's review list links to it. "Same purchase" keeps the bank's row with the history's category, notes, tags, split and transfer; edits made on the bank's row win. "Two purchases" keeps both. Neither is asked again, by later syncs or another import. A question goes by itself when its reason does: the bank's own row of that purchase arrives, a pending row vanishes or posts with another amount, or the history is undone. If both halves of a transfer are in question, one answer covers both accounts. A viewer sees the rows without the buttons. Doubles of this kind that are in the ledger already are asked about at the next sync of the account.
+*A sync or a linked account* has no preview. The row is added, both count, and Transactions shows both at the top with two buttons (`purchaseQuestions.ts`, migration `0020_purchase_question`); the dashboard's review list links to it. "Same purchase" keeps the bank's row with the history's category, notes, tags, split and transfer; edits made on the bank's row win. "Two purchases" keeps both. Neither is asked again, by later syncs or another import. A question goes by itself when its reason does: the bank's own row of that purchase arrives, the bank corrects the amount, or the history is undone. *A pending row is asked about only once it has posted.* Until then it is added and counted. A hold can vanish or post under another id, and an answer about it would then have taken the history's row along, or been asked for again. If the bank's row is half of a transfer, it stays one: the history's category or split lines are not put on it. If both halves of a transfer are in question, one answer covers both accounts. A viewer sees the rows without the buttons. Doubles of this kind that are in the ledger already are asked about at the next sync of the account.
 
 *Why these defaults.* 600 random households (20 days of purchases, a history of the first 14, posting after 0 to 3 days, a coffee and a bus fare at one price, round prices at several shops; a third each by daily syncs, a CSV followed by a sync, and a linked account):
 
-| | Before | Now |
-| --- | --- | --- |
-| Purchases there twice at the end | 1,895 | 3, in 3 households |
-| Purchases missing at the end | 0 | 0 |
-| Questions after a sync or a link | none | 361: 349 the same purchase, 12 another one |
-| File rows listed as probably there | none | 400, all of them there |
+| At the end, every question answered rightly | Adding without asking | First version | Now |
+| --- | --- | --- | --- |
+| Purchases there twice, one in a household | 1,895 | 3 | 7 |
+| Purchases missing | 0 | 0 | 0 |
+| Questions after a sync or a link (the same purchase) | none | 361 (349) | 419 (410) |
+| File rows listed as probably there (really there) | none | 400 (400) | 445 (445) |
 
-"Now" is after every question is answered rightly. Joining without asking would have lost 12 real purchases silently; adding without asking would have left 349 twice. A preview shows what is left out before anything is written, so there leaving out is the default; a sync cannot, so it keeps both. The simulation is invented, so the shares are not a forecast for a real bank.
+Joining without asking would lose real purchases silently; adding without asking would leave hundreds twice. A preview shows what is left out before anything is written, so there leaving out is the default; a sync cannot, so it keeps both.
+
+The first version was right only while the bank had every row of the history. Its review found real purchases dropped without a notice: a coffee paid in cash shifted all later ones, and the coffee after the history's end was taken for the last one in it. The same 600 households made harder:
+
+| Purchases missing / there twice at the end | First version | Now |
+| --- | --- | --- |
+| The bank lacks 3% of the history's purchases | 95 / 0 | 37 / 5 |
+| The bank's list begins 6 days later than asked for | 129 / 66 | 13 / 9 |
+| The history begins 12 days before the bank's list | 0 / 87 | 2 / 14 |
+
+On the review's own random households (1,200, with 143,880 purchases; a question or a listed row is not counted as a mistake), the first version lost 281 purchases without a notice and had 114 twice without one; now 9 and 9.
+
+The simulation is invented, so the shares are not a forecast for a real bank.
 
 *Known limits.*
 
-- The 3 left are the coffee or the fare, shifted by a day somewhere in the sequence.
-- If the history begins 12 days before the bank's list, which coffee that list begins with is a guess: 87 rows too many in 600 such households, none missing.
+- What is left over in these tables is the coffee or the fare, at one price nearly every day. On a day the history covers, an equal amount is its row. So if the bank lacks one coffee and the history another a few days off, the two count as one, and nothing says so. Compare the account with a statement after the first syncs.
+- A coffee every day and nothing met once leaves open whether this bank posts on the day or the next. Then the last one is asked about even when its text is the same.
 - More than 5 days between the two dates is not asked about.
 - The listed rows of a file are imported all or none. If one of several is another purchase, import them and delete the doubles, or add that one by hand.
 - "Same purchase" has no undo; add the other by hand if it was wrong.
 
-*Tests.* `alignPurchases.test.ts`, `purchaseQuestions.test.ts` (each way in, both answers, pending rows, a tip, a daily coffee, splits, transfers, undo before and after an answer) and `purchaseQuestions.property.test.ts` (12 households; `HISTORY_WORLDS=600` prints the counts above), one case in the API and one suite in the web app. In Chromium at 1280 and 390 px, as owner and viewer: the dashboard's link, both rows, both answers, gone after a reload; no sideways scroll, no console errors.
+*Tests.* `alignPurchases.test.ts`, `purchaseQuestions.test.ts` (each way in, both answers, pending rows, a vanished hold, a tip, a daily coffee, one paid in cash, a short list, two shops of one price, a row entered by hand, splits, transfers, undo before and after an answer) and `purchaseQuestions.property.test.ts` (12 households, and the same 12 made harder; `HISTORY_WORLDS=600` prints the counts above, with `HISTORY_CASH=0.03`, `HISTORY_SHORT=6` or `HISTORY_EARLIER=12` those of the second table), one case in the API and one suite in the web app. In Chromium at 1280 and 390 px, as owner and viewer: the dashboard's link, both rows, both answers, gone after a reload; no sideways scroll, no console errors.
 
 ## Fix round
 
@@ -429,3 +453,18 @@ Backups are copied through Docker (Operations lane, 2). `.env.example` says that
 **The stack.** Built and started once, with a new database: owner and viewer, trades, positions, the history of another app through the page, a bank CSV that took a joined row apart, a run of 10,000 paths in 1.8 s, a combined study in 82 s, a backup and its restore check. Then 43 pages, each as owner and viewer at 1280 and 390 px: no console error, no failed request, no sideways scroll.
 
 **Speed.** `PERF=1` ran eight times with nothing else going, 9 of 9 each time; the figures are in `docs/phase-6-gate.md`.
+
+## Review of the two last fixes
+
+2026-12-26, by an agent who built neither: eight findings, each reproduced before it was fixed. The rules are in the sections named.
+
+| Found | Now |
+| --- | --- |
+| The combined study gave up when the first eight others all failed, on a household like many | Up to four times eight ("Combined retirement study", 3); the couple is G7 in the gates |
+| A recommended reserve lost 51 futures and won 10 of 120,000 | Not changed: 10,000 futures cannot show 3 in 10,000. Under "Known limits" there |
+| A reserve refused because its middle future gains nothing was told as "not clear enough" | Its own text |
+| A sync or a file dropped real purchases without a notice when the bank lacked a row of the history, or listed fewer days than asked for | Import lane, 4 |
+| Two shops of one price that share a word swapped categories | Texts first |
+| "Same purchase" on a hold that vanished lost the purchase, or its category and notes; "two purchases" on one was asked again | Only posted rows are asked about |
+| A row entered by hand took the bank's row, and the history's was left over | It needs a text in common |
+| "Same purchase" could put a category or split lines on a transfer | It does not |

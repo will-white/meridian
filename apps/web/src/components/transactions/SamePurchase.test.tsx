@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { SamePurchaseList } from "./SamePurchase.js";
 
 describe("possible double purchases", () => {
-  const row = (id: string, date: string, description: string, categoryName: string | null) => ({ id, date, amountCents: "-1500", description, payeeName: null, categoryName, pending: false });
+  const row = (id: string, date: string, description: string, categoryName: string | null) => ({ id, date, amountCents: "-1500", description, payeeName: null, categoryName });
   const question = (change: Partial<PurchaseQuestionView> = {}): PurchaseQuestionView => ({ accountId: "a", accountName: "Everyday", history: row("h", "2026-10-10", "Book", "Books"), bank: row("b", "2026-10-11", "PAGES AND CO", null), part: false, withOtherHalf: false, ...change });
   const markup = (questions: PurchaseQuestionView[], viewer = false) => renderToStaticMarkup(<SamePurchaseList questions={questions} viewer={viewer} busy={false} onAnswer={() => {}} />);
   const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();

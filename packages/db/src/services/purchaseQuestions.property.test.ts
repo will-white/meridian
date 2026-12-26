@@ -21,12 +21,17 @@ import { answerPurchaseQuestion, listPurchaseQuestions } from "./purchaseQuestio
  * `HISTORY_WORLDS` sets how many worlds (12 in the checks), `HISTORY_FROM` skips seeds. With more
  * worlds the last line printed is the count the default was chosen by. `HISTORY_EARLIER=12` begins
  * the history 12 days before the bank's list: which coffee the list begins with is then a guess, a
- * known limit, so such a run only counts what is there twice or missing.
+ * known limit, so such a run only counts what is there twice or missing. So does a run with
+ * `HISTORY_CASH=0.03`, where the bank lacks that share of the history's purchases (paid in cash or by another
+ * card, entered in the other app all the same), and with `HISTORY_SHORT=6`, where the bank's list begins
+ * that many days later than the sync asked for.
  */
 const WORLDS = Number(process.env.HISTORY_WORLDS ?? 12);
 const FROM = Number(process.env.HISTORY_FROM ?? 0);
 const EARLIER = Number(process.env.HISTORY_EARLIER ?? 0);
-/** The bank lists what it dates from here on. */
+const CASH = Number(process.env.HISTORY_CASH ?? 0);
+const SHORT = Number(process.env.HISTORY_SHORT ?? 0);
+/** The bank is asked for what it dates from here on. */
 const LISTED = "2026-09-20";
 /** Where the history begins. */
 const START = addDays(LISTED, -EARLIER);
@@ -55,6 +60,14 @@ interface Purchase {
   cents: bigint;
   /** Whether the other app had it when the history was exported. */
   exported: boolean;
+  /** Whether the bank has it. */
+  banked: boolean;
+}
+/** What the world is made hard by; `exact`: every purchase must be there once, else it is only counted. */
+interface Kind {
+  cash: number;
+  short: number;
+  exact: boolean;
 }
 interface Tally {
   asked: number;
@@ -75,7 +88,7 @@ describe.skipIf(!TEST_DATABASE_URL)("random households at the end of a history",
     await t?.cleanup();
   });
 
-  async function world(seed: number, tally: Tally): Promise<void> {
+  async function world(seed: number, tally: Tally, kind: Kind): Promise<void> {
     const rand = seededRandom(seed + 1);
     await t.client.unsafe(`truncate "transaction", account, connection, import_log, payee, category, household_setting restart identity cascade`);
     await t.db.insert(householdSetting).values({ id: 1, planStartMonth: "2026-09" });
@@ -85,14 +98,17 @@ describe.skipIf(!TEST_DATABASE_URL)("random households at the end of a history",
     const saysWhen = rand() < 0.5;
     const pendingFirst = rand() < 0.4;
     const bankWords = rand() < 0.3;
-    const purchases: Purchase[] = [{ n: 0, shop: SHOPS[2], day: LISTED, posted: LISTED, cents: -80_000n, exported: true }];
+    const purchases: Purchase[] = [{ n: 0, shop: SHOPS[2], day: LISTED, posted: LISTED, cents: -80_000n, exported: true, banked: true }];
+    // Its own numbers, so that a kind changes nothing else about a seed.
+    const luck = seededRandom(seed + 100_001);
     for (let day = START; day <= LAST; day = addDays(day, 1)) {
       for (const shop of SHOPS) {
         if (rand() >= shop.daily) continue;
         const cents = shop.prices ? shop.prices[Math.floor(rand() * shop.prices.length)]! : 2000 + Math.floor(rand() * 9000);
         // The other app reads the bank too: one in seven purchases of its last two days is not in it yet.
         const late = day >= addDays(END, -1) && rand() < 0.15;
-        purchases.push({ n: purchases.length, shop, day, posted: addDays(day, Math.floor(rand() * 4)), cents: -BigInt(cents), exported: day <= END && !late });
+        const exported = day <= END && !late;
+        purchases.push({ n: purchases.length, shop, day, posted: addDays(day, Math.floor(rand() * 4)), cents: -BigInt(cents), exported, banked: !(exported && luck() < kind.cash) });
       }
     }
     const inHistory = purchases.filter((p) => p.exported);
@@ -110,7 +126,7 @@ describe.skipIf(!TEST_DATABASE_URL)("random households at the end of a history",
     await runHistoryImport(t.db, log!.id, { today: TODAY });
 
     const dated = (p: Purchase) => (saysWhen ? p.day : p.posted);
-    const listed = purchases.filter((p) => (mode === "csv" ? p.posted : dated(p)) >= LISTED);
+    const listed = purchases.filter((p) => p.banked && (mode === "csv" ? p.posted : dated(p)) >= addDays(LISTED, kind.short));
     const ledger = async () => {
       const count = new Map<bigint, number>();
       for (const r of await t.db.select({ cents: transaction.amountCents }).from(transaction)) count.set(r.cents, (count.get(r.cents) ?? 0) + 1);
@@ -188,7 +204,7 @@ describe.skipIf(!TEST_DATABASE_URL)("random households at the end of a history",
       // The household leaves the listed rows out, and imports those that are other purchases from a file of their own.
       await importCsvFile(t.db, { accountId: own!.id, rows: rows.filter((r) => !wrong.has(r.externalId)) });
       if (wrong.size > 0) await importCsvFile(t.db, { accountId: own!.id, rows: rows.filter((r) => wrong.has(r.externalId)), importSuspects: true });
-      if (EARLIER === 0) expect(wrongBy(await ledger(), all), `${where}, the file`).toEqual([]);
+      if (kind.exact) expect(wrongBy(await ledger(), all), `${where}, the file`).toEqual([]);
       // The bank is connected afterwards: its rows are those of the file.
       await sync(own!.id, TODAY);
     }
@@ -199,25 +215,37 @@ describe.skipIf(!TEST_DATABASE_URL)("random households at the end of a history",
       if (n > 0) tally.twice += n;
       else tally.missing -= n;
     }
-    if (EARLIER === 0) expect(left, where).toEqual([]);
+    if (kind.exact) expect(left, where).toEqual([]);
     const before = await t.db.execute(sql`select id, amount_cents from "transaction" order by id`);
     await sync(own!.id, TODAY);
     expect(await listPurchaseQuestions(t.db), `seed ${seed}: asked again`).toEqual([]);
     expect(await t.db.execute(sql`select id, amount_cents from "transaction" order by id`)).toEqual(before);
   }
 
-  it(`every purchase is there once after the answers (${WORLDS} worlds)`, { timeout: 60_000 + WORLDS * 3_000 }, async () => {
+  const run = async (kind: Kind) => {
     const tally: Tally = { asked: 0, askedSame: 0, listed: 0, listedSame: 0, twice: 0, missing: 0 };
     const failures: string[] = [];
     for (let seed = FROM; seed < FROM + WORLDS; seed++) {
       try {
-        await world(seed, tally);
+        await world(seed, tally, kind);
       } catch (err) {
         failures.push((err as Error).message.split("\n")[0]! + JSON.stringify((err as { actual?: unknown }).actual ?? null));
       }
     }
     // Past vitest, which keeps what a passing test logs to itself.
-    if (WORLDS > 12) process.stderr.write(`${JSON.stringify({ worlds: WORLDS, failed: failures.length, ...tally })}\n`);
+    if (WORLDS > 12) process.stderr.write(`${JSON.stringify({ worlds: WORLDS, ...kind, failed: failures.length, ...tally })}\n`);
     expect(failures).toEqual([]);
+    return tally;
+  };
+
+  it(`every purchase is there once after the answers (${WORLDS} worlds)`, { timeout: 60_000 + WORLDS * 3_000 }, async () => {
+    await run({ cash: CASH, short: SHORT, exact: EARLIER === 0 && CASH === 0 && SHORT === 0 });
+  });
+
+  // One in thirty purchases of the history the bank does not have, and a list that begins six days later than asked for. Added or asked about, a
+  // purchase after the end is never dropped. One purchase of the 12 worlds is: seed 10 has a bus fare of the 30th that the bank lacks and one of the 3rd,
+  // the history's last day, that the history lacks. On a day the history covers an equal amount is its row, and nothing in the data says otherwise.
+  it.skipIf(WORLDS > 12)("where the bank lacks some of the history's purchases, one that cannot be told apart is lost in 12 worlds", { timeout: 120_000 }, async () => {
+    expect((await run({ cash: 0.03, short: 6, exact: false })).missing).toBeLessThanOrEqual(1);
   });
 });

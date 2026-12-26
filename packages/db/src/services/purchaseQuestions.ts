@@ -69,7 +69,9 @@ export async function probablyInHistory(tx: DbOrTx, accountId: string, open: rea
 }
 
 /**
- * The household left a file's suspects out: their ids point at the rows they are. A row of a
+ * The household left a file's suspects out: their ids point at the rows they are. So do the ids of
+ * its duplicates in the history, which were found together with them: without the suspects the rest
+ * could be paired otherwise than the preview said. A row of a
  * history also gets the bank's words, as when the feed names it, so the feed's own row of that
  * purchase finds it and nothing is asked again. Inside `journaled`, so the file's undo takes both back.
  */
@@ -112,6 +114,9 @@ const namesHistory = sql`exists (select 1 from ${transactionAlias} a where a.tra
  * bank's own row of that purchase came, the amount changed) goes. `linked`: the account just took
  * the feed's rows over, so they are asked about although the ledger had them before the history.
  *
+ * Only a posted row is asked about. A pending one may still go, with whatever an answer made of the
+ * history's row, or post under another id, which an answer about it would not reach.
+ *
  * A posted row of the feed takes a history's row over, so a feed id that points at a row still of
  * the history is a pending copy's. While the feed lists it (`listed`, the ids of this sync) the row is
  * that purchase's; once it is gone and its posted form did not take the row, the row can be asked about.
@@ -130,7 +135,7 @@ export async function askAboutPurchases(tx: DbOrTx, accountId: string, options: 
   const changed = new Set(options.changed ?? []);
 
   const bank = new Map<string, TxnRow>();
-  const fed = and(eq(transaction.accountId, accountId), eq(transaction.source, "simplefin"), sql`not ${namesHistory}`);
+  const fed = and(eq(transaction.accountId, accountId), eq(transaction.source, "simplefin"), eq(transaction.pending, false), sql`not ${namesHistory}`);
   const around = or(...ends.map((end) => sql`${transaction.date} between ${addDays(end, -DUPLICATE_MAX_DAYS)}::date and ${addDays(end, DUPLICATE_MAX_DAYS)}::date`));
   for (const r of await tx.select().from(transaction).where(and(fed, around))) bank.set(r.id, r);
   for (const ids of chunks([...changed, ...pairs.map((p) => p.bankId)])) for (const r of await tx.select().from(transaction).where(and(fed, inArray(transaction.id, ids)))) bank.set(r.id, r);
@@ -182,13 +187,13 @@ export async function askAboutPurchases(tx: DbOrTx, accountId: string, options: 
 export async function listPurchaseQuestions(db: DbOrTx, limit = 200): Promise<PurchaseQuestionView[]> {
   const rows = await db.execute<{ account_id: string; account_name: string; history: PurchaseQuestionView["history"]; bank: PurchaseQuestionView["bank"]; part: boolean; with_other_half: boolean }>(sql`
     select a.id::text as account_id, a.name as account_name, h.amount_cents <> b.amount_cents as part,
-      json_build_object('id', h.id, 'date', h.date, 'amountCents', h.amount_cents::text, 'description', coalesce(nullif(h.raw_description, ''), hp.name, ''), 'payeeName', hp.name, 'categoryName', c.name, 'pending', h.pending) as history,
-      json_build_object('id', b.id, 'date', b.date, 'amountCents', b.amount_cents::text, 'description', b.raw_description, 'payeeName', bp.name, 'categoryName', bc.name, 'pending', b.pending) as bank,
+      json_build_object('id', h.id, 'date', h.date, 'amountCents', h.amount_cents::text, 'description', coalesce(nullif(h.raw_description, ''), hp.name, ''), 'payeeName', hp.name, 'categoryName', c.name) as history,
+      json_build_object('id', b.id, 'date', b.date, 'amountCents', b.amount_cents::text, 'description', b.raw_description, 'payeeName', bp.name, 'categoryName', bc.name) as bank,
       exists (${otherHalf(sql`h`, sql`b`)}) as with_other_half
     from purchase_question q
     join "transaction" h on h.id = q.history_id join "transaction" b on b.id = q.bank_id join account a on a.id = b.account_id
     left join payee hp on hp.id = h.payee_id left join payee bp on bp.id = b.payee_id left join category c on c.id = h.category_id left join category bc on bc.id = b.category_id
-    where q.two_at is null order by b.date desc, b.id limit ${limit}`);
+    where q.two_at is null and not b.pending order by b.date desc, b.id limit ${limit}`);
   return rows.map((r) => ({ accountId: r.account_id, accountName: r.account_name, history: r.history, bank: r.bank, part: r.part, withOtherHalf: r.with_other_half }));
 }
 
@@ -199,7 +204,7 @@ const otherHalf = (h: ReturnType<typeof sql>, b: ReturnType<typeof sql>) => sql`
   where q2.two_at is null and h2.transfer_pair_id = ${h}.transfer_pair_id and h2.id <> ${h}.id and b2.transfer_pair_id = ${b}.transfer_pair_id and b2.id <> ${b}.id`;
 
 export async function countPurchaseQuestions(db: DbOrTx): Promise<number> {
-  return db.$count(purchaseQuestion, isNull(purchaseQuestion.twoAt));
+  return db.$count(purchaseQuestion, and(isNull(purchaseQuestion.twoAt), sql`not exists (select 1 from ${transaction} b where b.id = ${purchaseQuestion.bankId} and b.pending)`));
 }
 
 export interface PurchaseAnswer {
@@ -240,6 +245,7 @@ async function answerOne(tx: DbOrTx, { historyId, bankId, same }: PurchaseAnswer
   const rows = new Map((await tx.select().from(transaction).where(inArray(transaction.id, [historyId, bankId]))).map((r) => [r.id, r]));
   let from = rows.get(historyId)!;
   let into = rows.get(bankId)!;
+  if (into.pending) throw gone();
   const auditRow = (r: TxnRow) => ({ date: r.date, amountCents: r.amountCents, rawDescription: r.rawDescription, categoryId: r.categoryId, notes: r.notes });
   if (!same) {
     await tx.update(purchaseQuestion).set({ twoAt: clock.now }).where(which);

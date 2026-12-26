@@ -640,10 +640,10 @@ export const MappedRowView = z.object({
 });
 /**
  * Two rows that may be one purchase: `history` from another budgeting app's history, `bank` from the
- * feed, for the same amount within days, under two texts (docs/improvements.md, "The end of a
+ * feed, for the same amount within days (docs/improvements.md, "The end of a
  * history"). Both count until the household answers.
  */
-const QuestionedRow = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string(), payeeName: z.string().nullable(), categoryName: z.string().nullable(), pending: z.boolean() });
+const QuestionedRow = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string(), payeeName: z.string().nullable(), categoryName: z.string().nullable() });
 export const PurchaseQuestionView = z.object({
   accountId: z.string().uuid(),
   accountName: z.string(),
