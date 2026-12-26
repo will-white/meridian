@@ -11,6 +11,7 @@ import { axisDate } from "../charts/chartOptions.js";
 import { Badge, ErrorText } from "../ui.js";
 import { PriceStatusChip } from "./PriceStatusChip.js";
 import { invalidateInvestments } from "./queries.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 const RECENT = 15;
 
@@ -78,6 +79,7 @@ export function PriceHistoryDrawer({ securityId, label, viewer, today }: { secur
 
   const [date, setDate] = useState(today);
   const [close, setClose] = useState("");
+  useUnsavedForm(close, "price");
   const [formError, setFormError] = useState<string | null>(null);
   const setPrice = useMutation({
     mutationFn: ({ d, c }: { d: string; c: string }) => api<PriceView>(`/prices/${securityId}/${d}`, { method: "PUT", body: { close: c, today } }),

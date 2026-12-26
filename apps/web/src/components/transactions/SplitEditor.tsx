@@ -24,7 +24,7 @@ export function SplitEditor({ transaction, categories, pending, error, onSave, o
   const total = BigInt(transaction.amountCents);
   const [lines, setLines] = useState<SplitDraftLine[]>(() => initialSplitDraft(transaction));
   const [problem, setProblem] = useState<string | null>(null);
-  useUnsavedForm(lines);
+  const mayClose = useUnsavedForm(lines, "transaction:row:split");
   const status = splitRemainderLabel(total, lines);
   const patch = (index: number, change: Partial<SplitDraftLine>) => {
     setProblem(null);
@@ -79,7 +79,7 @@ export function SplitEditor({ transaction, categories, pending, error, onSave, o
           <button type="button" onClick={save} disabled={pending}>
             Save split
           </button>
-          <button type="button" className="secondary" onClick={onCancel}>
+          <button type="button" className="secondary" onClick={() => mayClose() && onCancel()}>
             Cancel
           </button>
         </span>

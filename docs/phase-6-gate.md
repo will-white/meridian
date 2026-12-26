@@ -103,7 +103,7 @@ Condition 5 needs a browser and is skipped without `PLAYWRIGHT=<folder of the pl
 
 ## Known limits
 
-- An undo takes back what an import created. It also puts back rows the import changed, unless they changed again since. It does not take back securities the import added, or split lines and hand-picked lots that a change dropped. Imports made before the fix round kept no former values. A positions CSV imported before this release cannot be undone.
+- An undo now restores what was there, also securities, split lines and picked lots (`docs/improvements.md`, import lane). For an import made before that release it still does not: such imports did not keep these. A positions CSV imported before Phase 6 cannot be undone at all.
 - A bank that uses a transaction id again for the same amount and text within 5 days is read as correcting the date. The preview marks such a row "will be changed".
 - The restore check restores into a throwaway database on the same server. It proves that the file decrypts and restores, not that a new server can be built from it.
 - The CPU limit of a container was tried on cgroup version 1; version 2 is covered by test files only.

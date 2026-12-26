@@ -32,6 +32,8 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
 
+In the container: `docker stop` during a study and a detection run ended the worker after 3.4 s with exit code 0. The detection had finished, the study was queued again with no attempt counted, and it ran to its end after `docker start`.
+
 ### 2. Several subscriptions of one payee
 
 Recurring detection fitted one schedule to all charges of a payee, so 10.99 on the 5th and 12.99 on the 20th read as one item of 12.99 twice a month. It now takes a payee's outflows apart (`packages/shared/src/recurringDetect.ts`):
@@ -63,6 +65,18 @@ Old and new detection compared:
 | A subscription among up to 12 other purchases | one differs: a purchase that had made it "twice a month" is left out |
 
 The ten-year ledger's detection takes about 10% longer in the engine.
+
+### 3. Unsaved edits, on the page itself
+
+Leaving a page with unsaved edits asked already: a link, Back and Forward, closing the tab, Sign out. A form that opens and closes on its own page now asks too (`apps/web/src/lib/unsavedGuard.ts`): **"Discard your changes? They are not saved."**
+
+- *What asks.* The form's Cancel or Close; the button that opened it, pressed again; the button of another row that would take its place; a tab, a filter, a search or a sort that takes the row away it is open under; Escape in a dialog and in the plan cell's menu. The forms: rules, goals, accounts (balance and cash flow), adding a transaction, a row's payee, notes and tags, splits, recurring items, payee names, plan categories and groups (adding and renaming), a cell's rollover, securities with their aliases and merges, positions, trades, lot picks, the asset class of a security, allocation targets, a manual price, the statement to reconcile, what-ifs, passwords, authenticator and passkey, the setup token, the scenario dialogs and the note on a run.
+- *Import.* A chosen file asks until it is imported: on leaving the page and on switching the kind of file. In an OFX file with several statements, picking another statement asks when something was chosen for the one on screen. Choosing another file does not ask: that is the replacement itself.
+- *What does not.* A form in which nothing was changed, or changed and put back. Searches, report ranges and the options of a study: nothing is lost by them. A plan amount and a provider symbol: Escape puts the old value back, as in a spreadsheet, and anything else saves. A choice next to an empty name (the bucket of a new category).
+- *Refusing* leaves the form, its text and the focus as they were. Pressing Escape twice in a row asks twice; the browser would close a dialog on the second.
+- *Focus.* When a form closes, saved or not, the focus goes back to the button that opened it; it used to fall to the top of the page. Where that button makes way for the form, the page marks it with `data-opens`.
+- *Checked* in Chromium at 1280 and 390 px, form by form: opened and closed untouched (no question), half filled and refused, half filled and accepted, by each of its closers, and a link away; the four kinds of import before and after importing. That found the rename form of the category manager wider than a phone; it wraps now.
+- *Lost quietly before, now kept*: a name being typed on the Payees page when a default category was saved, and an open security form when another security was archived.
 
 ## Operations lane
 
@@ -156,3 +170,44 @@ Gain over converting nothing, fresh futures of seed 1, and the two choices again
 | G4 | $43,463 | $48,798 | $5,382 ± 131 |
 
 (± is one standard error.) G1m had lost 8%, not the 1% the gate document supposed: a fill below an IRMAA tier *and* the marketplace limit was never tried. The studies of the old search are marked out of date (`SEARCH_VERSION`), the engine version is unchanged.
+
+## Import lane
+
+### 1. Undo restores exactly what was there
+
+While a file is imported, every row the import changes or drops is kept in a journal (`import_change`, migration 0017). Undo puts those rows back, removes what the import created and nothing else uses, and shows both lists before it runs.
+
+Decisions:
+
+- *Triggers write the journal, not the import code* (`packages/db/drizzle/0017_import_journal.sql`). They write only while a transaction names an import (`journaled`, `importJournal.ts`), so syncs and edits by hand cost one setting check. Pairing, categorizing and rebuilding lots reach many tables; a list kept by hand in each of them had missed split lines and picks. The journal is dropped with the undo and with its import log.
+- *Columns that belong together go back together*: the bank's values; category, transfer mark, pair and split lines; payee; notes; a trade's values; its share-transfer pair. A trade's register row goes back with the trade, also when the income feed linked the changed trade to another row since. A set goes back only where it still is as the import left it. So a category you pick after an import stays while the amount goes back.
+- *An amount wins over split lines entered since.* When the former amount returns, new lines that do not add up to it are dropped. The preview counts them.
+- *Several imports, any order.* A row a later import changed again keeps the later value. The older value moves into that import's journal, and undoing that one puts it back. Two halves of a pair wait for the same import. Only the positions of one day keep the old rule: last import first (`superseded`).
+- *What the import created goes unless something needs it.* A security goes with its fetched and implied prices when no trade, position, price entered by hand, other name, look-through allocation, benchmark setting or reconciliation refers to it. A payee goes when no row and no recurring item does; an item that is only a suggestion does not count. Rules name payees by text and work without the payee. A tag goes when no row carries it. What was edited since stays. The preview names each thing that stays, with the reason (`importUndoMasters.ts`).
+- *A later import that also uses such a thing takes it over*, so it goes with the last of them.
+- *The preview is the undo itself, rolled back* (`previewImportUndo`, `POST /api/import/:id/undo/preview`), so the two cannot disagree. It is a POST, so a viewer is refused.
+- *A row the undo deletes does not come back because a later file listed it too.* That file added nothing for it. The preview says how many later imports there are; import that file again.
+- *Imports from before this release* are undone as before, from what their log kept, and the preview says that this is less.
+- *Not put back:* the time a row was last changed; the ids of lots that a rebuild makes again (nothing outside the lots refers to them); the income feed's own rows, which the worker writes again.
+
+Tests: `importUndo.property.test.ts` builds random ledgers and random files of every kind and compares a dump of every table an import can touch. One test undoes the last import first and compares after each undo; one undoes several in a random order and compares at the end; one edits rows by hand in between, and checks that the edits stay and every other row is what it was (a row whose other half was split by hand is free, and the pairing rules may join it to a third one). `UNDO_WORLDS` sets how many worlds (60 in the checks), `UNDO_FROM` skips seeds, `UNDO_SEED` repeats one. On 2026-12-26 the first two passed on 700 worlds each and the third on 700. The cases worked out by hand are in `importRestore.test.ts`.
+
+### 2. Bank and card CSV files read from their content
+
+The bank CSV preview looks at the file itself and proposes the mapping, with its reasons (`guessBankCsv`, `packages/shared/src/bankLayouts.ts`). The owner can change every part, and go back to the proposal.
+
+| Layout | What is recognised | Built from |
+| --- | --- | --- |
+| Bank of America, checking and savings | A summary above the table (up to 15 lines are looked through), a "Running Bal." column, an opening balance line without an amount, which is left out | Constructed sample, after the README of an open-source reader (`muly/bank-tx`). Not checked against a file of the bank |
+| Wells Fargo | No header row: date, amount, an asterisk, check number, description. The columns are told apart by what they hold | Constructed sample, after third-party descriptions. Not checked against a file of the bank |
+| Discover | `Trans. Date, Post Date, Description, Amount, Category`, charges positive | Constructed sample, after the open-source importer `redstreet/beancount_reds_importers`, which turns the amounts around |
+| American Express | `Date, Description, Amount`, charges positive | Constructed sample, after a user's report and a converter vendor's page. Not checked against a file of the issuer |
+
+Decisions:
+
+- *Payments decide the sign.* A file that has the card's own payments as negative amounts has its charges as positive ones. Without payments, the majority of the rows decides, and only when the chosen account is a card or the columns are Discover's. A file going into any other kind of account is not turned around; with no account chosen only an issuer's own words ("thank you", "payment received") count. A loan is left alone, because its payments are positive.
+- *Choosing another account reads the file again*, unless the mapping was changed by hand or a saved one is in use.
+- *The date format is taken from up to 2,000 rows*, not five, so a day after the 12th further down settles day first or month first.
+- *Discover's post date is used*, as for other files that have both dates: it is nearer to the date the bank feed gives.
+
+Tried in Chromium at 1280 and 390 px with the four samples: proposal, change, back to the proposal, import, the same file again.

@@ -38,7 +38,7 @@ export function RecurringForm(props: Props) {
   const [form, setForm] = useState<RecurringFormState>(() => (props.mode === "create" ? (props.initial ?? emptyForm()) : formFromItem(props.item)));
   const [showDetails, setShowDetails] = useState(props.mode !== "confirm");
   const [formError, setFormError] = useState<string | null>(null);
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, props.mode === "create" ? "recurring:new" : "recurring:item");
   const set = <K extends keyof RecurringFormState>(key: K, value: RecurringFormState[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   const submit = (e: FormEvent) => {
@@ -243,7 +243,7 @@ export function RecurringForm(props: Props) {
         <button type="submit" disabled={pending}>
           {pending ? "Saving…" : submitLabel}
         </button>
-        <button type="button" className="secondary" onClick={onCancel} disabled={pending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onCancel()} disabled={pending}>
           Cancel
         </button>
       </div>

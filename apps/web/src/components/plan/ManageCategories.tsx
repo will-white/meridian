@@ -6,6 +6,7 @@ import { api } from "../../lib/api.js";
 import { titleCase } from "../../lib/format.js";
 import { moveId, type PlanCategoryRow, type PlanGroupRow } from "../../lib/plan.js";
 import { Badge, Card, ErrorText } from "../ui.js";
+import { confirmDiscard, useReopenFocus, useUnsavedForm, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 interface Props {
   /** The unfiltered plan rows: display order, group membership and hidden flags. */
@@ -14,9 +15,11 @@ interface Props {
 }
 
 /** A name that turns into an input on "rename". */
-function Rename({ name, onSave, disabled }: { name: string; onSave: (name: string) => void; disabled: boolean }) {
+function Rename({ id, name, onSave, disabled }: { id: string; name: string; onSave: (name: string) => void; disabled: boolean }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(name);
+  const mayClose = useUnsavedGuard(editing && value !== name, "categories");
+  useReopenFocus(editing, `categories:${id}`);
   if (!editing)
     return (
       <>
@@ -24,7 +27,8 @@ function Rename({ name, onSave, disabled }: { name: string; onSave: (name: strin
         <button
           type="button"
           className="link small"
-          disabled={disabled}
+          data-opens={`categories:${id}`}
+          aria-label={`Rename ${name}`}
           onClick={() => {
             setValue(name);
             setEditing(true);
@@ -36,7 +40,7 @@ function Rename({ name, onSave, disabled }: { name: string; onSave: (name: strin
     );
   return (
     <form
-      className="row"
+      className="row wrap"
       onSubmit={(e) => {
         e.preventDefault();
         const trimmed = value.trim();
@@ -44,11 +48,11 @@ function Rename({ name, onSave, disabled }: { name: string; onSave: (name: strin
         setEditing(false);
       }}
     >
-      <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} required />
+      <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} required aria-label={`New name for ${name}`} />
       <button type="submit" disabled={disabled}>
         Save
       </button>
-      <button type="button" className="secondary" onClick={() => setEditing(false)}>
+      <button type="button" className="secondary" onClick={() => mayClose() && setEditing(false)}>
         Cancel
       </button>
     </form>
@@ -116,6 +120,7 @@ export function ManageCategories({ rows, onClose }: Props) {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryBucket, setNewCategoryBucket] = useState<Bucket>("spending");
   const [newCategoryGroup, setNewCategoryGroup] = useState("");
+  useUnsavedForm([newGroupName, newCategoryName], "categories");
 
   const categoryRows = useMemo(() => rows.filter((r): r is PlanCategoryRow => r.kind === "category"), [rows]);
   const groupRows = useMemo(() => rows.filter((r): r is PlanGroupRow => r.kind === "group"), [rows]);
@@ -145,7 +150,7 @@ export function ManageCategories({ rows, onClose }: Props) {
         </button>
       </span>
       <span className="manage-name">
-        <Rename name={c.name} disabled={busy} onSave={(name) => updateCategory.mutate({ id: c.categoryId, name })} />
+        <Rename id={c.categoryId} name={c.name} disabled={busy} onSave={(name) => updateCategory.mutate({ id: c.categoryId, name })} />
         {c.goal && <Badge tone="info">goal</Badge>}
         {c.hidden && <Badge tone="neutral">hidden</Badge>}
       </span>
@@ -201,7 +206,7 @@ export function ManageCategories({ rows, onClose }: Props) {
     <Card
       title="Manage categories"
       actions={
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={() => confirmDiscard("categories") && onClose()}>
           Done
         </button>
       }
@@ -288,7 +293,7 @@ export function ManageCategories({ rows, onClose }: Props) {
                       </button>
                     </span>
                     <strong className="manage-name">
-                      <Rename name={g.name} disabled={busy} onSave={(name) => updateGroup.mutate({ id: g.id, name })} />
+                      <Rename id={g.id} name={g.name} disabled={busy} onSave={(name) => updateGroup.mutate({ id: g.id, name })} />
                       {g.hidden && <Badge tone="neutral">hidden</Badge>}
                     </strong>
                     <label className="inline">

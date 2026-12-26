@@ -8,6 +8,9 @@ import {
   bankColumnOptions,
   bankFirstRow,
   bankHasHeader,
+  bankLineLabel,
+  sameBankMapping,
+  startBankTableAt,
   bankPreviewBody,
   bankResultText,
   columnValue,
@@ -25,13 +28,14 @@ import { undoResultText } from "../lib/ledgerCorrections.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import { ImportsAreOwnerOnly, PositionsImport } from "../components/import/PositionsImport.js";
-import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo } from "../components/import/ImportHistory.js";
+import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo, ImportUndoPanel } from "../components/import/ImportHistory.js";
 import { OfxImport } from "../components/import/OfxImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
 import { nextFileKey, PREVIEW_KEY } from "../components/import/previewQuery.js";
 import { useCsvPreview } from "../components/import/useCsvPreview.js";
 import "./investments/investments.css";
 import "../components/import/import.css";
+import { confirmDiscard, useUnsavedGuard } from "../lib/unsavedGuard.js";
 
 type Mapping = CsvMappingInput;
 type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; importSuspects: boolean; saveProfile?: { id?: string; name: string } };
@@ -71,7 +75,7 @@ export function ImportPage() {
         <h1>{titles[kind]}</h1>
         <div className="inv-seg imp-kinds" role="group" aria-label="File kind">
           {FILE_KINDS.map(([k, label]) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => k !== kind && confirmDiscard("import") && setKind(k)}>
               {label}
             </button>
           ))}
@@ -109,6 +113,16 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
   const [csvText, setCsvText] = useState("");
   const [profileId, setProfileId] = useState("");
   const [mapping, setMapping] = useState<Mapping | null>(null);
+  /** The owner changed the mapping: another account no longer replaces it with a new proposal. */
+  const [ownMapping, setOwnMapping] = useState(false);
+  const changeMapping = (m: Mapping) => {
+    setOwnMapping(true);
+    setMapping(m);
+  };
+  const forgetMapping = () => {
+    setOwnMapping(false);
+    setMapping(null);
+  };
   const [saveName, setSaveName] = useState("");
   const [save, setSave] = useState(false);
   const [importSuspects, setImportSuspects] = useState(false);
@@ -135,6 +149,8 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
     },
   });
 
+  useUnsavedGuard(csvText !== "" && !commit.isSuccess, "import");
+
   // Audit a5-ingest-transfers-09: the import just committed can be taken back out; an earlier one from the history below.
   const undo = useImportUndo();
 
@@ -143,7 +159,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
     // Read first, then change everything in one render: the old file is never previewed under the new file's key.
     const text = await file.text();
     setFileName(file.name);
-    setMapping(null);
+    forgetMapping();
     setImportSuspects(false);
     setFileKey(nextFileKey());
     commit.reset();
@@ -167,6 +183,8 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
           <select value={accountId} onChange={(e) => {
               setAccountId(e.target.value);
               setImportSuspects(false);
+              // Whether charges are positive is read with the account's kind in view.
+              if (!ownMapping) setMapping(null);
             }}
             required aria-label="Account">
             <option value="">Into account…</option>
@@ -182,7 +200,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
             value={profileId}
             onChange={(e) => {
               setProfileId(e.target.value);
-              setMapping(null);
+              forgetMapping();
             }}
             aria-label="Saved mapping"
           >
@@ -203,6 +221,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
 
       {p && (
         <Card title="2. Column mapping">
+          {p.guess && mapping && <BankGuessNote guess={p.guess} mapping={mapping} onUse={setMapping} />}
           {!mapping && noGuess && <p className="error">Could not guess the date and description columns. Pick them below.</p>}
           {p.sampleRows.length > 0 && (
             <div className="scroll">
@@ -219,7 +238,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
               </table>
             </div>
           )}
-          {(mapping || noGuess) && <MappingEditor mapping={mapping} sampleRows={p.sampleRows} firstRow={bankFirstRow(p)} onChange={setMapping} />}
+          {(mapping || noGuess) && <MappingEditor mapping={mapping} sampleRows={p.sampleRows} firstRow={bankFirstRow(p)} topRows={p.topRows} onChange={changeMapping} />}
         </Card>
       )}
 
@@ -300,7 +319,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
               {commit.data.importLogId && !undo.data && (
                 <button
                   className="link"
-                  disabled={undo.isPending}
+                  disabled={undo.isPending || undo.askedId !== null}
                   onClick={() => undo.ask(commit.data!.importLogId!)}
                 >
                   Undo this import
@@ -311,8 +330,34 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
         </Card>
       )}
       {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
-      <ErrorText error={undo.error} />
+      <ImportUndoPanel undo={undo} />
     </>
+  );
+}
+
+/** Why the file is read the way it is, and the way back to the proposal once it was changed. */
+function BankGuessNote({ guess, mapping, onUse }: { guess: NonNullable<CsvPreviewResponse["guess"]>; mapping: Mapping; onUse: (m: Mapping) => void }) {
+  const same = sameBankMapping(mapping, guess.mapping);
+  if (guess.reasons.length === 0) return null;
+  return (
+    <div className="notice imp-guess">
+      <strong>{guess.layout ? `Looks like a ${guess.layout} file` : "What the file looks like"}</strong>
+      <ul>
+        {guess.reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      {same ? (
+        <span className="muted">The mapping below follows this. Check the first rows of the preview and change what is wrong.</span>
+      ) : (
+        <>
+          The mapping below differs from this proposal.{" "}
+          <button type="button" className="link" onClick={() => onUse(guess.mapping)}>
+            Use the proposal
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -326,11 +371,13 @@ function MappingEditor({
   mapping,
   sampleRows,
   firstRow,
+  topRows,
   onChange,
 }: {
   mapping: Mapping | null;
   sampleRows: readonly (readonly string[])[];
   firstRow: readonly string[];
+  topRows: readonly (readonly string[])[];
   onChange: (m: Mapping) => void;
 }) {
   if (!mapping) {
@@ -349,6 +396,17 @@ function MappingEditor({
   const pick = (field: BankColumnField) => (e: React.ChangeEvent<HTMLSelectElement>) => onChange(setBankColumn(mapping, field, e.target.value));
   return (
     <div className="grid2">
+      <label>
+        Table starts at
+        <select value={mapping.skipRows ?? 0} onChange={(e) => onChange(startBankTableAt(Number(e.target.value), topRows))}>
+          {topRows.map((row, i) => (
+            <option key={i} value={i}>
+              {bankLineLabel(row, i)}
+            </option>
+          ))}
+          {(mapping.skipRows ?? 0) >= topRows.length && <option value={mapping.skipRows}>line {(mapping.skipRows ?? 0) + 1}</option>}
+        </select>
+      </label>
       <label>
         Date column
         <select value={columnValue(mapping.date.column)} onChange={pick("date")}>
@@ -426,7 +484,7 @@ function MappingEditor({
         </select>
       </label>
       <label className="inline">
-        <input type="checkbox" checked={hasHeader} onChange={(e) => onChange(setBankHasHeader(mapping, e.target.checked, firstRow))} /> first row is a header
+        <input type="checkbox" checked={hasHeader} onChange={(e) => onChange(setBankHasHeader(mapping, e.target.checked, firstRow))} /> {(mapping.skipRows ?? 0) > 0 ? "that line is a header" : "first row is a header"}
       </label>
     </div>
   );

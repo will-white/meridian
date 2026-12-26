@@ -12,7 +12,7 @@ import { localToday } from "../../lib/plan.js";
 import { invalidateInvestments, useIsViewer } from "../investments/queries.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../ui.js";
 import { Suspects } from "./Suspects.js";
-import { IMPORT_HISTORY_KEY, useImportUndo } from "./ImportHistory.js";
+import { IMPORT_HISTORY_KEY, useImportUndo, ImportUndoPanel } from "./ImportHistory.js";
 import {
   accountsFor,
   correctionText,
@@ -34,6 +34,7 @@ import { ImportsAreOwnerOnly } from "./PositionsImport.js";
 import { nextFileKey, PREVIEW_KEY } from "./previewQuery.js";
 import { SecurityChoiceCell } from "./SecurityChoiceCell.js";
 import { SplitRatio } from "./TradesImport.js";
+import { confirmDiscard, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 /**
  * The OFX and QFX import (docs/design/phase-6/polish.md §2): the file names its columns itself,
@@ -78,7 +79,7 @@ function OfxImportEditor({ accounts }: { accounts: readonly AccountView[] }) {
             {file.name || "Choose OFX or QFX file…"}
           </label>
           {p && p.statements.length > 1 && (
-            <select value={statement?.index} onChange={(e) => setSelected(Number(e.target.value))} aria-label="Statement">
+            <select value={statement?.index} onChange={(e) => confirmDiscard("import:choices") && setSelected(Number(e.target.value))} aria-label="Statement">
               {p.statements.map((s) => (
                 <option key={s.index} value={s.index}>
                   {ofxStatementLabel(s)}
@@ -145,6 +146,11 @@ function Statement({ overview, current, accounts, fileBase64, fileKey, today }: 
       else rows.set(rowIndex, { rowIndex, ...(security ? { security } : {}), ...(split ? { split } : {}) });
       return { ...prev, rows };
     });
+
+  // The file until its statement is in; what was chosen for this statement when another one is picked.
+  useUnsavedGuard(!commit.isSuccess && !overview.refusal, "import:file");
+  const [opened] = useState(choices);
+  useUnsavedGuard(!commit.isSuccess && choices !== opened, "import:choices");
 
   const issue = ofxCommitIssue(s, choices);
   const onCommit = () => {
@@ -224,14 +230,14 @@ function Statement({ overview, current, accounts, fileBase64, fileKey, today }: 
             <p className="notice">
               {ofxResultText(commit.data)}{" "}
               {(commit.data.trades?.securitiesCreated ?? 0) + (commit.data.positions?.securitiesCreated ?? 0) > 0 && <Link to="/investments/securities?chip=review">Review the new securities</Link>}{" "}
-              <button type="button" className="link" disabled={undo.isPending} onClick={() => undo.ask(commit.data.importLogId)}>
+              <button type="button" className="link" disabled={undo.isPending || undo.askedId !== null} onClick={() => undo.ask(commit.data.importLogId)}>
                 Undo this import
               </button>
             </p>
           )}
           {commit.data && !undo.data && <Notes of={(commit.data.trades?.warnings ?? []).map((w) => (w.rowIndex !== undefined ? `row ${w.rowIndex + 1}: ${w.message}` : w.message))} />}
           {undo.data && <p className="notice">{undoResultText(undo.data)}</p>}
-          <ErrorText error={undo.error} />
+          <ImportUndoPanel undo={undo} />
         </Card>
       )}
     </>

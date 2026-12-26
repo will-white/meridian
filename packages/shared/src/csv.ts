@@ -295,6 +295,9 @@ export async function csvExternalId(date: IsoDate, amountCents: bigint, descript
   return ordinal === 0 ? `csv2:${hash}` : `csv2:${hash}:${ordinal}`;
 }
 
+/** A line some downloads put into the table (Bank of America: "Beginning balance as of 01/01/2026"): a balance, with no amount. */
+const OPENING_BALANCE = /^\s*(?:beginning|opening|ending|closing) balance\b/i;
+
 /** Apply a mapping to parsed rows. Rows that cannot be mapped are reported, not thrown. */
 export async function mapCsvRows(rows: readonly string[][], mappingInput: CsvMappingInput): Promise<{ rows: MappedRow[]; errors: MappingError[] }> {
   const mapping = CsvMapping.parse(mappingInput);
@@ -341,6 +344,7 @@ export async function mapCsvRows(rows: readonly string[][], mappingInput: CsvMap
       else if (credit !== undefined) amountCents = credit < 0n ? -credit : credit;
       else amountCents = debit;
     }
+    if (amountCents === undefined && OPENING_BALANCE.test(row[descCol] ?? "") && (amountCols.mode === "single" ? [amountCols.col] : [amountCols.debit, amountCols.credit]).every((c) => (row[c] ?? "").trim() === "")) continue;
     if (amountCents === undefined) {
       const cells = amountCols.mode === "single" ? [row[amountCols.col] ?? ""] : [row[amountCols.debit] ?? "", row[amountCols.credit] ?? ""];
       const comma = cells.find((c) => looksLikeDecimalComma(c));
@@ -392,7 +396,7 @@ function findHeader(headers: readonly string[], candidates: readonly string[]): 
   return undefined;
 }
 
-function guessDateFormat(samples: readonly string[]): CsvDateFormat {
+export function guessDateFormat(samples: readonly string[]): CsvDateFormat {
   const s = samples.map((x) => x.trim()).filter((x) => x.length > 0);
   if (s.some((x) => /^\d{4}-\d{2}-\d{2}/.test(x))) return "YYYY-MM-DD";
   if (s.some((x) => /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(x))) return "YYYY/MM/DD";
@@ -426,7 +430,7 @@ export function guessCsvMapping(headers: readonly string[], samples: readonly st
       ? { mode: "single", column: amount, invert: false }
       : debit && credit
         ? { mode: "split", debitColumn: debit, creditColumn: credit }
-        : { mode: "single", column: headers[headers.length - 1] ?? 0, invert: false },
+        : { mode: "single", column: headers[headers.length - 1] || Math.max(headers.length - 1, 0), invert: false },
   };
   if (memo) base.memo = { column: memo };
   if (id) base.externalId = { column: id };

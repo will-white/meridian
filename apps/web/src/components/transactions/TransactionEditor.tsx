@@ -15,7 +15,7 @@ import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 export function TransactionEditor({ transaction: t, pending, error, onSave }: { transaction: TransactionView; pending: boolean; error: unknown; onSave: (body: TransactionEditBody) => void }) {
   const [form, setForm] = useState<TransactionEditForm>(() => transactionEditForm(t));
   const [problem, setProblem] = useState<string | null>(null);
-  useUnsavedForm(form);
+  useUnsavedForm(form, "transaction:row:fields");
   const typed = useDebounced(form.payee.trim(), 250);
   const suggestions = useQuery({
     queryKey: ["payees", "suggest", typed],

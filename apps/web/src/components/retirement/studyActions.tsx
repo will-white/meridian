@@ -9,6 +9,7 @@ import { isActiveStudy, saveOptions, scenarioNameFor, studyProgressView, type St
 import { Card, ErrorText } from "../ui.js";
 import { invalidateRetirement, useRetirementProfile, useRetirementRules, useScenarios } from "./queries.js";
 import { ProgressBar, useNow } from "./runActions.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 /** What a study's sentences can name: the people when there are two, and the published bracket rates. */
 export function useStudyNames(today: string): StudyNames {
@@ -63,7 +64,9 @@ export function SaveAsScenario({ study, result, names }: { study: StudyDetail; r
     },
   });
   const option = options.find((o) => o.key === chosen) ?? options[0];
-  const name = typed ?? (option === undefined ? "" : scenarioNameFor(study.scenarioName, option.label, scenarios.data?.items.map((s) => s.name) ?? []));
+  const suggested = option === undefined ? "" : scenarioNameFor(study.scenarioName, option.label, scenarios.data?.items.map((s) => s.name) ?? []);
+  const name = typed ?? suggested;
+  useUnsavedGuard(typed !== null && typed !== suggested);
   if (option === undefined) return null;
   const stale = apply.error instanceof ApiError && apply.error.code === "study_stale";
   return (

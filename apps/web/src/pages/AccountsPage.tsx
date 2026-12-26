@@ -11,7 +11,7 @@ import { balanceFieldLabel, closeQuestion, isDebtType, netWorthCents, owedText, 
 import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
 import { FidelityBadge } from "../components/investments/FidelityBadge.js";
 import { useIsViewer } from "../components/investments/queries.js";
-import { useUnsavedForm } from "../lib/unsavedGuard.js";
+import { confirmDiscard, hasUnsaved, useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./AccountsPage.css";
 
 const GROUPS: Array<[string, AccountView["type"][]]> = [
@@ -89,7 +89,7 @@ function cashFlowSummary(a: AccountView, nameOf: (id: string) => string): string
 function CashFlowEditor({ account, accounts, pending, error, onSave, onClose }: { account: AccountView; accounts: AccountView[]; pending: boolean; error: unknown; onSave: (patch: CashFlowPatch) => void; onClose: () => void }) {
   const [form, setForm] = useState<EditorForm>(() => editorForm(account));
   const [clientError, setClientError] = useState<string | null>(null);
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, "account:cash-flow");
   const payers = accounts.filter((x) => x.id !== account.id && x.onBudget && !x.closed && (x.type === "checking" || x.type === "savings"));
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -150,7 +150,7 @@ function CashFlowEditor({ account, accounts, pending, error, onSave, onClose }: 
         <button type="submit" disabled={pending}>
           Save
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()}>
           Cancel
         </button>
       </span>
@@ -167,7 +167,7 @@ function CashFlowEditor({ account, accounts, pending, error, onSave, onClose }: 
 function BalanceEditor({ account, pending, error, onSave, onClose }: { account: AccountView; pending: boolean; error: unknown; onSave: (body: { balanceCents: string; date?: string }) => void; onClose: () => void }) {
   const [amount, setAmount] = useState(() => owedText(account.balanceCents, account.type));
   const [date, setDate] = useState("");
-  useUnsavedForm([amount, date]);
+  const mayClose = useUnsavedForm([amount, date], "account:balance");
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -193,7 +193,7 @@ function BalanceEditor({ account, pending, error, onSave, onClose }: { account: 
         <button type="submit" disabled={pending}>
           Save balance
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()}>
           Cancel
         </button>
       </span>
@@ -278,6 +278,16 @@ export function AccountsPage() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [balanceEditing, setBalanceEditing] = useState<string | null>(null);
 
+  /** Hiding the closed accounts takes a form open under one of them away. */
+  const listClosed = (on: boolean) => {
+    if (!on && hasUnsaved("account")) {
+      if (!confirmDiscard("account")) return;
+      setEditing(null);
+      setBalanceEditing(null);
+    }
+    setShowClosed(on);
+  };
+
   const all = accounts.data ?? [];
   const visible = all.filter((a) => showClosed || !a.closed);
   // Today's net worth leaves closed accounts out whatever is listed (Phase 2 plan A16; audit a8-ledger-ui-17).
@@ -290,7 +300,7 @@ export function AccountsPage() {
         <h1>Accounts</h1>
         <div className="row">
           <label className="inline">
-            <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> show closed
+            <input type="checkbox" checked={showClosed} onChange={(e) => listClosed(e.target.checked)} /> show closed
           </label>
           {/* A total of accounts that were never loaded is not $0.00 (audit b8-web-layout-13). */}
           {accounts.data !== undefined && <strong>Net worth {money(netWorth)}</strong>}
@@ -395,7 +405,7 @@ export function AccountsPage() {
                         {money(a.balanceCents, a.currency)}
                         {!viewer && a.connectionName === null && !a.closed && (
                           <div className="small">
-                            <button className="link small" onClick={() => setBalanceEditing(balanceEditing === a.id ? null : a.id)} aria-expanded={balanceEditing === a.id}>
+                            <button className="link small" onClick={() => confirmDiscard("account:balance") && setBalanceEditing(balanceEditing === a.id ? null : a.id)} aria-expanded={balanceEditing === a.id}>
                               {balanceEditing === a.id ? "close" : "update balance"}
                             </button>
                           </div>
@@ -421,7 +431,7 @@ export function AccountsPage() {
                       </td>
                       <td className="acct-cf">
                         {!viewer && (
-                          <button className="link small" onClick={() => setEditing(editing === a.id ? null : a.id)} aria-expanded={editing === a.id}>
+                          <button className="link small" onClick={() => confirmDiscard("account:cash-flow") && setEditing(editing === a.id ? null : a.id)} aria-expanded={editing === a.id}>
                             {editing === a.id ? "close" : "edit"}
                           </button>
                         )}

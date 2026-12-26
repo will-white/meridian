@@ -654,6 +654,10 @@ export const CsvPreviewResponse = z.object({
   suspects: z.array(ImportSuspectView),
   suspectCount: z.number().int(),
   errors: z.array(z.object({ rowIndex: z.number().int(), message: z.string() })),
+  /** The file's first lines as they are, for choosing where its table starts. */
+  topRows: z.array(z.array(z.string())),
+  /** What the file itself looks like, whatever mapping is in use: the proposed mapping and why. */
+  guess: z.object({ mapping: CsvMapping, layout: z.string().nullable(), reasons: z.array(z.string()) }).nullable(),
 });
 export type CsvPreviewResponse = z.infer<typeof CsvPreviewResponse>;
 export const CsvCommitBody = z.object({

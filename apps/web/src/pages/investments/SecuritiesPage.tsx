@@ -23,7 +23,7 @@ import {
 import { priceModeLabel } from "../../lib/reconcileView.js";
 import { Badge, Card, Empty, ErrorText } from "../../components/ui.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
-import { useUnsavedForm } from "../../lib/unsavedGuard.js";
+import { confirmDiscard, hasUnsaved, useUnsavedForm } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./SecuritiesPage.css";
 
@@ -80,6 +80,16 @@ export function SecuritiesPage() {
       { replace: true },
     );
 
+  /** A filter may take the row away that a form is open under. */
+  const leaveRows = (): boolean => {
+    if (!hasUnsaved("security:row")) return true;
+    if (!confirmDiscard("security:row")) return false;
+    setEditing(null);
+    setAliasing(null);
+    setMerging(null);
+    return true;
+  };
+
   const rows = useMemo(() => {
     const needle = q.trim().toUpperCase();
     return filterSecurities(all, chip)
@@ -93,8 +103,9 @@ export function SecuritiesPage() {
 
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateSecurityBody }) => api<SecurityView>(`/investments/securities/${id}`, { method: "PATCH", body }),
-    onSuccess: () => {
-      setEditing(null);
+    onSuccess: (_, { body }) => {
+      if (body.archived === undefined) setEditing(null); // archiving another row leaves the open form
+
       invalidateSecurities(qc);
     },
   });
@@ -132,20 +143,20 @@ export function SecuritiesPage() {
         <div className="row wrap">
           <div className="inv-seg" role="group" aria-label="Filter">
             {CHIPS.map(([c, label]) => (
-              <button key={c} type="button" aria-pressed={chip === c} onClick={() => setParam("chip", c)}>
+              <button key={c} type="button" aria-pressed={chip === c} onClick={() => leaveRows() && setParam("chip", c)}>
                 {label}
                 {c === "review" && reviewCount > 0 ? ` (${reviewCount})` : ""}
               </button>
             ))}
           </div>
-          <input type="search" value={q} onChange={(e) => setParam("q", e.target.value)} placeholder="Search ticker or name" aria-label="Search securities" className="sec-search" />
+          <input type="search" value={q} onChange={(e) => leaveRows() && setParam("q", e.target.value)} placeholder="Search ticker or name" aria-label="Search securities" className="sec-search" />
           {chip === "all" && (
             <label className="inline small">
-              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> show archived
+              <input type="checkbox" checked={showArchived} onChange={(e) => leaveRows() && setShowArchived(e.target.checked)} /> show archived
             </label>
           )}
           {!viewer && (
-            <button type="button" className="secondary" onClick={() => setCreating((c) => !c)}>
+            <button type="button" className="secondary" onClick={() => confirmDiscard("security:new") && setCreating((c) => !c)}>
               {creating ? "Close" : "Add a security"}
             </button>
           )}
@@ -241,14 +252,14 @@ export function SecuritiesPage() {
                           <td className="actions">
                             {!viewer && (
                               <>
-                                <button type="button" className="link small" onClick={() => setEditing(editing === s.id ? null : s.id)} aria-expanded={editing === s.id}>
+                                <button type="button" className="link small" onClick={() => confirmDiscard("security:row:edit") && setEditing(editing === s.id ? null : s.id)} aria-expanded={editing === s.id}>
                                   {editing === s.id ? "close" : "edit"}
                                 </button>
-                                <button type="button" className="link small" onClick={() => setAliasing(aliasing === s.id ? null : s.id)}>
+                                <button type="button" className="link small" onClick={() => confirmDiscard("security:row:alias") && setAliasing(aliasing === s.id ? null : s.id)}>
                                   alias
                                 </button>
                                 {s.type !== "cash" && (
-                                  <button type="button" className="link small" onClick={() => setMerging(merging === s.id ? null : s.id)}>
+                                  <button type="button" className="link small" onClick={() => confirmDiscard("security:row:merge") && setMerging(merging === s.id ? null : s.id)}>
                                     merge into…
                                   </button>
                                 )}
@@ -373,7 +384,7 @@ function SecurityFields({ form, onChange, isCash }: { form: SecurityForm; onChan
 
 function SecurityEditForm({ security, pending, error, onSave, onClose }: { security: SecurityView; pending: boolean; error: unknown; onSave: (body: UpdateSecurityBody) => void; onClose: () => void }) {
   const [form, setForm] = useState<SecurityForm>(() => securityForm(security));
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, "security:row:edit");
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -391,7 +402,7 @@ function SecurityEditForm({ security, pending, error, onSave, onClose }: { secur
         <button type="submit" disabled={pending}>
           {pending ? "Saving…" : security.needsReview ? "Save and mark reviewed" : "Save"}
         </button>
-        <button type="button" className="secondary" onClick={onClose} disabled={pending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={pending}>
           Cancel
         </button>
         <span className="muted small">Changing the pricing mode resets the fetch state and, with a provider, queues a backfill.</span>
@@ -404,7 +415,7 @@ function SecurityEditForm({ security, pending, error, onSave, onClose }: { secur
 
 function CreateSecurityCard({ initialTicker, pending, error, onCreate, onClose }: { initialTicker: string; pending: boolean; error: unknown; onCreate: (body: CreateSecurityBody) => void; onClose: () => void }) {
   const [form, setForm] = useState<SecurityForm>(() => newSecurityForm(initialTicker));
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, "security:new");
   const [clientError, setClientError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -421,7 +432,7 @@ function CreateSecurityCard({ initialTicker, pending, error, onCreate, onClose }
           <button type="submit" disabled={pending}>
             {pending ? "Adding…" : "Add"}
           </button>
-          <button type="button" className="secondary" onClick={onClose} disabled={pending}>
+          <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={pending}>
             Cancel
           </button>
           <span className="muted small">Imports and syncs create securities by themselves; add one by hand for a position you will enter manually.</span>
@@ -436,7 +447,7 @@ function CreateSecurityCard({ initialTicker, pending, error, onCreate, onClose }
 function AliasForm({ security, pending, error, onAdd, onClose }: { security: SecurityView; pending: boolean; error: unknown; onAdd: (kind: SecurityIdentityKind, value: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<SecurityIdentityKind>("ticker");
   const [value, setValue] = useState("");
-  useUnsavedForm(value);
+  const mayClose = useUnsavedForm(value, "security:row:alias");
   return (
     <form
       className="row wrap sec-alias"
@@ -458,7 +469,7 @@ function AliasForm({ security, pending, error, onAdd, onClose }: { security: Sec
       <button type="submit" disabled={pending}>
         Add alias
       </button>
-      <button type="button" className="secondary" onClick={onClose}>
+      <button type="button" className="secondary" onClick={() => mayClose() && onClose()}>
         Close
       </button>
       <ErrorText error={error} />
@@ -468,6 +479,7 @@ function AliasForm({ security, pending, error, onAdd, onClose }: { security: Sec
 
 function MergeForm({ survivor, candidates, pending, error, onMerge, onClose }: { survivor: SecurityView; candidates: readonly SecurityView[]; pending: boolean; error: unknown; onMerge: (fromId: string) => void; onClose: () => void }) {
   const [fromId, setFromId] = useState("");
+  const mayClose = useUnsavedForm(fromId, "security:row:merge");
   const from = candidates.find((c) => c.id === fromId);
   return (
     <form
@@ -493,7 +505,7 @@ function MergeForm({ survivor, candidates, pending, error, onMerge, onClose }: {
       <button type="submit" disabled={pending || fromId === ""}>
         Merge
       </button>
-      <button type="button" className="secondary" onClick={onClose}>
+      <button type="button" className="secondary" onClick={() => mayClose() && onClose()}>
         Close
       </button>
       <ErrorText error={error} />

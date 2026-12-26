@@ -100,6 +100,25 @@ describe.skipIf(!TEST_DATABASE_URL)("OFX import routes", () => {
     expect((await commit({ fileBase64: later, statementIndex: 0, accountId: id, importSuspects: true })).json()).toMatchObject({ bank: { created: 0, duplicates: 1 } }); // recorded already
   });
 
+  it("the undo's preview says what goes and what stays, and changes nothing", async () => {
+    const id = await newAccount("OFX looked at", "checking");
+    const done = (await commit({ fileBase64: b64("bank-sgml.ofx"), statementIndex: 0, accountId: id })).json() as OfxImportResult;
+    const look = () => A.t.call({ method: "POST", url: `/api/import/${done.importLogId}/undo/preview` });
+    const rows = () => A.t.db.db.select().from(transaction).where(eq(transaction.accountId, id)).orderBy(asc(transaction.id));
+    const [first] = await rows();
+    await A.t.db.db.update(transaction).set({ notes: "kept the receipt" }).where(eq(transaction.id, first!.id));
+    const before = await rows();
+    const res = await look();
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ removed: 4, ledgerRemoved: 4, tradesRemoved: 0, workedOn: 1, editedTrades: 0, rowsRestored: 0, positionsRestored: false, day: null, laterImports: 0, old: false, created: { kept: [] } });
+    expect(await rows()).toEqual(before);
+    expect((await history()).find((h) => h.id === done.importLogId)).toMatchObject({ canUndo: true, rowsHeld: 4 });
+    expect((await A.t.call({ method: "POST", url: `/api/import/${done.importLogId}/undo/preview`, cookies: await viewerCookies(A.t) })).statusCode).toBe(403);
+    expect((await undo(done.importLogId)).statusCode).toBe(200);
+    expect(errorOf(await look())).toEqual([409, "already_undone"]);
+    expect((await A.t.call({ method: "POST", url: "/api/import/00000000-0000-4000-8000-00000000dead/undo/preview" })).statusCode).toBe(404);
+  });
+
   it("a card's balance is stored as what is owed, whichever sign the file has", async () => {
     const id = await newAccount("OFX card", "credit");
     const file = text(fixture("card.qfx").toString("latin1").replace("<BALAMT>-345.67\r\n<DTASOF>20261015", "<BALAMT>345.67\r\n<DTASOF>20261014"));

@@ -120,6 +120,13 @@
       "when": 1798107996348,
       "tag": "0016_phase6_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798240439735,
+      "tag": "0017_import_journal",
+      "breakpoints": true
     }
   ]
 }

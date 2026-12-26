@@ -13,6 +13,7 @@ import { absCents, dueLabel, expectedLabel, localToday, recurringTotalsLabel, sc
 import { emptyForm, type RecurringFormState } from "../components/recurring/recurringForm.js";
 import { useRecurringMutations } from "../components/recurring/useRecurringMutations.js";
 import "./RecurringPage.css";
+import { confirmDiscard, hasUnsaved } from "../lib/unsavedGuard.js";
 
 type ListStatus = Exclude<RecurringStatus, "suggested">;
 type Sort = "due" | "cost" | "name";
@@ -122,11 +123,20 @@ export function RecurringPage() {
   }, [scan, jobStatus, jobError, polledAt, qc]);
 
   const panelFor = (id: string): Panel | null => (open?.id === id ? open.panel : null);
-  const togglePanel = (id: string, panel: Panel) => setOpen((o) => (o?.id === id && o.panel === panel ? null : { id, panel }));
+  const togglePanel = (id: string, panel: Panel) => confirmDiscard("recurring:item") && setOpen((o) => (o?.id === id && o.panel === panel ? null : { id, panel }));
   const setStatus = (item: RecurringView, status: "active" | "paused" | "cancelled") => {
     // Activating needs a category and an account; open the confirm form to collect them.
     if (status === "active" && (!item.categoryId || !item.accountId)) return togglePanel(item.id, "confirm");
+    // The item goes to another list, with the form open under it.
+    if (open?.id === item.id && !confirmDiscard("recurring:item")) return;
     mutations.update.mutate({ id: item.id, status });
+  };
+  /** Another tab, direction or order loads the list anew, and a form open in it goes with it. */
+  const leaveList = (): boolean => {
+    if (!hasUnsaved("recurring:item")) return true;
+    if (!confirmDiscard("recurring:item")) return false;
+    setOpen(null);
+    return true;
   };
   const remove = (item: RecurringView) => {
     const note = item.source === "detected" ? " Its charges are unlinked and the detector may suggest it again; use Dismiss to hide a series for good." : " Its charges are unlinked.";
@@ -145,7 +155,7 @@ export function RecurringPage() {
         <h1>Recurring</h1>
         {!viewer && (
           <div className="row wrap">
-            <button className="secondary" onClick={() => setAdding((v) => !v)} aria-pressed={adding}>
+            <button className="secondary" onClick={() => confirmDiscard("recurring:new") && setAdding((v) => !v)} aria-pressed={adding}>
               {adding ? "Close form" : "Add recurring"}
             </button>
             <button onClick={() => detect.mutate()} disabled={detect.isPending || scan !== null} title="Run the detector over the last 36 months of charges">
@@ -212,17 +222,17 @@ export function RecurringPage() {
       <div className="rec-toolbar">
         <div className="rec-tabs" role="tablist">
           {TABS.map(([s, label]) => (
-            <button key={s} role="tab" aria-pressed={tab === s} aria-selected={tab === s} onClick={() => setTab(s)}>
+            <button key={s} role="tab" aria-pressed={tab === s} aria-selected={tab === s} onClick={() => leaveList() && setTab(s)}>
               {label}
             </button>
           ))}
         </div>
-        <select value={direction} onChange={(e) => setDirection(e.target.value as Direction)} aria-label="Direction">
+        <select value={direction} onChange={(e) => leaveList() && setDirection(e.target.value as Direction)} aria-label="Direction">
           <option value="">In and out</option>
           <option value="outflow">Money out</option>
           <option value="inflow">Money in</option>
         </select>
-        <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+        <select value={sort} onChange={(e) => leaveList() && setSort(e.target.value as Sort)} aria-label="Sort">
           <option value="due">By next due</option>
           <option value="cost">By cost</option>
           <option value="name">By name</option>

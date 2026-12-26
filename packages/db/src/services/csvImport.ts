@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { IsoDate, MappedRow } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import { account, connection, importLog, investmentTxn, transaction, transactionAlias } from "../schema/index.js";
-import { rememberBefore } from "./holdings.js";
+import { journaled } from "./importJournal.js";
 import { findSameTransactions, ingestTransactions, type IncomingTransaction, type TxnRow } from "./ingest.js";
 import { lockLedger } from "./ledgerLock.js";
 import { fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
@@ -36,19 +36,8 @@ export async function importCsvRows(db: DbOrTx, options: ImportCsvRowsOptions): 
   if (!importLogId) return writeCsvRows(db, options);
   return db.transaction(async (tx) => {
     await lockLedger(tx);
-    // A row whose id the ledger has is refreshed: what it was is kept with the file, so an undo puts it back (Phase 6 review, OFX-1).
-    const was = await bankRowsById(tx, options);
-    const result = await writeCsvRows(tx, options);
-    if (result.updated > 0) {
-      const now = await bankRowsById(tx, options);
-      const updated: UpdatedBankRow[] = [];
-      for (const [id, before] of was) {
-        const left = now.get(id);
-        if (left && JSON.stringify(left) !== JSON.stringify(before)) updated.push({ id, was: before, left });
-      }
-      if (updated.length > 0) await rememberBefore(tx, importLogId, { updated });
-    }
-    return result;
+    // Every row it changes, or that goes because of it, is kept with the import, so an undo puts it back.
+    return journaled(tx, importLogId, () => writeCsvRows(tx, options));
   });
 }
 
@@ -58,30 +47,6 @@ export interface ImportCsvRowsOptions {
   importLogId?: string;
   /** Only a row of the same day is the same purchase (`findSameTransactions`). */
   sameDay?: boolean;
-}
-
-/** The bank's own fields of a ledger row, as an import log keeps them. */
-export interface BankFields {
-  date: IsoDate;
-  amountCents: string;
-  rawDescription: string;
-  memo: string | null;
-}
-export interface UpdatedBankRow {
-  id: string;
-  was: BankFields;
-  left: BankFields;
-}
-
-export const bankFields = (r: Pick<typeof transaction.$inferSelect, "date" | "amountCents" | "rawDescription" | "memo">): BankFields => ({ date: r.date, amountCents: r.amountCents.toString(), rawDescription: r.rawDescription, memo: r.memo });
-
-async function bankRowsById(tx: DbOrTx, { accountId, rows }: ImportCsvRowsOptions): Promise<Map<string, BankFields>> {
-  const out = new Map<string, BankFields>();
-  for (let i = 0; i < rows.length; i += 500) {
-    const ids = rows.slice(i, i + 500).map((r) => r.externalId);
-    for (const r of await tx.select().from(transaction).where(and(eq(transaction.accountId, accountId), inArray(transaction.externalId, ids)))) out.set(r.id, bankFields(r));
-  }
-  return out;
 }
 
 async function writeCsvRows(db: DbOrTx, options: ImportCsvRowsOptions): Promise<CsvImportResult> {
@@ -185,8 +150,10 @@ export async function importCsvFile(db: DbOrTx, input: { accountId: string; rows
   return db.transaction(async (tx) => {
     await lockLedger(tx);
     const suspects = importSuspects ? new Map<string, TxnRow>() : (await matchCsvFile(tx, input.accountId, input.rows)).suspects;
-    await recordSuspects(tx, input.accountId, suspects, input.importLogId);
-    const result = await importCsvRows(tx, rest);
+    const result = await journaled(tx, input.importLogId, async () => {
+      await recordSuspects(tx, input.accountId, suspects, input.importLogId);
+      return importCsvRows(tx, rest);
+    });
     return { ...result, duplicates: result.duplicates - suspects.size, suspects: suspects.size };
   });
 }

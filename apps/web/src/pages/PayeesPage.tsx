@@ -6,6 +6,7 @@ import { useDebounced } from "../lib/useDebounced.js";
 import { Card, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
 import "./PayeesPage.css";
+import { useFocusReturn, useReopenFocus, useUnsavedGuard } from "../lib/unsavedGuard.js";
 
 type PayeeRow = PayeeView;
 
@@ -21,6 +22,7 @@ export function payeeCountText(shown: number, total: number, q: string): string 
  */
 function MergePicker({ source, pending, onPick, onCancel }: { source: PayeeRow; pending: boolean; onPick: (target: PayeeRow) => void; onCancel: () => void }) {
   const [q, setQ] = useState("");
+  useFocusReturn("payee:merge");
   const search = useDebounced(q.trim(), 250);
   const found = useQuery({
     queryKey: ["payees", "merge", search],
@@ -72,7 +74,9 @@ export function PayeesPage() {
   });
   const [merging, setMerging] = useState<string | null>(null);
   const categories = useQuery({ queryKey: ["categories"], queryFn: () => api<CategoryView[]>("/categories") });
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; from: string } | null>(null);
+  const mayStopRenaming = useUnsavedGuard(renaming !== null && renaming.name !== renaming.from);
+  useReopenFocus(renaming !== null, `payee:rename:${renaming?.id ?? ""}`);
   const [notice, setNotice] = useState<string | null>(null);
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["payees"] });
@@ -82,8 +86,9 @@ export function PayeesPage() {
   const patch = useMutation({
     mutationFn: ({ id, ...body }: { id: string; name?: string; defaultCategoryId?: string | null; mergeFromId?: string }) => api<PayeeRow>(`/payees/${id}`, { method: "PATCH", body }),
     onSuccess: (row, v) => {
-      setRenaming(null);
-      setMerging(null);
+      // A default category saves while a name is being typed; the name stays.
+      if (v.name || renaming?.id === v.mergeFromId) setRenaming(null);
+      if (v.mergeFromId) setMerging(null);
       if (v.mergeFromId) setNotice(`Merged into ${row.name}; it now answers to ${row.aliases.length} other name${row.aliases.length === 1 ? "" : "s"}.`);
       else if (v.name) setNotice(`Renamed to ${row.name}; the old name stays an alias.`);
       invalidate();
@@ -96,7 +101,19 @@ export function PayeesPage() {
     <>
       <div className="row space wrap">
         <h1>Payees</h1>
-        <input type="search" placeholder="Search payees" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search payees" maxLength={100} />
+        <input
+          type="search"
+          placeholder="Search payees"
+          value={q}
+          onChange={(e) => {
+            // Another search loads the list anew, and a name being typed in it goes with it.
+            if (!mayStopRenaming()) return;
+            setRenaming(null);
+            setQ(e.target.value);
+          }}
+          aria-label="Search payees"
+          maxLength={100}
+        />
       </div>
       {notice && <p className="notice">{notice}</p>}
       <LoadErrors of={[payees, categories]} />
@@ -134,11 +151,11 @@ export function PayeesPage() {
                             else setRenaming(null);
                           }}
                         >
-                          <input value={renaming.name} onChange={(e) => setRenaming({ id: p.id, name: e.target.value })} maxLength={200} aria-label={`New name for ${p.name}`} autoFocus />
+                          <input value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} maxLength={200} aria-label={`New name for ${p.name}`} autoFocus />
                           <button type="submit" disabled={patch.isPending}>
                             Save
                           </button>
-                          <button type="button" className="secondary" onClick={() => setRenaming(null)}>
+                          <button type="button" className="secondary" onClick={() => mayStopRenaming() && setRenaming(null)}>
                             Cancel
                           </button>
                         </form>
@@ -167,7 +184,7 @@ export function PayeesPage() {
                     <td className="nowrap">
                       {!viewer && (
                         <>
-                          <button className="link" onClick={() => setRenaming({ id: p.id, name: p.name })}>
+                          <button className="link" data-opens={`payee:rename:${p.id}`} onClick={() => renaming?.id !== p.id && mayStopRenaming() && setRenaming({ id: p.id, name: p.name, from: p.name })}>
                             rename
                           </button>
                           <button className="link" onClick={() => setMerging(merging === p.id ? null : p.id)} aria-expanded={merging === p.id}>

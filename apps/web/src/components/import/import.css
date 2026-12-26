@@ -29,3 +29,11 @@
 .ofx-securities { list-style: none; margin: 0 0 0.75rem; padding: 0; }
 .ofx-securities li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .imp-bar ul { margin: 0.25rem 0; padding-left: 1.2rem; }
+/* Improvements: what an undo will and will not take back, before it runs. */
+.imp-undo { border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0; }
+.imp-undo h3 { font-size: 0.95em; margin: 0.25rem 0; }
+.imp-undo ul { list-style: disc; margin: 0 0 0.5rem; padding-left: 1.2rem; }
+.imp-undo li { border: 0; padding: 0.1rem 0; overflow-wrap: anywhere; }
+/* Improvements: why a bank file is read the way it is. */
+.imp-guess { margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.imp-guess ul { margin: 0.25rem 0; padding-left: 1.2rem; }

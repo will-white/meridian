@@ -2,6 +2,7 @@ import { useState } from "react";
 import { money, shortDate } from "../../lib/format.js";
 import { Badge, Empty } from "../ui.js";
 import { EVENT_KIND_LABELS, isSkipped, type CashFlowEvent, type MoveScope, type WhatIf } from "./whatIfs.js";
+import { useReopenFocus, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 interface Props {
   events: readonly CashFlowEvent[];
@@ -20,6 +21,8 @@ const eventKey = (ev: CashFlowEvent): string => `${ev.date}|${ev.accountId}|${ev
  */
 export function EventsTable({ events, whatIfs, onToggleSkip, onMove, onRemoveOneTime }: Props) {
   const [moving, setMoving] = useState<{ key: string; shift: string; scope: MoveScope } | null>(null);
+  const mayStop = useUnsavedGuard(moving !== null && moving.shift !== "");
+  useReopenFocus(moving !== null, `move:${moving?.key ?? ""}`);
   if (events.length === 0) return <Empty>No recurring income, bills, transfers or card payments fall inside this horizon.</Empty>;
   const submitMove = (ev: CashFlowEvent) => {
     if (!moving) return;
@@ -72,7 +75,7 @@ export function EventsTable({ events, whatIfs, onToggleSkip, onMove, onRemoveOne
                       {skipped ? "Unskip" : "Skip"}
                     </button>
                     {!skipped && (
-                      <button className="link small" onClick={() => setMoving({ key, shift: "", scope: "one" })}>
+                      <button className="link small" data-opens={`move:${key}`} onClick={() => mayStop() && setMoving({ key, shift: "", scope: "one" })}>
                         Move
                       </button>
                     )}
@@ -104,7 +107,7 @@ export function EventsTable({ events, whatIfs, onToggleSkip, onMove, onRemoveOne
                     <button type="submit" className="small" disabled={!Number.isInteger(Number(moving.shift)) || Number(moving.shift) === 0 || moving.shift === ""}>
                       Apply
                     </button>
-                    <button type="button" className="link small" onClick={() => setMoving(null)}>
+                    <button type="button" className="link small" onClick={() => mayStop() && setMoving(null)}>
                       Cancel
                     </button>
                   </form>
