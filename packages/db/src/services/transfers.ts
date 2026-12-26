@@ -69,17 +69,21 @@ export async function pairTransfersInDb(tx: DbOrTx, options: PairTransfersInDbOp
   // The table holds only pairs the household undid: small enough to read whole.
   const dismissed = new Set((await tx.select({ a: transferDismissal.firstId, b: transferDismissal.secondId }).from(transferDismissal)).map((d) => dismissalKey(d.a, d.b)));
   const pairs = pairTransfers(rows, { maxDays, isDismissed: (a, b) => dismissed.has(dismissalKey(a, b)) });
-  for (const pair of pairs) {
-    const pairId = randomUUID();
-    await tx
-      .update(transaction)
-      .set({ transferPairId: pairId, isTransfer: true, updatedAt: new Date() })
-      .where(inArray(transaction.id, [pair.outflowId, pair.inflowId]));
+  // In batches: the history of another app brings thousands of pairs at once.
+  for (let i = 0; i < pairs.length; i += 500) {
+    const legs = pairs.slice(i, i + 500).flatMap((pair) => {
+      const pairId = randomUUID();
+      return [pair.outflowId, pair.inflowId].map((id) => ({ id, pairId }));
+    });
+    const ids = legs.map((l) => l.id);
+    await tx.execute(sql`
+      update "transaction" t set transfer_pair_id = v.pair_id, is_transfer = true, updated_at = ${new Date().toISOString()}::timestamptz
+      from (values ${sql.join(legs.map((l) => sql`(${l.id}::uuid, ${l.pairId}::uuid)`), sql`, `)}) as v(id, pair_id) where t.id = v.id`);
     await tx
       .update(transaction)
       .set({ categoryId: null })
-      .where(and(inArray(transaction.id, [pair.outflowId, pair.inflowId]), eq(transaction.categoryLocked, false)));
-    await dropTransferSplits(tx, [pair.outflowId, pair.inflowId]);
+      .where(and(inArray(transaction.id, ids), eq(transaction.categoryLocked, false), sql`${transaction.categoryId} is not null`));
+    await dropTransferSplits(tx, ids);
   }
   return pairs.length;
 }

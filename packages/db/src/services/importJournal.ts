@@ -80,7 +80,7 @@ export class Journal {
       await tx.execute(sql`
         select import_log_id, table_name, row_key, seq, before, after from import_change
         where import_log_id = ${importLogId}::uuid
-          and (before is not null or (after is not null and table_name in ('payee', 'tag', 'security', 'security_alias', 'transaction_tag', 'transfer_dismissal')))
+          and (before is not null or (after is not null and table_name in ('payee', 'tag', 'security', 'security_alias', 'category', 'category_group', 'account', 'transaction_tag', 'transfer_dismissal')))
         order by seq`),
     );
     const later = read(
@@ -206,7 +206,7 @@ async function columnTypes(tx: DbOrTx, table: JournalTable): Promise<Map<string,
 }
 
 /** The rows with these ids as they are now, locked. The caller's transaction runs in UTC, as the journal does. */
-export async function currentImages(tx: DbOrTx, table: "transaction" | "investment_txn" | "payee" | "tag" | "security" | "security_alias", ids: readonly string[]): Promise<Map<string, RowImage>> {
+export async function currentImages(tx: DbOrTx, table: "transaction" | "investment_txn" | "payee" | "tag" | "security" | "security_alias" | "category" | "category_group" | "account", ids: readonly string[]): Promise<Map<string, RowImage>> {
   const out = new Map<string, RowImage>();
   for (const batch of chunks([...new Set(ids)])) {
     const rows = await tx.execute<{ id: string; image: RowImage }>(sql`select t.id::text as id, import_image(to_jsonb(t)) as image from ${sql.identifier(table)} t where t.id in ${batch} for update`);

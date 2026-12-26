@@ -37,3 +37,14 @@
 /* Improvements: why a bank file is read the way it is. */
 .imp-guess { margin: 0 0 0.75rem; overflow-wrap: anywhere; }
 .imp-guess ul { margin: 0.25rem 0; padding-left: 1.2rem; }
+/* Improvements: the history of another app. Each account and category of the file with where it goes, side by side or, on a phone, one below the other. */
+.imp-map { list-style: none; margin: 0.5rem 0; padding: 0; }
+.imp-map li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.4rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.imp-map li:last-child { border-bottom: 0; }
+.imp-target { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.imp-target > select, .imp-target > input { flex: 1 1 11rem; min-width: 0; max-width: 100%; }
+@media (max-width: 760px) { .imp-map li { grid-template-columns: minmax(0, 1fr); } }
+.imp-notes { margin: 0.25rem 0 0.75rem; padding-left: 1.2rem; }
+.imp-plan { border-left: 3px solid var(--accent); padding: 0.25rem 0.75rem; margin: 0.75rem 0; }
+.imp-plan p { margin: 0.25rem 0; }
+.imp-months { max-height: 20rem; overflow-y: auto; }

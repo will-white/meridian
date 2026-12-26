@@ -248,7 +248,7 @@ function resolveColumn(ref: ColumnRef, headers: readonly string[] | undefined): 
  * ids made before) the same purchase is found by its content (`findSameTransactions` in
  * packages/db).
  */
-export type CsvIdScheme = "csvid" | "csv2" | "csv" | `csvid2:${string}` | "ofx" | "ofx0";
+export type CsvIdScheme = "csvid" | "csv2" | "csv" | `csvid2:${string}` | "ofx" | "ofx0" | "hist";
 
 /** The scheme of a CSV external id, or undefined for an id that is not one. */
 export function csvIdScheme(externalId: string | null | undefined): CsvIdScheme | undefined {
@@ -263,6 +263,8 @@ export function csvIdScheme(externalId: string | null | undefined): CsvIdScheme 
   // OFX and QFX files (Phase 6): the bank's FITID, or the content of a row whose FITID is missing or not its own.
   if (externalId.startsWith("ofx:")) return "ofx";
   if (externalId.startsWith("ofx0:")) return "ofx0";
+  // The export of another budgeting app (`historyCsv.ts`): the content of a row.
+  if (externalId.startsWith("hist:")) return "hist";
   return undefined;
 }
 

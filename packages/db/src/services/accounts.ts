@@ -26,7 +26,7 @@ import {
   transactionAlias,
 } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { DUPLICATE_MAX_DAYS } from "./ingest.js";
+import { asCandidate, DUPLICATE_MAX_DAYS, historyEnds, inOwnWords, isHistoryRow } from "./ingest.js";
 import { lockLedger } from "./ledgerLock.js";
 import { loadRules } from "./rules.js";
 import { pairTransfersInDb, releaseTransferPartners } from "./transfers.js";
@@ -343,6 +343,14 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
       rest.filter((r) => r.externalId !== null && r.source !== "investment").map((r) => ({ externalId: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
       { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS },
     );
+    // Rows of another app's history name a purchase in that app's words: over its days the amount decides.
+    const taken = new Set(matches.values());
+    const appRows = new Map(candidates.filter((r) => isHistoryRow(r) && !taken.has(r.id)).map((r) => [r.id, r]));
+    if (appRows.size > 0) {
+      const left = rest.filter((r) => r.externalId !== null && r.source !== "investment" && !matches.has(r.id));
+      const more = matchPendingToPosted([...appRows.values()].map(asCandidate), left.map((r) => ({ ...asCandidate(r), externalId: r.id })), inOwnWords(await historyEnds(tx, target.id), appRows));
+      for (const [id, row] of more) matches.set(id, row);
+    }
     const removedFeedRows = dropped.map((r) => r.id);
     let merged = 0;
     for (const f of rest) {

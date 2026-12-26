@@ -6,6 +6,8 @@ export const BODY_LIMIT = {
   signIn: 8 * 1024,
   /** CSV uploads travel in JSON bodies (`csvText` is capped at 10,000,000 characters). */
   csvImport: 12 * 1024 * 1024,
+  /** Another app's whole history (`csvText` is capped at 25,000,000 characters). */
+  historyImport: 30 * 1024 * 1024,
   /** A passkey's answer (attestation or assertion, base64url): a few kilobytes at most. */
   passkey: 64 * 1024,
 } as const;

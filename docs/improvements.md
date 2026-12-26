@@ -239,3 +239,44 @@ Decisions:
 - *Discover's post date is used*, as for other files that have both dates: it is nearer to the date the bank feed gives.
 
 Tried in Chromium at 1280 and 390 px with the four samples: proposal, change, back to the proposal, import, the same file again.
+
+### 3. The history of another budgeting app
+
+Import > **Another app** (`/import?kind=app`) takes one CSV with every account. The owner has named no app and given no file, so the layouts below are built from what could be read, and every part of the mapping can be changed. The vendors' help sites could not be opened from the build environment (its network does not allow them); no file from a real app was tried. All sample rows in the tests are invented.
+
+| App | What the file is known from | State |
+| --- | --- | --- |
+| Actual Budget | The app's own code, `export-to-csv.ts` in `actualbudget/actual`: both the whole export and the export of selected rows | read from source |
+| Mint | Two open-source readers: `source/mint.py` in `jbms/beancount-import`, `mint.py` in `jbms/finance-dl` | read from working code |
+| Rocket Money | The column list in `dskarbrevik/bmoney`; which sign a purchase has is not stated there | unconfirmed |
+| Copilot | The README files of `mohitagrawal/copilotx` and `KushalBKusram/CashFlow` (spending positive); the "internal transfer" type is assumed | unconfirmed |
+| Monarch | Third-party descriptions of the columns | unconfirmed |
+| YNAB | Excerpts of its help and third-party tools: "Split (1/2)" memos, "Transfer : Account" payees | unconfirmed |
+| Quicken Simplifi | Users' posts, for an older and a newer set of columns | unconfirmed |
+| Quicken | Third-party descriptions; the columns follow the register's own; transfers as "[Account]" assumed | unconfirmed |
+| Any other | Column names in common use, else the columns picked by hand | the mapper |
+
+**How a file is read** (`packages/shared/src/historyCsv.ts`). The header is looked for in the first lines, with commas, semicolons or tabs. Amounts are one signed column, an outflow and an inflow column, or unsigned with debit or credit beside them. Whether spending is positive is read from the income rows, else from most rows, and said on the page. A category is known as "Group: Name", from two columns or one. Splits that the file marks (Actual, YNAB) are put together by their marks. Apps that export a split as plain rows give no mark: rows of one account, day, payee and bank text whose categories all differ are joined, which can be switched off; if the ledger has those rows one by one, they count as there. Opening balances and balance corrections are kept as transfers, so they are never income. Pending rows and days to come are left out.
+
+**What is there already** (`packages/db/src/services/historyImport.ts`). Each ledger row answers for one row of the file: the same id from an earlier import; an earlier history row of the same day and amount, whatever its names are now; a row of the feed, a bank's file, a statement or the household with the same amount within 5 days and a text in common; the feed's pending row. An equal amount within 5 days under another text is "probably there": listed, left out unless ticked. Existing rows are not changed; the file's category is not written on them.
+
+**What comes later** (`ingest.ts`, `linkFeedAccount`). The other app's words are often not the bank's, so a history row also matches a later bank row by amount alone, within 5 days, for days up to the last one that history covers in the account. The trade: a second purchase of the same amount in those days that the other app did not have would be taken for the first. After the last day a text in common is needed. A pending bank row gives the history row the bank's text, so its posted form is found by it.
+
+**The plan.** An empty ledger's plan start used to be the month of the oldest row. The import fixes the start before it writes, so ten years of history do not become ten years of plan. Months before the start are never carried over. Rows in plan months count there, and change what a category with rollover carries: the page says how many and which, and "Only up to" leaves them out.
+
+**The import.** The API keeps the file in the import log and queues `import.history`; the worker does it in one transaction under the ledger lock, so a crash leaves nothing. A choice that is no longer possible is the import's answer; other failures are tried once more. Edits in the register wait while it runs. A new account may not have the name of an existing one: the same request sent twice would otherwise add everything again. Investment accounts are not offered. A category from the file is treated as chosen by hand; a row without one goes by the rules, then the payee's usual category. The next import starts from the last one's choices.
+
+**Undo.** Migration 0018 lets the import journal keep created categories, category groups and accounts. They go with the undo unless used elsewhere or edited; a recurring payment that was only suggested is no use. For a history, "worked on by hand" counts only rows changed after the import, as the file itself brings categories and notes.
+
+**Measured** on the build machine (4 shared cores), a constructed file of 50,000 rows, 6 new accounts, 1,502 payees and 61 categories, one run:
+
+| Step | Time | Other requests meanwhile (median / slowest) |
+| --- | --- | --- |
+| Preview | 2.3 s | 61 ms / 252 ms |
+| Import, with up to 5 s until the worker looks | 15.7 s | 6 ms / 59 ms |
+| Preview of the same file again | 2.9 s | 119 ms / 387 ms |
+| Undo | 4.7 s | 39 ms / 89 ms |
+
+The undo took 20 s at first (with 40,827 rows): each created payee asked the whole journal whether another import needs it. It is asked once now.
+
+**Tests.** `historyCsv.test.ts` (layouts, splits, ids), `historyImport.test.ts` in `packages/db` (matching both ways with the feed, a bank CSV and OFX, linking a feed account, undo compared table by table, plan start, and hand-worked figures of the reports, recurring detection, subscriptions and the retirement baseline), one suite each in the API, the worker and the web app. In Chromium at 1280 and 390 px: preview, changed choices, import, the same file again, the mapper by hand, undo; no sideways scroll, no console errors.

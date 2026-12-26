@@ -73,20 +73,23 @@ async function assertNameFree(tx: DbOrTx, bucket: Bucket, name: string, exceptId
 export async function createCategoryGroup(db: Db, input: { name: string; bucket: Bucket }, ctx: AuditContext): Promise<CategoryGroupRow> {
   const name = input.name.trim();
   if (!name) throw new PlanError(400, "validation", "Name is required");
-  const id = await db.transaction(async (tx) => {
-    await assertNameFree(tx, input.bucket, name);
-    const [max] = await tx
-      .select({ max: sql<number>`coalesce(max(${categoryGroup.position}), 0)::int` })
-      .from(categoryGroup)
-      .where(eq(categoryGroup.bucket, input.bucket));
-    const [row] = await tx
-      .insert(categoryGroup)
-      .values({ name, bucket: input.bucket, position: (max?.max ?? 0) + 1 })
-      .returning();
-    await writeAudit(tx, { ...ctx, entity: "category_group", entityId: row!.id, action: "create", before: null, after: categoryGroupAuditJson(row!) });
-    return row!.id;
-  });
+  const id = await db.transaction((tx) => insertCategoryGroup(tx, { ...input, name }, ctx));
   return (await getCategoryGroup(db, id))!;
+}
+
+/** `createCategoryGroup` inside a transaction. Returns its id. */
+export async function insertCategoryGroup(tx: DbOrTx, { name, bucket }: { name: string; bucket: Bucket }, ctx: AuditContext): Promise<string> {
+  await assertNameFree(tx, bucket, name);
+  const [max] = await tx
+    .select({ max: sql<number>`coalesce(max(${categoryGroup.position}), 0)::int` })
+    .from(categoryGroup)
+    .where(eq(categoryGroup.bucket, bucket));
+  const [row] = await tx
+    .insert(categoryGroup)
+    .values({ name, bucket, position: (max?.max ?? 0) + 1 })
+    .returning();
+  await writeAudit(tx, { ...ctx, entity: "category_group", entityId: row!.id, action: "create", before: null, after: categoryGroupAuditJson(row!) });
+  return row!.id;
 }
 
 /** Rename or hide a group. The bucket is immutable. */

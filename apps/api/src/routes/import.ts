@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { and, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -17,6 +18,9 @@ import {
   findSameTrades,
   finishTradesImport,
   importHoldingSnapshot,
+  historyImportState,
+  previewHistory,
+  queueHistoryImport,
   journaled,
   importOfxBankRows,
   importTradesInTx,
@@ -58,6 +62,11 @@ import {
   CsvPreviewResponse,
   formatCents,
   guessBankCsv,
+  HistoryCommitBody,
+  HistoryMappingError,
+  HistoryPreviewBody,
+  HistoryPreviewResponse,
+  HistoryRunView,
   MAX_SUMMARY_LINES,
   previewCells,
   guessBelowTitleLines,
@@ -127,7 +136,7 @@ import {
 import { badRequest, notFound } from "../lib/errors.js";
 import { BODY_LIMIT } from "../lib/limits.js";
 import { toActionFoundView, toMappedPositionView, toMappedTradeView, toPositionsImportResult, toRowErrors, toTradesImportResult } from "../views/investments.js";
-import { auditContext, resolveToday, usePlanErrors } from "./plan.js";
+import { auditContext, resolveToday, serverToday, usePlanErrors } from "./plan.js";
 import { priceProviderConfigured, resolveWithoutCreating } from "./securities.js";
 
 /**
@@ -824,6 +833,32 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
    */
   r.get("/import/csv/history", { schema: { response: { 200: z.array(CsvImportHistoryItem) } } }, async () => {
     return (await listImports(app.db, 25, ["csv"])).map(toHistoryItem);
+  });
+
+  // ---- Another app's history (docs/improvements.md, "Import lane", 3) ----
+
+  /** What an import of the file would do; without a mapping the file's own layout is guessed. The work is done in slices, so other requests go on. */
+  r.post("/import/app/preview", { bodyLimit: BODY_LIMIT.historyImport, schema: { body: HistoryPreviewBody, response: { 200: HistoryPreviewResponse } } }, async (request) => {
+    const { csvText, mapping, accounts, options } = request.body;
+    const today = await serverToday(app);
+    try {
+      return await previewHistory(app.db, { csvText, mapping, accounts, options, today, pause: nextTurn });
+    } catch (err) {
+      if (err instanceof HistoryMappingError) throw badRequest(err.message, "bad_mapping");
+      throw err;
+    }
+  });
+
+  /** Queue the import; the page asks `GET /import/app/:id` until it is done. */
+  r.post("/import/app/commit", { bodyLimit: BODY_LIMIT.historyImport, schema: { body: HistoryCommitBody, response: { 200: HistoryRunView } } }, async (request) => {
+    const importLogId = await queueHistoryImport(app.db, request.body, auditContext(request).userId);
+    return { importLogId, status: "running" as const, message: null, result: null };
+  });
+
+  r.get("/import/app/:id", { schema: { params: UuidParams, response: { 200: HistoryRunView } } }, async (request) => {
+    const state = await historyImportState(app.db, request.params.id);
+    if (!state) throw notFound("Import not found");
+    return state;
   });
 
   /** Phase 6: undo an import of a file, whatever its kind. 409 `edited_rows` (send `force`), `superseded`, `already_undone`. */

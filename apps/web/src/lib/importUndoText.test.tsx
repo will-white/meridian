@@ -25,7 +25,7 @@ const none: UndoPreviewResponse = {
   picksLost: 0,
   day: null,
   balanceKept: false,
-  created: { securities: [], payees: [], tags: [], identifiers: 0, kept: [] },
+  created: { securities: [], payees: [], tags: [], categories: [], groups: [], accounts: [], identifiers: 0, kept: [] },
   laterImports: 0,
   old: false,
 };
@@ -51,7 +51,7 @@ describe("what an import undo will and will not take back (improvements, import 
       balanceRestored: true,
       day: "2026-10-13",
       forgotten: 3,
-      created: { securities: ["VTI", "BND"], payees: ["Corner Cafe"], tags: ["trip"], identifiers: 1, kept: [] },
+      created: { securities: ["VTI", "BND"], payees: ["Corner Cafe"], tags: ["trip"], categories: ["Food"], groups: ["Home", "Fun"], accounts: ["Old card"], identifiers: 1, kept: [] },
     };
     expect(undoPreviewLines(p)).toEqual({
       takesBack: [
@@ -64,6 +64,9 @@ describe("what an import undo will and will not take back (improvements, import 
         "Deletes the securities it created, with the prices: VTI and BND.",
         "Deletes the payee it created: Corner Cafe.",
         "Deletes the tag it created: trip.",
+        "Deletes the category it created: Food.",
+        "Deletes the category groups it created: Home and Fun.",
+        "Deletes the account it created: Old card.",
         "Forgets 1 other name or number it learned for securities.",
         "Forgets the bank ids of 3 rows it found already in the register.",
       ],

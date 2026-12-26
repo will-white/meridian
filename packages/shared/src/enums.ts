@@ -59,6 +59,8 @@ export const JobType = z.enum([
   "investments.valuation",
   "investments.income_feed",
   "simplefin.reprocess_transactions",
+  // Improvements: the history of another budgeting app
+  "import.history",
   // Phase 4: one run of the retirement planner (inputs-and-data §6.3)
   "retirement.simulate",
   // Phase 5: one study of a scenario (optimizers.md §7)
@@ -156,6 +158,8 @@ export const ImportLogKind = z.enum([
   "prices.fetch",
   // Phase 6
   "ofx",
+  // Improvements: the whole export of another budgeting app
+  "csv.history",
 ]);
 export type ImportLogKind = z.infer<typeof ImportLogKind>;
 

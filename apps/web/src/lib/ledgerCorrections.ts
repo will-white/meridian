@@ -57,7 +57,7 @@ export function linkResultText(r: LinkFeedAccountResult): string {
 }
 
 /** How an import other than a bank CSV is named in the history. */
-const IMPORT_KIND_LABELS: Partial<Record<ImportLogKind, string>> = { ofx: "OFX / QFX", "csv.trades": "trade history", "csv.positions": "positions" };
+const IMPORT_KIND_LABELS: Partial<Record<ImportLogKind, string>> = { ofx: "OFX / QFX", "csv.trades": "trade history", "csv.positions": "positions", "csv.history": "another app's history" };
 
 /**
  * One past import on the Import page (audit a5-ingest-transfers, second round; Phase 6: every kind
@@ -69,7 +69,7 @@ export function importHistoryLine(h: CsvImportHistoryItem & Partial<Pick<ImportH
   const pad = (n: number) => String(n).padStart(2, "0");
   // The time tells two imports of one day apart.
   const when = Number.isNaN(at.getTime()) ? shortDate(h.startedAt) : `${shortDate(h.startedAt)} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  const parts = [when, h.accountName ?? "an account no longer here"];
+  const parts = [when, h.kind === "csv.history" ? "several accounts" : (h.accountName ?? "an account no longer here")];
   const label = h.kind && IMPORT_KIND_LABELS[h.kind];
   if (label) parts.push(label);
   parts.push(h.kind === "csv.positions" ? plural(h.rowsRead, "row", "rows") : `${plural(h.rowsRead, "row", "rows")}: ${h.created} added, ${h.duplicates} already there`);
