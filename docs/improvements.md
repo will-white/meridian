@@ -32,6 +32,8 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
 
+In the container: `docker stop` during a study and a detection run ended the worker after 3.4 s with exit code 0. The detection had finished, the study was queued again with no attempt counted, and it ran to its end after `docker start`.
+
 ### 2. Several subscriptions of one payee
 
 Recurring detection fitted one schedule to all charges of a payee, so 10.99 on the 5th and 12.99 on the 20th read as one item of 12.99 twice a month. It now takes a payee's outflows apart (`packages/shared/src/recurringDetect.ts`):
