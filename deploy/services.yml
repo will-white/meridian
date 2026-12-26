@@ -15,8 +15,8 @@
 #
 # Images: the defaults below are exact releases, Postgres 16.15 and Node 22.23.4, the ones the
 # test suites run on, so a rebuild of the same checkout gets the same versions; an update of the
-# repository moves them. Caddy stays on its major tag: no Caddy runs in the repository's checks,
-# so no release of it is known to work with the Caddyfile. POSTGRES_IMAGE, NODE_IMAGE and
+# repository moves them. Caddy stays on its major tag, so a pull brings its fixes; the checks start
+# the stack behind whatever 2.x is newest that day. POSTGRES_IMAGE, NODE_IMAGE and
 # CADDY_IMAGE in .env replace them, with a digest for a rebuild that is byte for byte the same
 # (README, "Updating").
 
@@ -33,7 +33,9 @@ services:
     networks:
       - internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # Over TCP: while Postgres creates the database at the very first start, it answers on its
+      # socket only, and is about to restart. Healthy then would start web, or a restore, too soon.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5

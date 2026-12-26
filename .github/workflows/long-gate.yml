@@ -1,0 +1,42 @@
+# The whole Phase 5 gate (docs/phase-5-gate.md): too long for every push. Weekly, by hand
+# (Actions > Long gate > Run workflow), and when this file changes. GitHub starts the weekly and
+# the manual runs only once this file is on the default branch.
+name: Long gate
+
+on:
+  schedule:
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/long-gate.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phase-5:
+    name: Phase 5 gate, all four households
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      db:
+        image: postgres:16.15-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: meridian_test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      GATE: full
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/meridian_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts

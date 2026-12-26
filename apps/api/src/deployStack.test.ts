@@ -257,6 +257,9 @@ describe("deploy files as text", () => {
     expect(argDefault("deploy/backup.Dockerfile", "POSTGRES_IMAGE")).toBe(defaults["POSTGRES_IMAGE"]);
     expect(argDefault("apps/api/Dockerfile", "NODE_IMAGE")).toBe(defaults["NODE_IMAGE"]);
     expect(argDefault("apps/worker/Dockerfile", "NODE_IMAGE")).toBe(defaults["NODE_IMAGE"]);
+    // The checks on GitHub run on the same releases (.github/, .node-version).
+    expect(`node:${repo(".node-version").trim()}-alpine`).toBe(defaults["NODE_IMAGE"]);
+    for (const file of ["checks.yml", "long-gate.yml"]) expect([...repo(`.github/workflows/${file}`).matchAll(/image: (postgres:\S+)/g)].map((m) => m[1]), file).toEqual([defaults["POSTGRES_IMAGE"]]);
     // Node matches the engines field, Postgres the major version the data volume was made with.
     expect(JSON.parse(repo("package.json")).engines.node).toBe(">=22");
     // The README and .env.example name the defaults a household overrides.
@@ -269,6 +272,26 @@ describe("deploy files as text", () => {
     const result = spawnSync("git", ["check-ignore", "--no-index", ...paths], { cwd: root, encoding: "utf8" });
     expect(result.stdout.trim().split("\n").sort()).toEqual([...paths].sort());
     expect(spawnSync("git", ["check-ignore", "--no-index", ".env.example"], { cwd: root }).status).toBe(1);
+  });
+});
+
+describe("the checks on GitHub", () => {
+  const files = [".github/workflows/checks.yml", ".github/workflows/long-gate.yml", ".github/actions/setup/action.yml"];
+  it("may only read the repository, use no secret, and name every action by its full commit id", () => {
+    for (const file of files) {
+      const text = repo(file);
+      const uses = [...text.matchAll(/uses: (\S+)/g)].map((m) => m[1]!).filter((u) => !u.startsWith("./"));
+      expect(uses.length, file).toBeGreaterThan(0);
+      for (const u of uses) expect(u, file).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/);
+      expect(text, file).not.toMatch(/secrets\.|pull_request_target|: write/);
+      if (file.includes("workflows/")) expect(text, file).toMatch(/^permissions:\n {2}contents: read\n\n/m);
+    }
+  });
+
+  it("no build reads the settings, the backups or the secret files: they are left out of the images' context", () => {
+    const ignored = repo(".dockerignore").split("\n");
+    for (const entry of [".env", ".env.*", ".git", "deploy/backups", "deploy/backup-config", "deploy/secrets", "**/node_modules"]) expect(ignored).toContain(entry);
+    expect(repo("deploy/.dockerignore").split("\n")).toEqual(expect.arrayContaining(["backups", "backup-config", "secrets"])); // the backup image's context
   });
 });
 

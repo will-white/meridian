@@ -161,15 +161,25 @@ work=$(mktemp -d) || die "cannot create a temporary directory"
 trap 'rm -rf "$work"' EXIT
 
 decrypt_stream() {
-  { openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" || echo "decrypt exited $? (wrong BACKUP_PASSPHRASE, or a damaged file)" >> "$work/errors"; } \
-    | { gzip -dc || echo "gunzip exited $? (the file is damaged or cut short)" >> "$work/errors"; }
+  { openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" || echo "decrypt exited $?" >> "$work/errors"; } \
+    | { gzip -dc || echo "gunzip exited $?" >> "$work/errors"; }
 }
-problems() { tr '\n' ' ' < "$work/errors"; }
+# Postgres 16.16 keeps a mark of its own on every column. A pg_dump older than its server writes it
+# out ("... SET (pg_attver=...)"), and a server older than 16.16 refuses it. It is bookkeeping, not
+# data: leave those lines out, but none of the rows between COPY and its "\.".
+portable() {
+  LC_ALL=C sed -e '/^COPY .* FROM stdin;$/,/^\\\.$/b' -e '/^ALTER TABLE ONLY [^ ]* ALTER COLUMN [^ ]* SET (pg_attver=[0-9]*);$/d'
+}
+problems() { tr '\n' ' ' < "$work/errors" | sed -e 's/ $//'; }
 
-# 1. Read the whole backup before touching anything.
+# 1. Read the whole backup before touching anything. The first two bytes tell a wrong passphrase
+# from a damaged file: only the right one turns them into gzip's mark.
+[ "$(head -c 8 "$file" 2>/dev/null)" = "Salted__" ] || die "$file does not read back: it is not a backup made by backup.sh, or was damaged on the way here - nothing was changed"
+[ "$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$file" 2>/dev/null | head -c 2)" = "$(printf '\037\213')" ] \
+  || die "$file does not read back: wrong BACKUP_PASSPHRASE, not the one it was made with (or, less likely, the file is damaged at its start) - nothing was changed"
 : > "$work/errors"
 end=$(decrypt_stream | tail -n 20)
-[ -z "$(problems)" ] || die "$file does not read back: $(problems)- nothing was changed"
+[ -z "$(problems)" ] || die "$file does not read back: the passphrase is right, but the file is damaged or cut short; use another copy or an earlier backup ($(problems)) - nothing was changed"
 printf '%s\n' "$end" | grep -qx -- '-- PostgreSQL database dump complete' || die "$file is not a complete dump (no end marker) - nothing was changed"
 psql_admin -Atc "select 1" > /dev/null || die "cannot reach Postgres at $PGHOST:$PGPORT as $POSTGRES_USER - nothing was changed"
 
@@ -205,7 +215,7 @@ db_exists "$staging" && die "the database \"$staging\" already exists - nothing 
 say "restoring $file into a new database \"$staging\" on $PGHOST"
 psql_admin -c "CREATE DATABASE \"$staging\"" || die "cannot create the database \"$staging\""
 : > "$work/errors"
-decrypt_stream | psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "$staging" > "$work/psql.out" 2>&1 || echo "psql exited $?" >> "$work/errors"
+decrypt_stream | portable | psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "$staging" > "$work/psql.out" 2>&1 || echo "psql exited $?" >> "$work/errors"
 if [ -n "$(problems)" ]; then
   tail -n 5 "$work/psql.out" >&2
   psql_admin -c "DROP DATABASE IF EXISTS \"$staging\"" > /dev/null 2>&1
@@ -215,7 +225,7 @@ if [ -n "$(problems)" ]; then
   if [ -n "$refused" ] && grep -q '^psql exited' "$work/errors"; then
     die "the restore did not complete: Postgres stopped it with \"$refused\" (the backup file itself reads back to its end) - the new database was dropped and nothing else was changed"
   fi
-  die "the restore did not complete: $(problems)- the new database was dropped and nothing else was changed"
+  die "the restore did not complete: $(problems) - the new database was dropped and nothing else was changed"
 fi
 contents=$(psql -X -Atq -F ' ' -d "$staging" -c "select
   (select count(*) from drizzle.__drizzle_migrations),
