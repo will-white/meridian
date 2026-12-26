@@ -369,7 +369,7 @@ function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][numbe
       const at = failed.findIndex((f) => f.key === data["key"]);
       // The search's own first choice heads the list when a later one is named; else the headline is about it.
       const who = r.verdict !== "beats_naive" ? `${capital(doing)} was checked next, on fresh ${unit} of its own, and did not hold either` : at === 0 ? `${capital(doing)} led the search, but did not hold on fresh ${unit}` : `${capital(doing)} was checked next and did not hold either`;
-      const why = data["moreFail"] === true ? `more of them fail with it (${wonLost(data, unit)})` : r.objective === "success" ? `it was not clearly better there (${wonLost(data, unit)})` : `its gain there was not clear enough (${aboutDollars(magnitude(cents("meanDiffCents")))} ${isNegative(cents("meanDiffCents")) ? "behind" : "ahead"} on average)`;
+      const why = data["moreFail"] === true ? `more of them fail with it (${wonLost(data, unit)})` : r.objective === "success" ? `it was not clearly better there (${wonLost(data, unit)})` : data["medianDiffCents"] !== undefined ? `it is ${aboutDollars(cents("meanDiffCents"))} ahead there on average, but the middle future ${isNegative(cents("medianDiffCents")) ? "is behind" : "gains nothing"}: a few very good ones carry it` : `its gain there was not clear enough (${aboutDollars(magnitude(cents("meanDiffCents")))} ${isNegative(cents("meanDiffCents")) ? "behind" : "ahead"} on average)`;
       return `${who}: ${why}.`;
     }
   }

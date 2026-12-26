@@ -77,6 +77,10 @@ describe("the verdict of a comparison (optimizers.md §12)", () => {
     const base = rothReserveResult();
     const none = rothResult({ verdict: "not_confirmed", confirm: { ...rothResult().confirm!, failed: base.confirm!.failed! }, reasons: [{ code: "check_failed", data: { key: "fill:b0", seed: 2415919105, moreFail: false, won: 1, lost: 0, meanDiffCents: "120000", seCents: "50000" } }] });
     expect(verdictText(none, NAMES).details).toEqual(["Filling the 10% bracket with conversions was checked next, on fresh futures of its own, and did not hold either: its gain there was not clear enough ($1,200 ahead on average)."]);
+    // A gain of 99 errors that the middle future has no part in is not "not clear enough".
+    const carried = (medianDiffCents: string) => verdictText({ ...none, reasons: [{ code: "check_failed", data: { key: "fill:b0", seed: 2415919105, moreFail: false, won: 0, lost: 0, meanDiffCents: "1980000", seCents: "20000", medianDiffCents } }] }, NAMES).details[0];
+    expect(carried("0")).toBe("Filling the 10% bracket with conversions was checked next, on fresh futures of its own, and did not hold either: it is $19,800 ahead there on average, but the middle future gains nothing: a few very good ones carry it.");
+    expect(carried("-100")).toContain("but the middle future is behind: a few very good ones carry it.");
   });
 
   it("the break-even rate runs the other way for a winner that leaves more pre-tax money", () => {

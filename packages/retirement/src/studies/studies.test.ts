@@ -506,6 +506,51 @@ describe("a comparison's stages", () => {
     expect(next.winnerKey).not.toMatch(/^(level|fill:b1)/);
   });
 
+  it("when the rules that gain most all lose futures the first look could not see, the search goes on to smaller ones", async () => {
+    // Every rule fails the futures 2,000 to 2,002 on the search's seed (unseen by the 2,000 of the first look, allowed on the full count:
+    // (3 − 1)² / 3 = 1.33 < 3.84) and 10 on any other. Only half the room of the lowest bracket loses none, and it gains least: 10,000.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const small = ({ settings: { conversions: rule } }: SimInput) => rule.kind === "fill" && rule.bracket === 0 && rule.irmaaTier === undefined && rule.shareBp === 5_000;
+    const study = async (some: (input: SimInput) => boolean) => {
+      const deps = fakeEngine(frozen, (input, k) => {
+        const { conversions: rule, seed } = input.settings;
+        const free = 1_000_000 + (k % 7);
+        if (rule.kind === "schedule") return { free };
+        if (some(input)) return { free: free + 10_000 };
+        const gain = rule.kind === "level" ? 30_000 : 40_000 + (rule.bracket ?? 5) * 2_000 + (rule.irmaaTier ?? 5) * 100 + rule.shareBp / 10;
+        return { free: free + gain, success: seed === 1 ? k < 2_000 || k > 2_002 : k >= 10 };
+      });
+      return { deps, result: StudyResult.parse(await runStudy(frozen, deps)) };
+    };
+    const { deps, result } = await study(small);
+    expect(result).toMatchObject({ verdict: "beats_naive", confirm: { seed: CHECKS[1], pair: { won: 0, lost: 0, meanDiff: "1000000" }, failed: [{ pair: { won: 0, lost: 10 } }] } });
+    expect(result.winnerKey).toMatch(/^fill:b0:s5000/);
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
+    // Without that one it ends, four looks of eight at the most, after the plan, its own rule, the four best and the safest: 7 + 32 on the full count, and no reserve.
+    const none = await study(() => false);
+    expect(none.result).toMatchObject({ verdict: "not_confirmed", confirm: { seed: CHECKS[0] } });
+    expect(none.result.confirm!.failed).toBeUndefined();
+    expect(none.result.candidates.filter((c) => c.score?.paths === 10_000).length).toBeLessThanOrEqual(7 + 32);
+  });
+
+  it("a reserve with a clear gain that the middle future has no part in is told as that", async () => {
+    // Filling bracket 1 fails its check. Any other rule gains 40,000 in 5,050 of 10,000 futures, on the reserves' own seeds in 4,950: 19,800 on
+    // average, 40,000 × √(0.495 × 0.505 / 9,999) = 200 its error, and 0 in the middle.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const deps = fakeEngine(frozen, (input, k) => {
+      const { conversions: rule, seed } = input.settings;
+      if (rule.kind === "schedule") return { free: 1_000_000 };
+      if (rule.kind === "fill" && rule.bracket === 1) return { free: 1_080_000, success: k >= (seed === 1 ? 3 : 10) };
+      return { free: 1_000_000 + ((k * 7_919) % 10_000 < (seed === CHECKS[1] || seed === CHECKS[2] ? 4_950 : 5_050) ? 40_000 : 0) };
+    });
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { seed: CHECKS[0] } });
+    const told = result.reasons.filter((r) => r.code === "check_failed");
+    expect(told.length).toBeGreaterThan(0);
+    for (const { data } of told) expect(data).toMatchObject({ moreFail: false, won: 0, lost: 0, meanDiffCents: "1980000", medianDiffCents: "0" });
+    expect(Number(told[0]!.data["seCents"])).toBeCloseTo(20_000, -2);
+  });
+
   it("a choice that did well on the search's futures alone is no reserve: those of the failed check count too", async () => {
     // Every rule looks 30,000 better on the search's seed, none on another: 15,000 over both, and nothing in the middle future of them.
     const frozen = frozenStudy({ kind: "roth_conversion" });

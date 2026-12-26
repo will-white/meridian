@@ -162,6 +162,27 @@ export const G6: Household = {
   },
 };
 
+/**
+ * "Further down": a couple of 42 and 39 whose plan funds nearly every future. With the study's seed 778 the combination
+ * that gains most fails its check, and so do the next eight on the full count: large conversions that lose the same few
+ * futures. A smaller one holds (docs/improvements.md, "Combined retirement study", 3).
+ */
+export const G7: Household = {
+  accounts: [
+    { id: id(71), name: "IRA", type: "ira", dollars: 505_000, owner: "p1" },
+    { id: id(72), name: "Roth", type: "roth", dollars: 31_000, owner: "p1", basis: 31_000 },
+    { id: id(73), name: "Brokerage", type: "brokerage", dollars: 169_000, basis: 169_000 },
+    { id: id(74), name: "Savings", type: "savings", dollars: 39_000 },
+  ],
+  doc: {
+    people: { p1: { ...retired("One", 1985, { mode: "fixed", age: 92 }), retirementAge: 61 }, p2: { ...retired("Two", 1988, { mode: "fixed", age: 92 }), retirementAge: 62 } },
+    incomes: { pay: { kind: "salary", personId: "p1", annualGrossCents: dollars(118_000) } },
+    socialSecurity: { p1: benefit(2_900, 67), p2: benefit(1_500, 67) },
+    spending: spending(63_000, 44_000),
+  },
+};
+export const G7_SETTINGS: Partial<RunSettingsInput> = { seed: 778, wealth: { heirTaxBp: 2200 } };
+
 export function profileDoc({ accounts, doc }: Household): RetirementProfileDocInput {
   const settings = accounts.map((a) => [
     a.id,
@@ -226,6 +247,7 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G4 combined": ["44298fd8", "claim:p1-66-0|order:default|fill:b0:s7500:to67"],
   "G5 combined": ["4a5f5e7c", "claim:p1-69-0:p2-66-0|order:default|fill:b1:s7500:to89"],
   "G6 combined": ["a5fc3e1c", "claim:p1-69-0|order:default|fill:b2:s6000:to82"],
+  "G7 combined": ["e487f6e7", "claim:p1-70-0:p2-68-0|order:default|fill:b0:to80"],
 };
 export function expectPinned(name: string, r: StudyResult): void {
   const choice = r.answer === undefined ? r.winnerKey : r.answer.kind === "safe_spending" ? r.answer.annualCents : r.answer.kind === "earliest_retirement" ? (r.answer.answerKey ?? "none") : "";
@@ -273,7 +295,7 @@ export class Gate {
     expect(input.plan).toMatchObject({ startMonth: "2027-01", firstYearMonths: 12 });
     const typed = household.doc.people;
     expect(input.household.people.map((p) => p.retirementMonth)).toEqual([typed.p1, typed.p2].flatMap((p) => (p == null ? [] : [`${p.birthYear + p.retirementAge!}-01`])));
-    expect(input.settings).toMatchObject({ seed: 1, paths: FULL, returnModel: { kind: "bootstrap", meanBlockYears: 10 }, charges: { irmaa: true, aca: "current_law", stateTax: true }, conversions: { kind: "schedule" }, withdrawalOrder: { kind: "default" } });
+    expect(input.settings).toMatchObject({ seed: o.seed ?? 1, paths: FULL, returnModel: { kind: "bootstrap", meanBlockYears: 10 }, charges: { irmaa: true, aca: "current_law", stateTax: true }, conversions: { kind: "schedule" }, withdrawalOrder: { kind: "default" } });
     expect(input.rothConversions).toEqual([]);
     return gate;
   }
@@ -512,8 +534,11 @@ export async function checkReasons(gate: Gate, name: string, answer: Answer, nai
     if (code === "check_failed") {
       // The pair was worked out again from its own paths before; the reason repeats it.
       const { seed, pair } = result.confirm!.failed!.find((f) => f.key === key)!;
-      const { won, lost, meanDiff, seCents } = pair;
-      expect(data, what).toEqual({ key, seed, won, lost, meanDiffCents: meanDiff, seCents, moreFail: result.objective !== "success" && failsMore(pair) });
+      const { won, lost, meanDiff, seCents, medianDiff } = pair;
+      const byShare = result.objective === "success";
+      // A clear gain that the middle future has no part in: the first check of a study ends there, so this is a later one.
+      const carried = !byShare && !failsMore(pair) && Number(meanDiff) > Z_AGAIN * Number(seCents) && Number(medianDiff) <= 0;
+      expect(data, what).toEqual({ key, seed, won, lost, meanDiffCents: meanDiff, seCents, moreFail: !byShare && failsMore(pair), ...(carried ? { medianDiffCents: medianDiff } : {}) });
       continue;
     }
     const [a, b] = data["fresh"] === true ? [fresh.naive, fresh.winner] : await outputs(key);

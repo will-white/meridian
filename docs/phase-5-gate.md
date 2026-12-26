@@ -38,7 +38,7 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 | G5 | 75% of the room under the 12% bracket, to age 89 | $1,253,405 ± 11,690; median 972,316 | not asked | 9,732 and 9,727 (3 won, 8 lost: chance) |
 | G6 | 75% of the room under the 12% bracket, to age 77 | $566,532 ± 5,163; median 439,040 | not confirmed | 9,780 and 9,783 (6 won, 3 lost: chance) |
 
-**Reserve choices, 2026-12-26.** When a study's first choice fails its check on fresh futures, up to two others are now checked, each on fresh futures of its own (`docs/improvements.md`, "Combined retirement study", 3). G6 was added for it: its first choice, the whole 12% bracket to 80, wins no future there and loses 10. On every household that was here before, the first choice holds, so no pinned answer or digest moved, and there is nothing to compare on further seeds. The version of the search was raised all the same for the four studies that choose among a list (orders, conversions, claiming, combined): their answer to another plan can differ, so stored ones are marked out of date. The suite simulates each failed check again as well. The whole gate passed on the final code, 15 of 15 in 24 minutes 48 seconds beside other work.
+**Reserve choices, 2026-12-26.** When a study's first choice fails its check on fresh futures, up to two others are now checked, each on fresh futures of its own (`docs/improvements.md`, "Combined retirement study", 3). G6 was added for it: its first choice, the whole 12% bracket to 80, wins no future there and loses 10. On every household that was here before, the first choice holds, so no pinned answer or digest moved, and there is nothing to compare on further seeds. The version of the search was raised all the same for the four studies that choose among a list (orders, conversions, claiming, combined): their answer to another plan can differ, so stored ones are marked out of date. The suite simulates each failed check again as well. The whole gate passed on the final code, 15 of 15 in 24 minutes 48 seconds beside other work. The search for a reserve now goes on when the first eight looked at all fail; the household for that, G7, is in the combined study's suite, and the version of the Roth, claiming and combined searches went up again. The gate with it: 15 of 15 in 30 minutes 10 seconds beside other work, no pinned answer moved.
 
 The rows and notes on Roth conversions below are those of 2026-12-24.
 
@@ -58,6 +58,7 @@ The study that searches claiming ages, order and conversions together has a suit
 | G4 | Single, born 1965, living to 92. IRA $250,000, Roth $10,000, taxable $150,000, cash $20,000. Spends $45,000 |
 | G5 | Added after the review, 2026-12-26: a couple born 1985 and 1987 who retire at 58 and 60 and live to 92; IRA $800,000, Roth $60,000, brokerage $200,000, savings $30,000; salary $140,000; benefits $3,000 and $1,500 at 67; spending $80,000, $50,000 of it essential |
 | G6 | Added after the final check, 2026-12-26: single, born 1982, retires at 60, lives to 95; IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000; salary $110,000; benefit $2,800 at 67; spending $50,000, $35,000 of it essential |
+| G7 | Added after the review of the last two fixes, 2026-12-26, for the combined study only, with seed 778: a couple born 1985 and 1988 who retire at 61 and 62 and live to 92; IRA $505,000, Roth $31,000, brokerage $169,000, savings $39,000; salary $118,000; benefits $2,900 and $1,500 at 67; spending $63,000, $44,000 of it essential |
 
 No household, threshold or number of futures was changed after a result was seen.
 
@@ -112,7 +113,7 @@ pnpm install
 # all households, G5 and G6 included; run it alone
 GATE=full TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test \
   pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts
-# the study that combines three questions, about an hour: the first command with src/combinedGate.test.ts
+# the study that combines three questions, an hour to an hour and a half: the first command with src/combinedGate.test.ts
 pnpm --filter @meridian/retirement exec vitest run src/gate.test.ts src/reference.test.ts   # hand cases, R1 to R5
 ```
 

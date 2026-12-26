@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import type { SimOutput } from "@meridian/retirement/node";
 import { candidateChange, chargesOff, createStudyResolver, type CandidateLabel, type CombinedPart, type RunSettingsInput, type SimInput, type StudyQuestion } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, G5, G6, Gate, type Household, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, G5, G6, G7, G7_SETTINGS, Gate, type Household, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The gate of the combined study (docs/improvements.md, "Combined retirement study") on the
@@ -104,14 +104,15 @@ const HOUSEHOLDS: { name: string; household: Household; settings?: Partial<RunSe
   { name: "G3", household: G3 },
   { name: "G5", household: G5 },
   { name: "G6", household: G6 },
+  { name: "G7", household: G7, settings: G7_SETTINGS },
 ];
 
-for (const { name, household, quoted } of HOUSEHOLDS) {
+for (const { name, household, settings, quoted } of HOUSEHOLDS) {
   describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)(`the combined study, ${name}`, () => {
     let gate: Gate;
     let answer: Answer;
     beforeAll(async () => {
-      gate = await Gate.open(household);
+      gate = await Gate.open(household, settings);
     }, 120_000);
     afterAll(() => gate?.close());
 
@@ -120,6 +121,11 @@ for (const { name, household, quoted } of HOUSEHOLDS) {
       answer = await gate.askTwice(`${name} combined`, quoted ? await gate.scenario({ doc }) : gate.planId, COMBINED);
       await checkComparison(gate, `${name} combined`, answer);
       await checkFindings(name, answer);
+      if (name === "G7") {
+        // None of the first eight others stands on the full count; the one that is recommended does, and held on futures of its own.
+        expect(answer.result.verdict).toBe("beats_naive");
+        expect(answer.result.confirm!.failed).toMatchObject([{ key: "claim:p1-69-0:p2-68-0|order:default|fill:b2:s4000:to88", pair: { won: 2, lost: 11 } }]);
+      }
     }, LONG);
 
     it("on other futures no single study's choice is ahead of it by more than chance", async () => {

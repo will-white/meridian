@@ -29,8 +29,8 @@ describe("studyHash (optimizers.md §6)", () => {
     const { asOf: _asOf, today: _today, computedAt: _computedAt, accounts, ...rest } = baseline;
     const source = { doc, baseline: { ...rest, accounts: accounts.map(({ valuationDate: _date, valuationBasis: _basis, stale: _stale, ...account }) => account) } };
     const parts = { kind: "roth_conversion", params: input.params, base: hashableInput(input.base), source };
-    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 4 })));
-    expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson({ ...parts, search: 3 })));
+    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 5 })));
+    expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson({ ...parts, search: 4 })));
     expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson(parts)));
   });
 

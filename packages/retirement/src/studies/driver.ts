@@ -280,11 +280,16 @@ export async function compareCandidates(run: StudyRun, plan: ComparisonPlan): Pr
 
 /**
  * How many more choices are checked when the first does not hold on fresh paths, and how many are
- * looked at to choose each. The first check lets a choice without a gain pass once in 40, each of
+ * looked at at a time to choose each. The first check lets a choice without a gain pass once in 40, each of
  * these once in 400 (`RESERVE_Z`): together no more than 3 in 100, however the choices were found.
  */
 const MAX_RESERVES = 2;
 const CONTENDERS = 8;
+/**
+ * How many times others are looked at while none of them stands on the full count. The rules that gain
+ * most may all lose the same futures; it takes a smaller one then, further down the list.
+ */
+const MAX_LOOKS = 4;
 /** The futures lost on net a reserve may show per this many looked at, and only when no choice shows none. */
 const PATHS_PER_LOST = 10_000;
 
@@ -308,8 +313,9 @@ type FreshTracks = Map<ScoredEntry, Track>;
  * decided about other choices, and this one is judged on paths of its own afterwards. A choice that
  * leads by luck falls back here. Because a loss of a few futures is what refuses good rules, and a
  * check may miss it, a reserve must fund no fewer futures than the naive plan on all of these paths
- * (when none does, one fewer in 10,000), and gain in the middle future too. None: nothing is left
- * that is clearly better than the naive plan.
+ * (when none does, one fewer in 10,000), and gain in the middle future too. When none of those looked
+ * at does, the next ones are, `MAX_LOOKS` times at most. None: nothing found that is clearly better
+ * than the naive plan.
  */
 async function nextReserve(field: Field, reserves: Reserves, tried: readonly ScoredEntry[], checks: readonly FreshTracks[], after: number): Promise<{ selection: Selection<ScoredEntry>; looked: ScoredEntry[] } | undefined> {
   const { run, objective } = field;
@@ -322,18 +328,26 @@ async function nextReserve(field: Field, reserves: Reserves, tried: readonly Sco
   const open = from.scored().filter((e) => e !== naive && !tried.includes(e) && promising(run.pair(naive.track, e.track, amount)));
   // What did as a failed choice did in every future is the same choice.
   const waiting = distinct([...tried, ...from.best(Infinity, open)], Infinity).filter((e) => !tried.includes(e));
-  // One of each other rule first: what refused a rule refuses its neighbours.
-  const families = new Set(tried.map((e) => ruleFamily(e.label)));
   const looked: ScoredEntry[] = [];
-  for (const others of [true, false]) {
-    for (const e of waiting) {
-      if (looked.length >= CONTENDERS) break;
-      const family = ruleFamily(e.label);
-      if (looked.includes(e) || (others && families.has(family))) continue;
-      families.add(family);
-      looked.push(e);
+  const families = new Map<string, number>();
+  const count = (e: ScoredEntry) => void families.set(ruleFamily(e.label), (families.get(ruleFamily(e.label)) ?? 0) + 1);
+  for (const e of tried) count(e);
+  /** The next to look at. One of each other rule first: what refused a rule refuses its neighbours. After the first time, none of a rule refused in `GIVEN_UP` forms. */
+  const nextLook = (): ScoredEntry[] => {
+    const again = looked.length > 0;
+    const next: ScoredEntry[] = [];
+    for (const others of [true, false]) {
+      for (const e of waiting) {
+        if (next.length >= CONTENDERS) break;
+        const known = families.get(ruleFamily(e.label)) ?? 0;
+        if (looked.includes(e) || (others ? known > 0 : again && known >= GIVEN_UP)) continue;
+        count(e);
+        next.push(e);
+        looked.push(e);
+      }
     }
-  }
+    return next;
+  };
 
   const everything = new Map<ScoredEntry, Track>();
   /** Runs them on every path seen so far; those that fall behind on the full count go no further. */
@@ -352,22 +366,30 @@ async function nextReserve(field: Field, reserves: Reserves, tried: readonly Sco
       everything.set(e, all);
     }
   };
-  const pick = (): Selection<ScoredEntry> => {
+  /** Those that may be the reserve on every path seen: with no future lost on net, or else with one in `PATHS_PER_LOST`. */
+  const standing = (): ScoredEntry[] => {
     const all = everything.get(naive)!;
-    const standing = (allowed: number) =>
+    const allowing = (allowed: number) =>
       [...everything].flatMap(([e, track]) => {
         const pair = run.pair(all, track, amount);
         return e !== naive && promising(pair, allowed) && (objective === "success" || pair.amounts.median > 0) ? [e] : [];
       });
-    const none = standing(0);
-    const stands = none.length > 0 ? none : standing(all.paths / PATHS_PER_LOST);
-    const list = [naive, ...arrange(stands)].map((e) => ({ key: e.key, entry: e, track: everything.get(e)! }));
+    const none = allowing(0);
+    return none.length > 0 ? none : allowing(all.paths / PATHS_PER_LOST);
+  };
+  const pick = (): Selection<ScoredEntry> => {
+    const list = [naive, ...arrange(standing())].map((e) => ({ key: e.key, entry: e, track: everything.get(e)! }));
     const { leader, winner, tied, eligible } = pickWinner(run, list, list, list[0]!, objective);
     return { leader: leader.entry, winner: winner.entry, tied, eligible };
   };
 
+  for (let i = 0; i < MAX_LOOKS; i++) {
+    const next = nextLook();
+    if (next.length === 0) break;
+    await look(i === 0 ? [naive, ...next] : next);
+    if (standing().length > 0) break;
+  }
   if (looked.length === 0) return undefined;
-  await look([naive, ...looked]);
   let selection = pick();
   if (selection.winner === naive) return undefined;
   if (simpler !== undefined) {
@@ -478,10 +500,10 @@ export async function conclude(field: Field, currentKey: string, reserves: Reser
     const base = { key, label, status: "scored" as const, stage: e.stage, score: e.track.score(), eligible: eligible.has(key), tied: tied.has(key) };
     return e === naive ? base : { ...base, vsNaive: pairView(run.pair(naive.track, e.track, amount), TIE_Z) };
   });
-  const notHeld = (confirm?.failed ?? []).map(({ key, seed, pair: { won, lost, meanDiff, seCents, successDistinct } }): StudyResult["reasons"][number] => ({
+  const notHeld = (confirm?.failed ?? []).map(({ key, seed, pair: { won, lost, meanDiff, seCents, medianDiff, successDistinct } }, i): StudyResult["reasons"][number] => ({
     code: "check_failed",
-    // `moreFail`: what refused it, more futures without enough or no clear gain.
-    data: { key, seed, moreFail: objective !== "success" && successDistinct && lost > won, won, lost, meanDiffCents: meanDiff, ...(seCents === undefined ? {} : { seCents }) },
+    // What refused it: `moreFail`, more futures without enough; `medianDiffCents`, a clear gain that the middle future has no part in; else no clear gain.
+    data: { key, seed, moreFail: objective !== "success" && successDistinct && lost > won, won, lost, meanDiffCents: meanDiff, ...(seCents === undefined ? {} : { seCents }), ...(failed[i]!.verdict === "mixed" ? { medianDiffCents: medianDiff } : {}) },
   }));
   const reasons = explain(run, { list: field.scored(), naive, current, selection: { ...selection, eligible }, objective, verdict, fresh: confirm === undefined ? undefined : pair });
   const result: ComparisonResult = {
