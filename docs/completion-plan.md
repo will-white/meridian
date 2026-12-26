@@ -31,7 +31,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 The phases' gates are met on synthetic data by automated suites. They are not claimed as met on real data. In this order:
 
 1. **Set up the server:** README, "Quick start (home server)", steps 1 to 4. Give it a name the devices find, generate the secrets, create the owner account at once, make and check a first backup.
-2. **Keep `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server,** and set an off-site copy of the backups (`BACKUP_COPY_CMD`).
+2. **Keep `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server,** and set an off-site copy of the backups (`BACKUP_COPY_CMD`). They are what a new server is set up from (README, "Moving to a new server, or starting again after a loss").
 3. **Trust the certificate and install the app** on each phone and computer (README, "Install the app"). Neither this nor the Tailscale certificate was tried on a real device.
 4. **Connect SimpleFIN** and check three months of real transactions for duplicates and transfer pairing (the Phase 1 gate).
 5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades. Read the preview before importing. Schwab's positions layout was built from a constructed sample.
