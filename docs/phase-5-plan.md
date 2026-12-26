@@ -290,7 +290,7 @@ The plan itself funds 8,445. Each saved scenario's run gave exactly the count it
 - *Route 31 accepts `today`*, as lane C asked.
 - *A run now stores six series*: with A7 the engine returns `lifetime_charges_real_cents`. The two tests that list the stored series name it, and the gate test compares it and `ending_deferred_real_cents` with the engine path by path.
 - *The API and the worker use the engine's `realPlannerEnv`*; the API's own copy is gone.
-- *While a study runs, other jobs wait*, a bank sync included, as with a run. The worker does one job at a time.
+- *While a study runs, other jobs wait*, a bank sync included, as with a run. The worker does one job at a time. *(Since the improvements round quick jobs run beside a study: `docs/improvements.md`, app lane.)*
 
 **Asked of lane A (A4):** an IRMAA tier alone is no ceiling in a year in which nobody is due Medicare two years later (`optimizers.md` §3.3), and the study tries tiers 0 to 2 alone. Such a year should convert nothing rather than everything; the design does not say.
 

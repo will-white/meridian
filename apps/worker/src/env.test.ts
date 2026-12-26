@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parsePriceProviderId } from "@meridian/shared";
 import {
   containerCpuLimit,
+  machineParallelism,
   describeRetirementConfig,
   loadRetirementConfig,
   readRetirementThreads,
@@ -196,6 +197,15 @@ describe("retirement simulations (inputs-and-data §3.10, §6.3; seams C10)", ()
       expect(readRetirementThreads({}, 4, limit).threads, `limit ${limit}`).toBe(threads);
       expect(readRetirementThreads({ RETIREMENT_THREADS: "3" }, 4, limit).threads).toBe(3);
     }
+  });
+
+  it("a limit of 1.5 on 4 processors gives two threads on cgroup v1 and v2, though Node counts 4 processors on one and 1 on the other", () => {
+    for (const available of [4, 1]) {
+      const parallelism = machineParallelism(1.5, { available: () => available, processors: () => 4 });
+      expect(readRetirementThreads({}, parallelism, 1.5).threads, `Node counts ${available}`).toBe(2); // min(4 - 1, ceil(1.5))
+    }
+    // Without a limit Node's count stands: a process pinned to 2 of 4 processors gets one thread.
+    expect(machineParallelism(null, { available: () => 2, processors: () => 4 })).toBe(2);
   });
 
   it("reads the limit from cgroup v2 or v1, and none from an unlimited or absent one", () => {

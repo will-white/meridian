@@ -384,14 +384,19 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     const empty = path.join(newDir("empty"), "empty.sql.gz.enc");
     expect(encrypt("", empty).status).toBe(0);
 
-    for (const [label, backup, extra] of [
-      ["wrong passphrase", file, { BACKUP_PASSPHRASE: "wrong passphrase" }],
-      ["cut short", cut, {}],
-      ["empty dump", empty, {}],
+    const other = path.join(newDir("other"), "other.sql.gz.enc");
+    writeFileSync(other, "-- a dump that was never encrypted\n");
+    // Each says what the owner has to do: another passphrase, or another file.
+    for (const [label, backup, extra, says] of [
+      ["wrong passphrase", file, { BACKUP_PASSPHRASE: "wrong passphrase" }, "wrong BACKUP_PASSPHRASE, not the one it was made with"],
+      ["cut short", cut, {}, "the passphrase is right, but the file is damaged or cut short"],
+      ["empty dump", empty, {}, "is not a complete dump (no end marker)"],
+      ["another file", other, {}, "it is not a backup made by backup.sh"],
     ] as const) {
       const result = run(RESTORE, ["--yes", backup], baseEnv(newDir("r"), { POSTGRES_DB: live, ...extra }));
       expect(result.status, label).toBe(1);
       expect(result.stderr, label).toContain("nothing was changed");
+      expect(result.stderr, label).toContain(says);
       expect(result.stdout, label).not.toContain("Restore complete");
       expect(await userCount(live), label).toBe(1);
     }
@@ -576,6 +581,27 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     expect(status).toContain('ERROR: relation "account" already exists');
     expect(status).toMatch(/Postgres/);
     expect(status).not.toMatch(/damaged|PASSPHRASE|gunzip|decrypt/);
+  });
+
+  it("a backup whose dump carries Postgres 16.16's column marks restores on any 16.x, and no row is taken for one", async () => {
+    const { file } = goodBackup();
+    const mark = "ALTER TABLE ONLY public.account ALTER COLUMN id SET (pg_attver=26835680);";
+    const plain = decrypt(file).stdout;
+    // On a server before 16.16 (the checks on GitHub run 16.15) the marks would stop the restore.
+    const root = newDir("marks");
+    const marked = path.join(root, "marked.sql.gz.enc");
+    encrypt(plain.replace(MARKER, () => `${mark}\nCREATE TABLE public.probe (t text);\nCOPY public.probe (t) FROM stdin;\n${mark}\n\\.\n${mark}\n${MARKER}`), marked);
+    const target = `${source.databaseName}_marks`;
+    const result = run(RESTORE, ["--target-db", target, marked], baseEnv(root));
+    expect(result.status, result.stderr).toBe(0);
+    const url = new URL(TEST_DATABASE_URL!);
+    url.pathname = `/${target}`;
+    const sql = postgres(url.toString(), { max: 1, onnotice: () => {} });
+    try {
+      expect((await sql<{ t: string }[]>`select t from probe`).map((r) => r.t)).toEqual([mark]);
+    } finally {
+      await sql.end();
+    }
   });
 
   describe("the monthly restore check (Phase 6, I1)", () => {

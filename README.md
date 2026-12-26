@@ -119,6 +119,7 @@ The worker syncs each SimpleFIN connection every 6 hours (`SYNC_INTERVAL_HOURS`)
 - **Corrections in the register.** **more** on a row edits its payee, notes and tags, pairs it with the other leg of a transfer the automatic pairing missed, marks it as a transfer whose other leg is not in the app (a split row loses its split: a transfer has none), or deletes it (a deleted bank or CSV row does not come back with the next sync or a re-import). A paired leg names the account and date of its other leg. **transfer · undo** lasts: the two rows are not paired again, and the row you undid is not paired automatically with anything else (pair it by hand if it has another leg). **Add transaction** enters a cash purchase or an uncleared check (dated today at the latest, an amount other than zero); the bank's row of the same purchase takes it over later. A hold the bank sends without a date keeps the day it first appeared until it posts, so a note or category set on it stays, also when it posts weeks later. When the bank changes the amount of a paired transfer leg, the pair is released and paired again only with a matching leg.
 - **Closing an account.** A closed feed account still gets its balance, but none of its transactions. Reopening it reads the ones it missed from the stored sync responses of full syncs, as a sync would have read them then: a purchase that was pending when you closed it and posted while it was closed becomes the posted row, with the category and note you gave it, and a sync that runs before that reading keeps the account's pending rows. A purchase the bank corrected after it had posted, while the account was closed, keeps its first posted form unless a later sync reaches it.
 - **Account types, manual accounts and payees.** The feed has no account type, so the app guesses one from the account's name ("Joint Checking" is a checking account); correct it on the Accounts page, along with the Budget box. Houses, vehicles and loans you add by hand start off budget, so they stay out of the cash-flow projection; a card or a loan takes the amount owed, and **update balance** records a new value on any date. The cash flow starts a manual account from that balance plus the rows imported after its date, and says how old each starting balance is. Changing a hand-entered account between a card or loan and any other type keeps the amount you typed (a car loan added as Checking with 15,000 owes 15,000 as a Loan); a change that would leave a loan above zero is not made, and the page says what to record first. On the Payees page, merge the names one merchant appears under and rename a payee: the old names stay aliases, so the next import and the rules written on them still find it. A rule that marks rows as **not a transfer** keeps them out of the automatic pairing, and running it undoes a pair it rules out; deleting the rule or switching it off lets those rows pair again. No rule changes what you decided by hand about a transfer: a pair you made, a row you marked as a transfer or as not one. The Rules page edits every condition and action and keeps a history that can be reverted, a deleted rule included; a rule saved before a check existed that cannot run as written (a pattern with look-ahead, which this app's pattern engine does not run) is marked **needs an edit** with the reason; **History** on the Plan page does the same for planned amounts, categories, goals, recurring items and settings (Undo puts a fill-right or an edit back).
+- **Several subscriptions at one payee.** Recurring detection tells them apart by day of month, price and cadence, also at close prices. An item confirmed earlier as twice monthly stays as it is; if it is really two subscriptions, delete it on the Recurring page and the next nightly run proposes both. Two at the same price on the same account cannot be told from one charged twice a month.
 - **Which servers.** The worker only calls the SimpleFIN Bridge's hosts (`SIMPLEFIN_ALLOWED_HOSTS`, default `bridge.simplefin.org` and `beta-bridge.simplefin.org`); a setup token for any other host is refused before any request. If you run your own SimpleFIN server, list its host there. Responses larger than `SIMPLEFIN_MAX_RESPONSE_MB` (50) are not read.
 
 ## Retirement planner
@@ -155,7 +156,7 @@ Worker settings, in `.env` (then `docker compose -f deploy/docker-compose.yml up
 | `RETIREMENT_STUDY_MAX_MS` | `900000` | The same for a study: many runs that answer one question about a plan. |
 | `RETIREMENT_KEEP_RUNS` | `20` | Finished runs kept per scenario, besides pinned ones; 1 to 1000. |
 
-Other jobs, such as a bank sync, wait while a run or a study goes. The default 10,000 paths took 1.3 to 1.8 seconds on three threads in the containers on a 4-processor virtual machine. Before the engine was made faster, 100,000 paths took about 20 seconds on two threads and one study of each kind 17 to 98 seconds. A stored run is about 0.3 MB, or 1.2 MB for 100,000 paths. A study is stopped by `RETIREMENT_STUDY_MAX_MS`.
+A bank sync, a price fetch and the other quick jobs go on while a run or a study goes; runs and studies wait for each other. The default 10,000 paths took 1.3 to 1.8 seconds on three threads in the containers on a 4-processor virtual machine. Before the engine was made faster, 100,000 paths took about 20 seconds on two threads and one study of each kind 17 to 98 seconds. A stored run is about 0.3 MB, or 1.2 MB for 100,000 paths. A study is stopped by `RETIREMENT_STUDY_MAX_MS`.
 
 ## Install the app
 
@@ -196,6 +197,7 @@ The devices then need Tailscale at home too, because only it knows that name. Th
 | `pnpm db:migrate` | apply migrations to `DATABASE_URL` |
 | `PERF=1 pnpm --filter @meridian/retirement exec vitest run src/node/perf.test.ts --reporter=default` | the simulation's speed against its budget; run it with nothing else going |
 | `pnpm --filter @meridian/db bench` | ten generated years in a throwaway database on `TEST_DATABASE_URL`, and how long the main reads take against their budgets |
+| `node scripts/recovery-rehearsal.mjs` | the Docker stack and the recovery on a new server, played through with throwaway data (about seven minutes; needs Docker, and ports 80 and 443 or `REHEARSAL_HTTP_PORT` and `REHEARSAL_HTTPS_PORT`); `--start` only starts the stack and checks it |
 | `pnpm build` | production bundles (`apps/*/dist`) and the web build |
 
 ## The encryption key
@@ -215,7 +217,21 @@ docker compose -f deploy/docker-compose.yml up -d
 
 `rotate-secrets-key` re-encrypts every stored secret in one transaction (all or nothing); running it again changes nothing.
 
-**When it is lost:** put a new key in `.env`, then `docker compose -f deploy/docker-compose.yml run --rm web node apps/api/dist/admin.js reset-secrets-key` lists what the new key cannot open, and the same with `--confirm` clears it: every member sets up their authenticator again at the next sign-in (the password alone reaches that screen until then, so do it straight away), and each SimpleFIN connection is removed and added again with a new setup token from the Bridge (its accounts and history are kept). Then start web and worker.
+**When it is lost** for good, everything but the secrets it encrypted is still there. Put a new key in `.env` (`openssl rand -base64 32`), then:
+
+```bash
+docker compose -f deploy/docker-compose.yml stop web worker
+docker compose -f deploy/docker-compose.yml run --rm web node apps/api/dist/admin.js reset-secrets-key             # lists what the new key cannot open
+docker compose -f deploy/docker-compose.yml run --rm web node apps/api/dist/admin.js reset-secrets-key --confirm   # clears it
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+What you do again afterwards, and nothing else:
+
+1. **Every member** signs in with the password and sets up an authenticator, and any passkeys. Do it straight away: until then the password alone reaches that screen.
+2. **Each SimpleFIN connection:** get a new setup token from the Bridge, remove the connection and add it again with that token. Its accounts, transactions and history stay and attach to the new one.
+
+Older backups still hold the secrets under the lost key: make a new backup now, and store the new key with the passphrase.
 
 ## Backups
 
@@ -241,6 +257,48 @@ docker compose -f deploy/docker-compose.yml exec backup /restore.sh --drop-kept 
 
 Nothing is changed until the backup has been decrypted and read to its end. It is then restored into a new database in one transaction that stops at the first error, and only then swapped in; the database it replaced is kept as `<name>_before_<time>`, taking as much disk space as the data, until you drop it with `--drop-kept`, which drops such a copy and nothing else. It asks you to type the database name (or pass `--yes`). `--target-db <name>` restores into a new database of that name and leaves everything else alone. On another machine with `psql`, `openssl` and `gzip` installed (and the development file's database port), `deploy/restore.sh` reads the settings it is not given from the repository's `.env`, from any directory; a value there with a `$` outside single quotes is refused, because Compose gave the containers another one (the message says how to read it). A restored database needs the same `SECRETS_KEY` (see "The encryption key").
 
+### Moving to a new server, or starting again after a loss
+
+Have these at hand, all from outside the old server:
+
+- **the newest backup file** (`meridian-<time>.sql.gz.enc`), from the off-site copy or copied by hand;
+- **`BACKUP_PASSPHRASE` and `SECRETS_KEY`**, or better the whole `.env` (it also holds the off-site copy command, the Tiingo key and the site's name). With Docker secret files, `deploy/secrets/` as well;
+- `deploy/backup-config/`, if the off-site copy uses it. It holds that copy's own keys, so keep it with the passphrase, not in the off-site copy;
+- a checkout **at least as new** as the one the old server ran. A newer one brings an older backup up to date when it starts; an older one cannot run a newer database.
+
+If the old server still runs, make a last backup there (`exec backup /backup.sh`), copy it off, then stop it for good (`docker compose -f deploy/docker-compose.yml down`): two servers would both ask your bank feed. Give the new server its name as in step 1 of "Quick start (home server)"; with the old name, passkeys and bookmarks keep working. Then, in the new checkout:
+
+```bash
+cp .env.example .env            # then put the old values in: BACKUP_PASSPHRASE and SECRETS_KEY exactly as they were; the passwords and SESSION_SECRET may be new
+mkdir -p deploy/backups/daily
+cp /path/to/meridian-20261013T020000Z.sql.gz.enc deploy/backups/daily/
+docker compose -f deploy/docker-compose.yml up -d --build db backup      # not the app yet: an empty one lets whoever opens it create the owner
+docker compose -f deploy/docker-compose.yml exec backup /restore.sh /backups/daily/meridian-20261013T020000Z.sql.gz.enc
+docker compose -f deploy/docker-compose.yml up -d --build                # web applies newer migrations, then the worker starts
+docker compose -f deploy/docker-compose.yml ps                           # every service should become "healthy"
+```
+
+The restore asks for the database's name: type `meridian` (or your `POSTGRES_DB`). It sets the new, empty database aside as `meridian_before_<time>` and prints the command that drops it.
+
+Sign in with your password and authenticator as before, look at your accounts, and press **Sync now** on the Connections page: when that works, the stored access URL was decrypted. Then drop the empty database with the printed command and prove that this server makes backups of its own:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec backup /backup.sh
+docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh
+```
+
+What a backup does not hold, and so is new here: Caddy's certificate authority (trust the new one on each device, "Install the app"; a Tailscale certificate is made again), the older backup files (copy them into `deploy/backups/` before the first `up` if you want them kept), and the container logs.
+
+`node scripts/recovery-rehearsal.mjs` plays all of this through with two throwaway servers and invented data, taking the commands from this page; the repository's checks run it.
+
+### If a key or the passphrase is lost
+
+**`BACKUP_PASSPHRASE`.** Backups made with it cannot be opened by anyone, and there is no way around that. While the old server still runs nothing is lost: its `.env` has the passphrase. To change to a new one, set it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d`, then `exec backup /backup.sh` and `exec backup /restore-check.sh`. Files made before still need the old passphrase: keep it as long as you keep them, or delete them. If both the server and the passphrase are gone, start again with an empty database, the bank feed's 93 days, and the files your bank and broker let you download.
+
+**A wrong `BACKUP_PASSPHRASE`** stops the restore with "wrong BACKUP_PASSPHRASE, not the one it was made with", and nothing is changed. Correct it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d db backup` again (a container keeps the settings it was started with), and repeat the restore. When the restore says instead that the file is damaged or cut short, the passphrase is right: copy the file again, or take the backup before it.
+
+**`SECRETS_KEY`.** The backup restores in full, but the authenticators and the bank connection's access URL cannot be read. See "The encryption key" for what to do again.
+
 ## Updating
 
 ```bash
@@ -250,7 +308,7 @@ docker compose -f deploy/docker-compose.yml build --pull              # web, wor
 docker compose -f deploy/docker-compose.yml up -d
 ```
 
-The base images are exact releases, `postgres:16.15-alpine` and `node:22.23.4-alpine` (the versions the test suites run on), so a rebuild of the same checkout gets the same versions, and `git pull` brings the next ones when the repository moves them. Caddy is `caddy:2-alpine`, its major tag, which a rebuild keeps on Caddy's latest 2.x: nothing in the repository's checks runs a Caddy, so no release of it is known to work with the Caddyfile. To take a newer patch release before the repository moves, or to pin Caddy, set `POSTGRES_IMAGE`, `NODE_IMAGE` or `CADDY_IMAGE` in `.env`; add a digest (`docker buildx imagetools inspect <image>` prints it) to make a rebuild byte for byte the same, and move it when you choose to update. Keep Postgres on major version 16: a new major version cannot read the existing data volume without a dump and restore (a different 16.x reads it either way). pnpm is pinned by version and hash in `package.json`.
+The base images are exact releases, `postgres:16.15-alpine` and `node:22.23.4-alpine` (the versions the test suites run on), so a rebuild of the same checkout gets the same versions, and `git pull` brings the next ones when the repository moves them. Caddy is `caddy:2-alpine`, its major tag, which `pull` keeps on Caddy's latest 2.x; the repository's checks start the stack behind the newest one. To take a newer patch release before the repository moves, or to pin Caddy, set `POSTGRES_IMAGE`, `NODE_IMAGE` or `CADDY_IMAGE` in `.env`; add a digest (`docker buildx imagetools inspect <image>` prints it) to make a rebuild byte for byte the same, and move it when you choose to update. After changing `POSTGRES_IMAGE`, start with `up -d --build`: the backup container is built from it too, and its `pg_dump` must not be older than the database. Keep Postgres on major version 16: a new major version cannot read the existing data volume without a dump and restore (a different 16.x reads it either way). pnpm is pinned by version and hash in `package.json`.
 
 ## Layout
 
@@ -263,5 +321,7 @@ The base images are exact releases, `postgres:16.15-alpine` and `node:22.23.4-al
 | `packages/shared` | Zod contracts and the pure engines (payee normalization, rules, transfers, CSV, schedules, plan math, recurring detection, cash flow, lots and cost basis, valuation, performance) |
 | `packages/retirement` | The retirement engine: simulation, federal tax, required withdrawals, Social Security, its data files and reference cases |
 | `deploy/` | Compose, Caddy, backup and restore scripts |
+| `scripts/` | The bundler for the API and the worker, and the recovery rehearsal |
+| `.github/` | The checks GitHub runs on every pull request and on `main`: types, lint, build, every suite, the Docker stack and the recovery; the long Phase 5 gate weekly and by hand |
 
 Design spec and build phases: see `CLAUDE.md`.

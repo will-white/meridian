@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   decodeI16le,
   decodeI64le,
@@ -29,7 +29,7 @@ import {
 import type { DbOrTx } from "../index.js";
 import { job, planStudy, simRun, simRunPath, simRunSeries } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { enqueueJob, STALE_JOB_MESSAGE, type StaleJobsOutcome } from "./jobs.js";
+import { enqueueJob, SIMULATION_JOB_TYPES, STALE_JOB_MESSAGE, type StaleJobsOutcome } from "./jobs.js";
 import { decodeCursor, encodeCursor } from "./queryText.js";
 import { errorIssues, storeFreshBaseline } from "./retirementProfile.js";
 import {
@@ -434,9 +434,10 @@ export async function releaseSimRun(db: DbOrTx, runId: string, options: { keep?:
  * second, so 120 seconds of silence (`RUN_STALL_SECONDS`, on the database clock) says so long before
  * `requeueStaleJobs`' 30 minutes. The crash counts as an attempt: a job with one left is due at
  * once (two attempts in all, so it cannot loop), any other fails, and `failOrphanedSimRuns` or
- * `failOrphanedStudies` then finishes its run or study.
+ * `failOrphanedStudies` then finishes its run or study. `held` are the jobs the calling worker is
+ * running at this moment: a slow machine may keep one silent that long, and it is not dead.
  */
-export async function requeueStalledSimJobs(db: DbOrTx): Promise<StaleJobsOutcome> {
+export async function requeueStalledSimJobs(db: DbOrTx, held: readonly string[] = []): Promise<StaleJobsOutcome> {
   const silent = sql.raw(`interval '${RUN_STALL_SECONDS} seconds'`);
   const silentWork = (work: typeof simRun | typeof planStudy) =>
     and(inArray(work.status, ACTIVE), sql`(${work.progressAt} is null or ${work.progressAt} < now() - ${silent})`);
@@ -447,8 +448,9 @@ export async function requeueStalledSimJobs(db: DbOrTx): Promise<StaleJobsOutcom
     .leftJoin(planStudy, eq(planStudy.jobId, job.id))
     .where(
       and(
-        inArray(job.type, ["retirement.simulate", "retirement.study"]),
+        inArray(job.type, [...SIMULATION_JOB_TYPES]),
         eq(job.status, "running"),
+        held.length > 0 ? notInArray(job.id, [...held]) : undefined,
         sql`${job.startedAt} < now() - ${silent}`,
         or(silentWork(simRun), silentWork(planStudy)),
       ),
