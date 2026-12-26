@@ -76,6 +76,8 @@ export interface HistoryLine {
   amountCents: bigint;
   category: string;
   memo: string;
+  /** The file says this part went to or came from another account: a split line has no transfer mark, so it stays without a category. */
+  transfer?: true;
 }
 export interface HistoryRow {
   rowIndex: number;
@@ -101,6 +103,8 @@ export interface HistoryRow {
   lines: HistoryLine[] | null;
   /** The parts were joined because they look alike, not because the file marks them. */
   joined: boolean;
+  /** The rows of the file that were joined, as they stand in it: the bank may know them as purchases of their own. */
+  apart: HistoryRow[] | null;
   externalId: string;
 }
 export interface HistoryFile {
@@ -245,8 +249,8 @@ export function guessHistoryMapping(rows: readonly string[][], delimiter: Histor
     else if (typed) amount = { mode: "typed", column: amountColumn!.column, typeColumn: direction!.column };
     else {
       const sign = spendingIsPositive(cells(amountColumn!), category ? cells(category) : [], group ? cells(group) : []);
-      amount = { mode: "single", column: amountColumn!.column, invert: sign !== null };
-      if (sign) reasons.push(sign);
+      amount = { mode: "single", column: amountColumn!.column, invert: sign.invert };
+      if (sign.reason) reasons.push(sign.reason);
     }
     const optional = Object.fromEntries(
       Object.entries({ account, payeeElse: app === "rocket_money" ? find("payee") : undefined, original, category, group, tags: find("tags"), notes: find("notes"), status: find("status"), excluded: find("excluded"), type: find("type") }).filter(([, v]) => v !== undefined),
@@ -256,22 +260,31 @@ export function guessHistoryMapping(rows: readonly string[][], delimiter: Histor
   return undefined;
 }
 
+const INCOME_TAX = /\b(tax|taxes|withholding)\b/i;
 const INCOME = /\b(income|paychecks?|salary|payroll|wages|ready to assign)\b/i;
 
 /** Money in is negative in the file (Copilot): the income rows say so, or else nearly every row is positive. */
-function spendingIsPositive(amounts: readonly string[], categories: readonly string[], groups: readonly string[]): string | null {
+function spendingIsPositive(amounts: readonly string[], categories: readonly string[], groups: readonly string[]): { invert: boolean; reason: string | null } {
   let [income, incomeNegative, positive, negative] = [0, 0, 0, 0];
   amounts.forEach((cell, i) => {
     const cents = moneyOf(cell);
     if (!cents) return;
-    if (INCOME.test(`${groups[i] ?? ""} ${categories[i] ?? ""}`)) {
+    // "Income Tax" is money out.
+    if (INCOME.test(`${groups[i] ?? ""} ${categories[i] ?? ""}`) && !INCOME_TAX.test(categories[i] ?? "")) {
       income++;
       if (cents < 0n) incomeNegative++;
     } else if (cents > 0n) positive++;
     else negative++;
   });
-  if (income > 0 && incomeNegative * 2 !== income) return incomeNegative * 2 > income && positive >= negative ? `${incomeNegative} of ${income} income rows are negative and most others positive, so spending is positive in this file. The signs are turned around.` : null;
-  return positive > 0 && positive >= negative * 4 ? `${positive} of ${positive + negative} rows are positive, so spending is taken to be positive in this file. The signs are turned around: check that a purchase shows as money out.` : null;
+  const turned = "The signs are turned around";
+  if (income > 0 && incomeNegative * 2 > income && positive >= negative) return { invert: true, reason: `${incomeNegative} of ${income} income rows are negative and most others positive, so spending is positive in this file. ${turned}.` };
+  const mostlyPositive = positive > 0 && positive >= negative * 4;
+  if (income > 0 && incomeNegative * 2 !== income) {
+    // The income rows say that money in is positive (or both kinds are mostly negative): the other rows may disagree.
+    const doubt = incomeNegative * 2 < income ? mostlyPositive : negative > positive;
+    return { invert: false, reason: doubt ? `The income rows and the others have the same sign in most rows, so the file does not say which sign spending has. The signs are left as they are: check that a purchase shows as money out.` : null };
+  }
+  return mostlyPositive ? { invert: true, reason: `${positive} of ${positive + negative} rows are positive, so spending is taken to be positive in this file. ${turned}: check that a purchase shows as money out.` } : { invert: false, reason: null };
 }
 
 /** The mapping names a column the file does not have. */
@@ -308,7 +321,7 @@ export function historyCategoryParts(key: string): { group: string; name: string
   return at > 0 ? { group: key.slice(0, at), name: key.slice(at + 2) } : { group: "", name: key };
 }
 
-type Draft = Omit<HistoryRow, "externalId">;
+type Draft = Omit<HistoryRow, "externalId" | "apart"> & { apart: Draft[] | null };
 
 /** Read a file's rows with a mapping. Rows that cannot be read are reported, not thrown. */
 export async function mapHistoryRows(rows: readonly string[][], input: HistoryMappingInput, pause: Pause = noPause): Promise<HistoryFile> {
@@ -332,6 +345,8 @@ export async function mapHistoryRows(rows: readonly string[][], input: HistoryMa
   const drafts: Draft[] = [];
   const errors: HistoryFile["errors"] = [];
   const open = new Map<string, { draft: Draft; parts: Set<number>; whole: boolean }>();
+  /** Parts of marked splits without a category, with their payees. */
+  const unnamed: Array<{ line: HistoryLine; payee: string }> = [];
   for (let i = m.skipRows + 1; i < rows.length; i++) {
     if (i % SLICE === 0) await pause();
     const row = rows[i]!;
@@ -380,6 +395,7 @@ export async function mapHistoryRows(rows: readonly string[][], input: HistoryMa
       balanceEntry: BALANCE_ENTRY.test(payee),
       lines: null,
       joined: false,
+      apart: null,
     };
     if (draft.transfer && /^\[.+\]$/.test(category)) draft.category = "";
 
@@ -404,7 +420,9 @@ export async function mapHistoryRows(rows: readonly string[][], input: HistoryMa
     }
     group.parts.add(nth);
     group.draft.amountCents += amountCents;
-    group.draft.lines!.push({ amountCents, category, memo: draft.transfer ? payee : notes });
+    const line: HistoryLine = { amountCents, category: draft.category, memo: draft.transfer ? payee : notes, ...(draft.transfer ? { transfer: true } : {}) };
+    group.draft.lines!.push(line);
+    if (!draft.transfer && category === "") unnamed.push({ line, payee });
     for (const t of draft.tags) if (!group.draft.tags.includes(t)) group.draft.tags.push(t);
     // A part that is a transfer names the other account; the purchase has the first real payee.
     if (/^transfer\s*:/i.test(group.draft.payee) && !draft.transfer) group.draft.payee = group.draft.original = payee;
@@ -414,11 +432,16 @@ export async function mapHistoryRows(rows: readonly string[][], input: HistoryMa
 
   // Actual writes a transfer with the other account as its payee and no category.
   const accounts = new Set(drafts.map((d) => d.account.toLowerCase()));
+  for (const { line, payee } of unnamed) {
+    if (accounts.size < 2 || !accounts.has(payee.toLowerCase())) continue;
+    line.transfer = true;
+    line.memo ||= payee;
+  }
   for (const d of drafts) {
     if (d.category === "" && d.lines === null && accounts.size > 1 && accounts.has(d.payee.toLowerCase())) d.transfer = true;
     if (d.lines !== null && d.lines.length < 2) {
       const [only] = d.lines;
-      if (only) d.category = only.category;
+      if (only) [d.category, d.transfer] = [only.category, only.transfer === true];
       d.lines = null;
     }
   }
@@ -427,22 +450,30 @@ export async function mapHistoryRows(rows: readonly string[][], input: HistoryMa
   await pause();
 
   // The day, the amount and the bank's text, not the category or the payee's name: those are edited in the other app.
-  const out: HistoryRow[] = [];
+  // A joined row says so in its id (`isJoinedRow`), and its rows have the ids they would have by themselves.
+  const ids = new Map<Draft, string>();
   const seen = new Map<string, number>();
-  for (let i = 0; i < kept.length; i += 500) {
-    const slice = kept.slice(i, i + 500);
-    const ids = slice.map((d) => {
+  const all = kept.flatMap((d) => [d, ...(d.apart ?? [])]);
+  for (let i = 0; i < all.length; i += 500) {
+    const slice = all.slice(i, i + 500).map((d) => {
       const base = `${csvIdText(d.account)}|${d.date}|${d.amountCents}|${csvIdText(d.original)}`;
-      const n = seen.get(base) ?? 0;
-      seen.set(base, n + 1);
-      return { base, n };
+      const key = `${d.joined ? JOINED_ID : "hist:"}${base}`;
+      const n = seen.get(key) ?? 0;
+      seen.set(key, n + 1);
+      return { d, base, n };
     });
-    const hashes = await Promise.all(ids.map((x) => sha256Hex(x.base)));
-    slice.forEach((d, j) => out.push({ ...d, externalId: `hist:${hashes[j]}${ids[j]!.n > 0 ? `:${ids[j]!.n}` : ""}` }));
+    const hashes = await Promise.all(slice.map((x) => sha256Hex(x.base)));
+    slice.forEach(({ d, n }, j) => ids.set(d, `${d.joined ? JOINED_ID : "hist:"}${hashes[j]}${n > 0 ? `:${n}` : ""}`));
     await pause();
   }
+  const finished = (d: Draft): HistoryRow => ({ ...d, apart: d.apart && d.apart.map(finished), externalId: ids.get(d)! });
+  const out = kept.map(finished);
   return { rows: out, errors, looksSplit };
 }
+
+const JOINED_ID = "hist:joined:";
+/** Whether a ledger row came from several rows of a history file that were joined because they look alike. */
+export const isJoinedRow = (externalId: string | null): boolean => externalId !== null && externalId.startsWith(JOINED_ID) && !externalId.includes("#");
 
 /** Rows of one account, day, payee and bank text whose categories all differ are the parts of one purchase. */
 function joinAlike(drafts: readonly Draft[], join: boolean): { kept: Draft[]; looksSplit: number } {
@@ -461,6 +492,7 @@ function joinAlike(drafts: readonly Draft[], join: boolean): { kept: Draft[]; lo
     looksSplit++;
     if (!join) continue;
     const first = group[0]!;
+    first.apart = group.map((d) => ({ ...d }));
     first.lines = group.map((d) => ({ amountCents: d.amountCents, category: d.category, memo: d.notes }));
     first.joined = true;
     first.amountCents = group.reduce((n, d) => n + d.amountCents, 0n);

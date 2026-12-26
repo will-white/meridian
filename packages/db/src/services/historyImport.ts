@@ -10,6 +10,7 @@ import {
   HistoryMapping,
   HistoryRunResult,
   isInvestmentAccountType,
+  isJoinedRow,
   mapHistoryRows,
   matchPendingToPosted,
   monthKey,
@@ -38,8 +39,9 @@ import { insertCategory } from "./categories.js";
 import { insertCategoryGroup } from "./categoryGroups.js";
 import { recordSuspects } from "./csvImport.js";
 import { journaled } from "./importJournal.js";
-import { asCandidate, DUPLICATE_MAX_DAYS, isHistoryRow, laterForm, PENDING_POSTS_WITHIN_DAYS, purchaseDates, purchaseDays, type Item, type TxnRow } from "./ingest.js";
+import { asCandidate, DUPLICATE_MAX_DAYS, isHistoryRow, laterForm, PENDING_POSTS_WITHIN_DAYS, purchaseDates, purchaseDays, type Candidate, type HistoryCover, type Item, type TxnRow } from "./ingest.js";
 import { enqueueJob } from "./jobs.js";
+import { lineCandidates, lineOf, linesOf } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { loadRules } from "./rules.js";
 import { getHouseholdSetting } from "./settings.js";
@@ -60,7 +62,9 @@ const words = (s: string) => fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 export type RowState = "new" | "duplicate" | "suspect" | "pending" | "future" | "later" | "skipped" | "excludedOut";
 export interface HistoryMatch {
-  /** By position in the file's rows. */
+  /** The file's rows, those joined by their looks taken apart where the ledger has only some of them. */
+  rows: HistoryRow[];
+  /** By position in `rows`. */
   states: RowState[];
   /** The ledger row a duplicate or a suspect is; a duplicate the household deleted has none. */
   ledger: Map<HistoryRow, TxnRow>;
@@ -72,42 +76,51 @@ export interface HistoryMatch {
 /** Compare the file's rows with the ledger (read only). `accounts` names every account of the file. */
 export async function matchHistory(db: DbOrTx, file: HistoryFile, accounts: readonly HistoryAccountChoice[], options: HistoryOptions, today: IsoDate, pause: Pause = noPause): Promise<HistoryMatch> {
   const choiceOf = new Map(accounts.map((a) => [a.name, a]));
-  const states: RowState[] = [];
-  const position = new Map<HistoryRow, number>();
-  const into = new Map<string, HistoryRow[]>();
-  const counts: HistoryCounts = { read: file.rows.length, splits: 0, transfers: 0, balanceEntries: 0, excluded: 0, pending: 0, future: 0, later: 0, skipped: 0, excludedOut: 0, duplicates: 0, suspects: 0, fresh: 0 };
-  file.rows.forEach((row, i) => {
+  const stateOf = (row: HistoryRow): RowState => {
     const choice = choiceOf.get(row.account);
-    if (row.lines) counts.splits++;
-    if (row.transfer) counts.transfers++;
-    if (row.balanceEntry) counts.balanceEntries++;
-    if (row.excluded) counts.excluded++;
-    const state: RowState = !choice || choice.action === "skip" ? "skipped" : row.pending ? "pending" : row.date > today ? "future" : options.until && row.date > options.until ? "later" : row.excluded && options.excluded === "skip" ? "excludedOut" : "new";
-    states.push(state);
-    position.set(row, i);
-    if (state !== "new") return void counts[state]++;
-    if (choice?.action === "existing") into.set(choice.accountId, pushed(into.get(choice.accountId), row));
-  });
+    return !choice || choice.action === "skip" ? "skipped" : row.pending ? "pending" : row.date > today ? "future" : options.until && row.date > options.until ? "later" : row.excluded && options.excluded === "skip" ? "excludedOut" : "new";
+  };
+  const into = new Map<string, HistoryRow[]>();
+  for (const row of file.rows) {
+    const choice = choiceOf.get(row.account);
+    if (choice?.action === "existing" && stateOf(row) === "new") into.set(choice.accountId, pushed(into.get(choice.accountId), row));
+  }
   const ledger = new Map<HistoryRow, TxnRow>();
   const votes = new Map<string, Set<string>>();
+  const known = new Map<HistoryRow, RowState>();
+  const apart = new Set<HistoryRow>();
   for (const [accountId, rows] of into) {
     await pause();
     const found = await matchAccount(db, accountId, rows, pause);
-    for (const [row, { state, there }] of found) {
-      states[position.get(row)!] = state;
+    for (const row of found.apart) apart.add(row);
+    for (const [row, { state, there }] of found.known) {
+      known.set(row, state);
       if (there) ledger.set(row, there);
       if (there?.payeeId && state === "duplicate" && row.payee !== "") pushed2(votes, fold(row.payee), there.payeeId);
     }
   }
+  const rows = apart.size === 0 ? file.rows : file.rows.flatMap((r) => (apart.has(r) ? r.apart! : [r]));
+  const states = rows.map((r) => known.get(r) ?? stateOf(r));
+  const counts: HistoryCounts = { read: rows.length, splits: 0, transferParts: 0, transfers: 0, balanceEntries: 0, excluded: 0, pending: 0, future: 0, later: 0, skipped: 0, excludedOut: 0, duplicates: 0, suspects: 0, fresh: 0 };
+  rows.forEach((row, i) => {
+    const state = states[i]!;
+    if (row.lines) counts.splits++;
+    if (row.transfer) counts.transfers++;
+    if (row.balanceEntry) counts.balanceEntries++;
+    if (row.excluded) counts.excluded++;
+    if (state === "new" || state === "suspect") counts.transferParts += (row.lines ?? []).filter((l) => l.transfer).length;
+    if (state !== "new" && state !== "duplicate" && state !== "suspect") counts[state]++;
+  });
   for (const s of states) {
     if (s === "duplicate") counts.duplicates++;
     else if (s === "suspect") counts.suspects++;
     else if (s === "new") counts.fresh++;
   }
   const payeeOf = new Map([...votes].flatMap(([name, ids]) => (ids.size === 1 ? [[name, [...ids][0]!] as const] : [])));
-  return { states, ledger, counts, payeeOf };
+  return { rows, states, ledger, counts, payeeOf };
 }
 
+type MatchOptions = Parameters<typeof matchPendingToPosted<Candidate, Item>>[2];
 const pushed = <T>(list: T[] | undefined, item: T): T[] => (list ? (list.push(item), list) : [item]);
 const pushed2 = <T>(map: Map<string, Set<T>>, key: string, item: T): void => {
   const set = map.get(key);
@@ -115,16 +128,20 @@ const pushed2 = <T>(map: Map<string, Set<T>>, key: string, item: T): void => {
   else map.set(key, new Set([item]));
 };
 
+type Known = Map<HistoryRow, { state: "duplicate" | "suspect"; there: TxnRow | null }>;
+
 /**
  * One account's rows against its ledger rows, each used once: by id; a row of an earlier history
  * import of the same day and amount that this file does not name; a row of the feed, a bank's
  * file or the household with the same amount, at most `DUPLICATE_MAX_DAYS` away, whose text has
- * something in common; the feed's pending row whose posted form it is; a purchase whose parts the
- * ledger has as rows of their own. What is left with an equal amount near by, but another text, is
- * probably the same purchase and is shown as such.
+ * something in common; the feed's pending row whose posted form it is; and part by part, where the
+ * file and the ledger do not join the same rows (`matchParts`). What is left with an equal amount
+ * near by, but another text, is probably the same purchase and is shown as such.
+ *
+ * `apart` are joined rows of which the ledger has some parts only: `known` then speaks of the parts.
  */
-async function matchAccount(db: DbOrTx, accountId: string, rows: readonly HistoryRow[], pause: Pause): Promise<Map<HistoryRow, { state: "duplicate" | "suspect"; there: TxnRow | null }>> {
-  const out = new Map<HistoryRow, { state: "duplicate" | "suspect"; there: TxnRow | null }>();
+async function matchAccount(db: DbOrTx, accountId: string, rows: readonly HistoryRow[], pause: Pause): Promise<{ known: Known; apart: Set<HistoryRow> }> {
+  const out: Known = new Map();
   const dates = rows.map((r) => r.date).sort();
   const [from, to] = [addDays(dates[0]!, -DUPLICATE_MAX_DAYS), addDays(dates[dates.length - 1]!, DUPLICATE_MAX_DAYS)];
   const near = sql`(${transaction.date} between ${from}::date and ${to}::date or (${transaction.postedAt} at time zone 'UTC')::date between ${from}::date and ${to}::date or (${transaction.pending} and ${transaction.date} >= ${addDays(from, -PENDING_POSTS_WITHIN_DAYS)}::date))`;
@@ -137,50 +154,99 @@ async function matchAccount(db: DbOrTx, accountId: string, rows: readonly Histor
     byExternal.set(a.externalId, a.transactionId === null ? null : (byRowId.get(a.transactionId) ?? null));
     if (a.transactionId) fromHistory.add(a.transactionId);
   }
+  // The rows a joined one was taken apart into (`takeApart`): its id means all of them.
+  const siblings = new Map<string, string[]>();
+  for (const [id, row] of byExternal) {
+    const at = id.indexOf("#");
+    if (at > 0 && row) siblings.set(id.slice(0, at), pushed(siblings.get(id.slice(0, at)), row.id));
+  }
   const used = new Set<string>();
-  for (const row of rows) {
-    if (!byExternal.has(row.externalId)) continue;
+  const byItsId = (row: HistoryRow): boolean => {
+    if (!byExternal.has(row.externalId)) return false;
     const there = byExternal.get(row.externalId)!;
     out.set(row, { state: "duplicate", there });
     if (there) used.add(there.id);
-  }
-  if (stored.length === 0) return out;
-  const asItem = (r: HistoryRow): Item => ({ externalId: r.externalId, amountCents: r.amountCents, date: r.date, description: r.original, postedDate: null });
-  const byId = new Map(rows.map((r) => [r.externalId, r]));
-  const take = async (candidates: readonly TxnRow[], options: Parameters<typeof matchPendingToPosted<ReturnType<typeof asCandidate>, Item>>[2], state: "duplicate" | "suspect" = "duplicate", item = asItem) => {
-    const free = candidates.filter((r) => !used.has(r.id));
-    const left = rows.filter((r) => !out.has(r));
-    if (free.length === 0 || left.length === 0) return;
-    for (const [externalId, id] of matchPendingToPosted(free.map(asCandidate), left.map(item), options)) {
-      out.set(byId.get(externalId)!, { state, there: byRowId.get(id)! });
-      used.add(id);
-    }
-    await pause();
+    for (const id of siblings.get(row.externalId) ?? []) used.add(id);
+    return true;
   };
-  // A row an earlier export named: this one names it too if it covers its day, unless it was edited in the other app.
-  const others = stored.filter((r) => !isHistoryRow(r) && (!fromHistory.has(r.id) || (r.date > dates[0]! && r.date < dates[dates.length - 1]!)));
-  const days = { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays, near: purchaseDates };
-  await take(stored.filter(isHistoryRow), { changedAmounts: false, maxDays: 0, anyText: true });
-  await take(others, days);
-  // The bank's text says nothing, but the payee's name does.
-  await take(others, days, "duplicate", (r) => ({ ...asItem(r), description: r.payee || r.original }));
-  await take(others.filter((r) => r.source === "simplefin" && r.pending), laterForm((row, item) => [row.date, item.date]));
-
-  // A purchase joined from alike rows that the ledger has as separate rows after all.
-  const parts = new Map<string, HistoryRow>();
-  const items = rows.flatMap((r) => (r.joined && !out.has(r) ? r.lines!.map((l, i) => (parts.set(`${r.externalId}#${i}`, r), { ...asItem(r), externalId: `${r.externalId}#${i}`, amountCents: l.amountCents })) : []));
-  if (items.length > 0) {
-    const free = others.filter((r) => !used.has(r.id));
-    const found = new Map<HistoryRow, string[]>();
-    for (const [part, id] of matchPendingToPosted(free.map(asCandidate), items, days)) found.set(parts.get(part)!, pushed(found.get(parts.get(part)!), id));
-    for (const [row, ids] of found) {
-      if (ids.length !== row.lines!.length) continue;
-      out.set(row, { state: "duplicate", there: byRowId.get(ids[0]!)! });
-      for (const id of ids) used.add(id);
-    }
+  const apart = new Set<HistoryRow>();
+  for (const row of rows) {
+    if (byItsId(row) || !row.apart) continue;
+    // An earlier export had the rows of this one by themselves.
+    if (row.apart.map(byItsId).includes(true)) apart.add(row);
   }
-  await take(others, { ...days, anyText: true }, "suspect");
-  return out;
+  if (stored.length > 0) {
+    const asItem = (r: HistoryRow): Item => ({ externalId: r.externalId, amountCents: r.amountCents, date: r.date, description: r.original, postedDate: null });
+    const byPayee = (r: HistoryRow): Item => ({ ...asItem(r), description: r.payee || r.original });
+    const open = () => rows.filter((r) => !out.has(r) && !apart.has(r));
+    const take = async (candidates: readonly TxnRow[], options: MatchOptions, state: "duplicate" | "suspect" = "duplicate", item = asItem, left: readonly HistoryRow[] = open()) => {
+      const free = candidates.filter((r) => !used.has(r.id));
+      if (free.length === 0 || left.length === 0) return;
+      const byId = new Map(left.map((r) => [r.externalId, r]));
+      for (const [externalId, id] of matchPendingToPosted(free.map(asCandidate), left.map(item), options)) {
+        out.set(byId.get(externalId)!, { state, there: byRowId.get(id)! });
+        used.add(id);
+      }
+      await pause();
+    };
+    // A row an earlier export named: this one names it too if it covers its day, unless it was edited in the other app.
+    const others = stored.filter((r) => !isHistoryRow(r) && (!fromHistory.has(r.id) || (r.date > dates[0]! && r.date < dates[dates.length - 1]!)));
+    const days = { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays, near: purchaseDates };
+    const sameDay = { changedAmounts: false, maxDays: 0, anyText: true };
+    const history = stored.filter(isHistoryRow);
+    await take(history, sameDay);
+    await take(others, days);
+    // The bank's text says nothing, but the payee's name does.
+    await take(others, days, "duplicate", byPayee);
+    await take(others.filter((r) => r.source === "simplefin" && r.pending), laterForm((row, item) => [row.date, item.date]));
+
+    // Part by part: the ledger has the rows of a joined one by themselves ...
+    const parts = () => rows.flatMap((r) => (r.apart && !out.has(r) ? r.apart.filter((p) => !out.has(p)) : []));
+    await take(history, sameDay, "duplicate", asItem, parts());
+    await take(others, days, "duplicate", asItem, parts());
+    await take(others, days, "duplicate", byPayee, parts());
+    // ... or has rows of this file, joined or not, as the lines of one that an earlier export joined.
+    const split = stored.filter((r) => fromHistory.has(r.id) && !used.has(r.id));
+    const lines = await linesOf(db, split.map((r) => r.id));
+    const intoLines = async (candidates: readonly TxnRow[], options: MatchOptions, whole: boolean) => {
+      const left = [...open().filter((r) => !r.apart), ...parts()];
+      const free = candidates.filter((r) => lines.has(r.id) && !used.has(r.id));
+      if (left.length === 0 || free.length === 0) return;
+      const byId = new Map(left.map((r) => [r.externalId, r]));
+      const found = new Map<string, HistoryRow[]>();
+      for (const [externalId, line] of matchPendingToPosted(free.flatMap((r) => lineCandidates(r, lines.get(r.id)!)), left.map(asItem), options)) {
+        const { rowId } = lineOf(line);
+        found.set(rowId, pushed(found.get(rowId), byId.get(externalId)!));
+      }
+      for (const [id, mine] of found) {
+        if (whole && (mine.length !== lines.get(id)!.length || mine.some((r) => r.date !== mine[0]!.date))) continue;
+        for (const r of mine) out.set(r, { state: "duplicate", there: byRowId.get(id)! });
+        used.add(id);
+      }
+      await pause();
+    };
+    await intoLines(split.filter((r) => isHistoryRow(r) && isJoinedRow(r.externalId)), sameDay, false);
+    await intoLines(split.filter(isHistoryRow), sameDay, true);
+    await intoLines(split.filter((r) => !isHistoryRow(r)), { ...days, anyText: true }, true);
+    for (const r of rows) if (r.apart?.some((p) => out.has(p))) apart.add(r);
+
+    // Every row the bank or the household has, also one that an earlier export named and this one does not.
+    const probable = stored.filter((r) => !isHistoryRow(r));
+    const anyText = { ...days, anyText: true };
+    await take(probable, anyText, "suspect", asItem, [...open(), ...[...apart].flatMap((r) => r.apart!).filter((p) => !out.has(p))]);
+    await take(probable, anyText, "suspect", asItem, open().flatMap((r) => r.apart ?? []));
+    for (const r of rows) if (r.apart?.some((p) => out.has(p))) apart.add(r);
+  }
+  // The ledger has all of its parts, or probably has: that is said of the row as a whole.
+  for (const r of apart) {
+    const mine = r.apart!.map((p) => out.get(p));
+    const state = mine.find((m) => m?.state !== "duplicate") ?? mine[0];
+    if (!state || !mine.every((m) => m?.state === state.state)) continue;
+    out.set(r, { state: state.state, there: mine.find((m) => m!.there)?.there ?? null });
+    for (const p of r.apart!) out.delete(p);
+    apart.delete(r);
+  }
+  return { known: out, apart };
 }
 
 // ---- Suggestions ----
@@ -330,14 +396,14 @@ export async function previewHistory(
   let within = 0;
   const suspects: HistoryPreviewResponse["suspects"] = [];
   const rows: HistoryPreviewResponse["rows"] = [];
-  file.rows.forEach((r, i) => {
+  match.rows.forEach((r, i) => {
     const state = match.states[i]!;
     byAccount.set(r.account, add(byAccount.get(r.account), r));
     if (state !== "new" && state !== "duplicate" && state !== "suspect") return;
     states.get(r.account)![state]++;
     if (rows.length < PREVIEW_ROWS) {
       const { rowIndex, account: name, date, amountCents, payee: to, original, category: is, tags, notes, transfer, balanceEntry } = r;
-      rows.push({ rowIndex, account: name, date, amountCents: amountCents.toString(), payee: to, original, category: is, tags, notes, transfer: transfer || balanceEntry, state, lines: (r.lines ?? []).map((l) => ({ ...l, amountCents: l.amountCents.toString() })) });
+      rows.push({ rowIndex, account: name, date, amountCents: amountCents.toString(), payee: to, original, category: is, tags, notes, transfer: transfer || balanceEntry, state, lines: (r.lines ?? []).map((l) => ({ amountCents: l.amountCents.toString(), category: l.category, memo: l.memo })) });
     }
     const there = match.ledger.get(r);
     if (state === "suspect" && there && suspects.length < PREVIEW_SUSPECTS) {
@@ -428,16 +494,16 @@ export async function runHistoryImport(db: Db, importLogId: string, input: { tod
     if (now?.status !== "running") return null;
     // Before any row is there: without a stored start the plan would begin with the oldest imported month (docs/improvements.md).
     await getHouseholdSetting(tx, input.today);
-    const { result, resolved } = await journaled(tx, importLogId, () => write(tx, importLogId, file, payload, { ...input, pause }));
+    const { result, resolved, covers } = await journaled(tx, importLogId, () => write(tx, importLogId, file, payload, { ...input, pause }));
     await tx
       .update(importLog)
-      .set({ status: "ok", finishedAt: new Date(), stats: { ...result, rowsRead: result.read }, rawPayload: sql`${importLog.rawPayload} || ${JSON.stringify({ resolved })}::jsonb` })
+      .set({ status: "ok", finishedAt: new Date(), stats: sql`${JSON.stringify({ ...result, rowsRead: result.read, covers })}::jsonb`, rawPayload: sql`${importLog.rawPayload} || ${JSON.stringify({ resolved })}::jsonb` })
       .where(eq(importLog.id, importLogId));
     return result;
   });
 }
 
-async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload: HistoryPayload, { today, pause }: { today: IsoDate; pause: Pause }): Promise<{ result: HistoryRunResult; resolved: LedgerNames["remembered"] }> {
+async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload: HistoryPayload, { today, pause }: { today: IsoDate; pause: Pause }): Promise<{ result: HistoryRunResult; resolved: LedgerNames["remembered"]; covers: Record<string, HistoryCover> }> {
   const audit: AuditContext = { userId: payload.userId ?? null, batchId: randomUUID() };
   const options = payload.options as HistoryOptions;
   const names = [...new Set(file.rows.map((r) => r.account))];
@@ -455,7 +521,7 @@ async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload
   const taken = new Set((await tx.select({ name: account.name }).from(account)).map((a) => fold(a.name)));
   for (const c of choices) if (c.action === "new" && taken.has(fold(c.newName))) throw new PlanError(409, "account_exists", `There is an account named "${c.newName}" already: choose it for "${c.name}", or give the new one another name`);
   const match = await matchHistory(tx, file, choices, options, today, pause);
-  const going = file.rows.filter((_, i) => match.states[i] === "new" || (match.states[i] === "suspect" && options.importSuspects));
+  const going = match.rows.filter((_, i) => match.states[i] === "new" || (match.states[i] === "suspect" && options.importSuspects));
 
   // Accounts, categories, payees and tags: only those a row needs.
   const usedAccounts = new Set(going.map((r) => r.account));
@@ -549,7 +615,7 @@ async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload
 
   // The ids of rows the ledger has point at them, so the next export of the same app knows them.
   const byAccount = new Map<string, Map<string, TxnRow>>();
-  const stateOf = new Map(file.rows.map((r, i) => [r, match.states[i]!]));
+  const stateOf = new Map(match.rows.map((r, i) => [r, match.states[i]!]));
   for (const [row, there] of match.ledger) {
     if (stateOf.get(row) !== "duplicate" || there.externalId === row.externalId) continue;
     const id = accountIds.get(row.account)!;
@@ -559,6 +625,16 @@ async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload
   for (const [id, rows] of byAccount) await recordSuspects(tx, id, rows, importLogId);
   await pause();
 
+  // Which days of each account the file covers: later bank rows of those days are among its rows (`inOwnWords`).
+  const covers: Record<string, HistoryCover> = {};
+  match.rows.forEach((r, i) => {
+    const id = accountIds.get(r.account);
+    if (!id || !["new", "duplicate", "suspect"].includes(match.states[i]!)) return;
+    const c = (covers[id] ??= { first: r.date, last: r.date });
+    if (r.date < c.first) c.first = r.date;
+    if (r.date > c.last) c.last = r.date;
+  });
+
   const days = going.map((r) => r.date).sort();
   const transfersPaired = days.length > 0 ? await pairTransfersInDb(tx, { since: days[0]!, until: days[days.length - 1]! }) : 0;
   // Pairing is part of the import, not work on its rows (`countWorkedOn`).
@@ -566,6 +642,7 @@ async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload
   return {
     result: { ...match.counts, created: values.length, accountsCreated, categoriesCreated, payeesCreated: payees.created, transfersPaired, errors: file.errors.length },
     resolved,
+    covers,
   };
 }
 

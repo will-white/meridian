@@ -66,6 +66,8 @@ export const HistoryCounts = z.object({
   /** Purchases and payments read, a split one counted once. */
   read: Count,
   splits: Count,
+  /** Parts of splits that the file calls transfers: they are imported without a category. */
+  transferParts: Count.default(0),
   transfers: Count,
   /** Opening balances and corrections: kept as transfers, never income. */
   balanceEntries: Count,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv } from "./csv.js";
-import { guessDelimiter, guessHistoryMapping, historyCategoryKey, mapHistoryRows, parseDelimited, type HistoryMappingInput } from "./historyCsv.js";
+import { guessDelimiter, guessHistoryMapping, historyCategoryKey, isJoinedRow, mapHistoryRows, parseDelimited, type HistoryMappingInput } from "./historyCsv.js";
 
 /** Every file here is constructed from the layouts listed in docs/improvements.md, with invented rows. */
 const read = async (text: string, change: (m: HistoryMappingInput) => HistoryMappingInput = (m) => m) => {
@@ -60,7 +60,7 @@ Checking,2024-02-03,Starting Balance,,Income,Starting Balances,500,0,Reconciled
 `);
     expect(f.mapping.app).toBe("ynab");
     expect(f.rows.map((r) => [r.amountCents, r.payee, r.transfer])).toEqual([[-1500n, "River Market", false], [-10000n, "Transfer : Savings", true], [200000n, "Acme Works", false]]);
-    expect(f.rows[0]!.lines).toEqual([{ amountCents: -1000n, category: "Food: Groceries", memo: "milk" }, { amountCents: -500n, category: "", memo: "Transfer : Savings" }]);
+    expect(f.rows[0]!.lines).toEqual([{ amountCents: -1000n, category: "Food: Groceries", memo: "milk" }, { amountCents: -500n, category: "", memo: "Transfer : Savings", transfer: true }]);
     expect(f.rows[2]!.category).toBe("Inflow: Ready to Assign");
   });
 
@@ -75,6 +75,18 @@ Checking,2024-02-03,Starting Balance,,Income,Starting Balances,500,0,Reconciled
     expect(f.mapping).toMatchObject({ app: "copilot", amount: { mode: "single", invert: true }, group: { column: "parent category" } });
     expect(f.rows.map((r) => [r.amountCents, r.pending, r.excluded, r.transfer])).toEqual([[-1200n, false, false, false], [90000n, false, false, false], [-400n, true, false, false], [-5000n, false, true, false], [-7000n, false, false, true]]);
     expect(f.rows[0]!.tags).toEqual(["a", "b"]);
+  });
+
+  it("income tax is spending, and income rows that disagree with the others are said", async () => {
+    const head = "date,name,amount,status,category,parent category,excluded,tags,type,account,account mask,note,recurring\n";
+    const row = (amount: string, category: string) => `2024-04-01,${category},${amount},posted,${category},,false,,regular,Checking,1234,,\n`;
+    const paid = await read(head + row("-3000.00", "Salary") + row("300.00", "Income Tax") + row("100.00", "State Income Tax") + row("50.00", "Food"));
+    expect(paid.mapping).toMatchObject({ amount: { invert: true } });
+    expect(paid.rows.map((r) => r.amountCents)).toEqual([300000n, -30000n, -10000n, -5000n]);
+    // One positive salary and five positive purchases: nothing tells the sign of spending.
+    const unclear = guessHistoryMapping(parseCsv(head + row("3000.00", "Salary") + ["10", "20", "30", "40", "50"].map((a) => row(a, "Food")).join("")))!;
+    expect(unclear.mapping).toMatchObject({ amount: { invert: false } });
+    expect(unclear.reasons.join(" ")).toContain("check that a purchase shows as money out");
   });
 
   it("Monarch, Rocket Money, Simplifi and Quicken are told apart by their columns", async () => {
@@ -115,6 +127,9 @@ describe("rows", () => {
     const off = await read(text, (m) => ({ ...m, joinSplitRows: false }));
     expect(off.rows).toHaveLength(6);
     expect(off.looksSplit).toBe(1);
+    // The joined row keeps the file's rows, with the ids they have when they are not joined.
+    expect(on.rows[0]!.apart!.map((r) => [r.amountCents, r.category, r.externalId])).toEqual(off.rows.slice(0, 2).map((r) => [r.amountCents, r.category, r.externalId]));
+    expect([on.rows[0]!.externalId, on.rows[1]!.externalId].map(isJoinedRow)).toEqual([true, false]);
   });
   it("names a category by its group and name", () => {
     expect(historyCategoryKey("Food", "Groceries")).toBe("Food: Groceries");

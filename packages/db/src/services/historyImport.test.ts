@@ -5,7 +5,7 @@ import { account, category, categoryGroup, connection, householdSetting, importL
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "../test/db.js";
 import { linkFeedAccount } from "./accounts.js";
 import type { AuditContext } from "./audit.js";
-import { importCsvFile } from "./csvImport.js";
+import { importCsvFile, matchCsvFile } from "./csvImport.js";
 import { historyCategories, historyNames, matchHistory, runHistoryImport, suggestAccount, suggestCategory, uniqueNames } from "./historyImport.js";
 import { previewImportUndo, undoImport } from "./importUndo.js";
 import { ingestTransactions, type IncomingTransaction } from "./ingest.js";
@@ -180,6 +180,151 @@ describe.skipIf(!TEST_DATABASE_URL)("the history of another app", () => {
       const p = await plan(text.replace("Weekly food,,", "Weekly food,RIVER MKT 0231,"));
       expect(p.match.counts).toMatchObject({ duplicates: 1, fresh: 3 });
     });
+  });
+
+  /** 20.00 of books and 30.00 of clothes in one shop on the 1st, a coffee of 4.00 on the 3rd: 54.00 in all, whoever brings the rows. */
+  describe("two purchases that look like one split", () => {
+    const shop = (a: string, b: string, name = "Market place") => [HEAD, `2026-10-01,Everyday,${name},MKTPL 77,,${a},,first,,,-20.00`, `2026-10-01,Everyday,${name},MKTPL 77,,${b},trip,second,,,-30.00`, "2026-10-03,Everyday,Coffee,CRNR 11,,Cafes,,,,,-4.00"].join("\n");
+    const text = shop("Books", "Clothing");
+    const bank: Array<[string, bigint, string]> = [["2026-10-01", -2000n, "MKTPL 77"], ["2026-10-02", -3000n, "MKTPL 77"], ["2026-10-03", -400n, "CRNR 11"]];
+    const items = (from = 0, to = 3) => bank.slice(from, to).map(([date, amount, words], i) => item(`f${from + i}`, date, amount, words));
+    const file = (scheme: string): MappedRow[] => bank.map(([date, amountCents, description], rowIndex) => ({ rowIndex, date, amountCents, description, externalId: `${scheme}:${rowIndex}` }));
+    const log = async (kind: "csv" | "ofx") => (await t.db.insert(importLog).values({ kind, status: "ok", rawPayload: { accountId: everyday } }).returning({ id: importLog.id }))[0]!.id;
+    const ofx = async (importLogId: string) => {
+      const mine = file("ofx").map((r) => ({ ...r, note: null }));
+      return importOfxBankRows(t.db, { accountId: everyday, mapping: { rows: mine, corrections: [], errors: [], warnings: [], listedIds: new Set(mine.map((r) => r.externalId)), balance: null } as Awaited<ReturnType<typeof mapOfxBankRows>>, range: { start: "2026-10-01", end: "2026-10-04" }, importLogId, balance: null, today: TODAY });
+    };
+    const state = async () => {
+      const names = new Map((await t.db.select().from(category)).map((c) => [c.id, c.name]));
+      return (await rows()).map((r) => [r.amountCents, names.get(r.categoryId!) ?? null, r.source]);
+    };
+    const apart = (source: string) => [[-3000n, "Clothing", source], [-2000n, "Books", source], [-400n, "Cafes", source]];
+    const dump = async () => {
+      const out: string[] = [];
+      for (const table of ["transaction", "split", "transaction_tag", "transaction_alias", "payee", "tag"]) for (const r of await t.db.execute<{ row: string }>(sql`select (to_jsonb(x) - 'updated_at')::text as row from ${sql.identifier(table)} x`)) out.push(`${table} ${r.row}`);
+      return out.sort();
+    };
+
+    it("the bank feed takes them over one by one, with their categories", async () => {
+      expect((await run(text)).result).toMatchObject({ read: 2, splits: 1, created: 2 });
+      expect(await sync(items())).toMatchObject({ created: 0, duplicates: 3 });
+      expect((await state()).sort()).toEqual(apart("simplefin").sort());
+      expect((await rows()).map((r) => r.notes).sort()).toEqual(["first", "second", null].sort());
+      expect(await t.db.select().from(split)).toEqual([]);
+      // The same export knows them. One with both in one category does too; the row on the file's first day, which an earlier export named otherwise, is only probable.
+      expect((await run(text)).result).toMatchObject({ created: 0, suspects: 0, duplicates: 2 });
+      expect((await run(shop("Books", "Books"))).result).toMatchObject({ created: 0, suspects: 1, duplicates: 2 });
+    });
+    it("also when they post in different syncs, or are pending first", async () => {
+      await run(text);
+      expect(await sync([item("p0", "2026-10-01", -2000n, "MKTPL 77", true)])).toMatchObject({ created: 0 });
+      expect(await sync(items(0, 1))).toMatchObject({ created: 0 });
+      expect(await sync(items())).toMatchObject({ created: 0 });
+      expect((await state()).sort()).toEqual(apart("simplefin").sort());
+    });
+    it("a real split, one purchase of 50.00 at the bank, stays one", async () => {
+      await run(text);
+      expect(await sync([item("f0", "2026-10-02", -5000n, "MKTPL 77")])).toMatchObject({ created: 0, duplicates: 1 });
+      expect((await state()).map((r) => r[0])).toEqual([-5000n, -400n]);
+      expect(await t.db.select().from(split)).toHaveLength(2);
+      for (const next of [text, shop("Books", "Books")]) expect((await run(next)).result).toMatchObject({ created: 0, suspects: 0 });
+    });
+    it("a split the other app marks is taken apart only when the bank has all of its parts", async () => {
+      const marked = '"Account","Date","Payee","Category Group/Category","Category Group","Category","Memo","Outflow","Inflow"\n"Everyday","10/01/2026","Market place","A: Books","A","Books","Split (1/2)","$20.00","$0.00"\n"Everyday","10/01/2026","Market place","A: Clothing","A","Clothing","Split (2/2)","$30.00","$0.00"\n';
+      await run(marked);
+      expect(await sync([item("f0", "2026-10-01", -2000n, "MKT PLACE")])).toMatchObject({ created: 1 });
+      await undoAll();
+      await run(marked);
+      expect(await sync([item("g0", "2026-10-01", -2000n, "MKT PLACE"), item("g1", "2026-10-01", -3000n, "MKT PLACE")])).toMatchObject({ created: 0 });
+    });
+    const undoAll = async () => {
+      await t.db.execute(sql`delete from "transaction"`);
+      await t.db.execute(sql`delete from transaction_alias`);
+    };
+    it("a bank's CSV and an OFX statement add nothing, and their undo joins the rows again", async () => {
+      const { id } = await run(text);
+      const before = await dump();
+      const csv = await log("csv");
+      expect((await matchCsvFile(t.db, everyday, file("csv2"))).duplicates.size).toBe(3);
+      expect(await dump()).toEqual(before);
+      expect(await importCsvFile(t.db, { accountId: everyday, rows: file("csv2"), importLogId: csv })).toMatchObject({ created: 0, duplicates: 3 });
+      expect((await state()).sort()).toEqual(apart("csv").sort());
+      const statement = await log("ofx");
+      expect(await ofx(statement)).toMatchObject({ created: 0, duplicates: 3 });
+      // The statement still names the two by themselves, so they stay apart until it is undone too.
+      await undoImport(t.db, csv, AUDIT);
+      expect(await rows()).toHaveLength(3);
+      await undoImport(t.db, statement, AUDIT);
+      expect(await dump()).toEqual(before);
+      // Undone the other way round: the history takes both of its rows with it.
+      const again = await log("csv");
+      await importCsvFile(t.db, { accountId: everyday, rows: file("csv2"), importLogId: again });
+      await undoImport(t.db, id, AUDIT);
+      expect(await rows()).toEqual([]);
+      await undoImport(t.db, again, AUDIT);
+      expect(await rows()).toEqual([]);
+    });
+    it("undoing the bank's file leaves the rows the feed has taken over since", async () => {
+      await run(text);
+      const csv = await log("csv");
+      await importCsvFile(t.db, { accountId: everyday, rows: file("csv2"), importLogId: csv });
+      await sync(items());
+      await undoImport(t.db, csv, AUDIT);
+      expect((await state()).sort()).toEqual(apart("simplefin").sort());
+    });
+    it("linking the feed's account takes them apart, and the days the history covers hold", async () => {
+      await run(text);
+      const [conn] = await t.db.insert(connection).values({ type: "simplefin", name: "Bank" }).returning({ id: connection.id });
+      const [fed] = await t.db.insert(account).values({ name: "Bank checking", type: "checking", taxTreatment: "taxable", connectionId: conn!.id, externalId: "A1" }).returning({ id: account.id });
+      await sync(items(), fed!.id);
+      expect(await linkFeedAccount(t.db, { accountId: everyday, feedAccountId: fed!.id })).toMatchObject({ merged: 3, moved: 0 });
+      expect((await state()).sort()).toEqual(apart("simplefin").sort());
+    });
+    it("a newer export with other categories, another choice about joining, or one more row knows them", async () => {
+      await run(shop("Books", "Books"));
+      expect(await rows()).toHaveLength(3);
+      expect((await run(text)).result).toMatchObject({ created: 0, suspects: 0, duplicates: 2 });
+      // Every name changed too, without the bank's text: the day and the amounts decide.
+      expect((await run(shop("Books", "Clothing", "Shop").replaceAll("MKTPL 77", ""))).result).toMatchObject({ created: 0, suspects: 0 });
+      await undoAll();
+      await run(text);
+      expect(await rows()).toHaveLength(2);
+      expect((await run(shop("Books", "Books"))).result).toMatchObject({ created: 0, suspects: 0, duplicates: 3 });
+      expect((await run(text, { mapping: { joinSplitRows: false } })).result).toMatchObject({ created: 0, suspects: 0, duplicates: 3 });
+      // A third row of that day and shop: the two are there, only it is new.
+      expect((await run(`${text}\n2026-10-01,Everyday,Market place,MKTPL 77,,Toys,,,,,-7.00`)).result).toMatchObject({ created: 1, duplicates: 3 });
+      expect((await rows()).map((r) => r.amountCents)).toEqual([-5000n, -700n, -400n]);
+    });
+    it("after a bank that has one of the two, only the other is new", async () => {
+      await sync(items(0, 1));
+      expect((await run(text)).result).toMatchObject({ created: 2, duplicates: 1 });
+      expect((await rows()).map((r) => r.amountCents)).toEqual([-3000n, -2000n, -400n]);
+    });
+  });
+
+  it("the days a history covers do not shrink when the feed takes its last row over, and a later export extends them", async () => {
+    const text = [HEAD, "2026-10-01,Everyday,Weekly food,,Food,Groceries,,,,,-84.50", "2026-10-12,Everyday,Morning coffee,,Food,Cafes,,,,,-4.75"];
+    const last = "2026-10-14,Everyday,Book,,Fun,Books,,,,,-15.00";
+    const first = [item("f1", "2026-10-02", -8450n, "RIVER MKT 0231"), item("f3", "2026-10-14", -1500n, "PAGES AND CO")];
+    const coffee = item("f2", "2026-10-13", -475n, "SQ *CRNR 11");
+    await run([...text, last].join("\n"));
+    expect(await sync(first)).toMatchObject({ created: 0 });
+    expect(await sync([...first, coffee])).toMatchObject({ created: 0 });
+    // 84.50, 4.75 and 15.00: 104.25.
+    expect((await rows()).reduce((n, r) => n + r.amountCents, 0n)).toBe(-10425n);
+    await t.db.execute(sql`delete from "transaction"`);
+    await t.db.execute(sql`delete from transaction_alias`);
+    await t.db.execute(sql`delete from import_log`);
+    await run(text.join("\n"));
+    await run([...text, last].join("\n"));
+    expect(await sync([coffee])).toMatchObject({ created: 0 });
+  });
+
+  it("a row renamed in the other app that the feed took over is probably there, also on the first and last day of the export", async () => {
+    const text = [HEAD, "2026-10-01,Everyday,Rent,,Home,Household,,,,,-900.00", "2026-10-09,Everyday,Weekly food,,Food,Groceries,,,,,-41.17"].join("\n");
+    await run(text);
+    await sync([item("f1", "2026-10-01", -90000n, "LANDLORD 5"), item("f2", "2026-10-09", -4117n, "RIVER MKT 0231")]);
+    expect((await run(text.replace("Weekly food", "Groceries run").replace("Rent", "Flat"))).result).toMatchObject({ created: 0, suspects: 2 });
   });
 
   it("undo takes all of it back: rows, account, categories, groups, payees, tags; the feed's rows stay as they were", async () => {

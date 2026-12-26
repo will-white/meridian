@@ -26,7 +26,8 @@ import {
   transactionAlias,
 } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { asCandidate, DUPLICATE_MAX_DAYS, historyEnds, inOwnWords, isHistoryRow } from "./ingest.js";
+import { asCandidate, DUPLICATE_MAX_DAYS, historyEnds, inOwnWords, isHistoryRow, type HistoryCover } from "./ingest.js";
+import { findParts, takeApart } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { loadRules } from "./rules.js";
 import { pairTransfersInDb, releaseTransferPartners } from "./transfers.js";
@@ -350,6 +351,14 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
       const left = rest.filter((r) => r.externalId !== null && r.source !== "investment" && !matches.has(r.id));
       const more = matchPendingToPosted([...appRows.values()].map(asCandidate), left.map((r) => ({ ...asCandidate(r), externalId: r.id })), inOwnWords(await historyEnds(tx, target.id), appRows));
       for (const [id, row] of more) matches.set(id, row);
+      // What that app joined into one row and the bank has as several.
+      const single = left.filter((r) => !matches.has(r.id)).map((r) => ({ ...asCandidate(r), externalId: r.id }));
+      for (const [id, row] of await takeApart(tx, await findParts(tx, target.id, single, new Set(matches.values())))) {
+        matches.set(id, row.id);
+        const at = candidates.findIndex((c) => c.id === row.id);
+        if (at < 0) candidates.push(row);
+        else candidates[at] = row;
+      }
     }
     const removedFeedRows = dropped.map((r) => r.id);
     let merged = 0;
@@ -407,6 +416,14 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
     await tx.update(savingsGoal).set({ linkedAccountId: target.id }).where(eq(savingsGoal.linkedAccountId, feedAccount.id));
     await tx.update(householdSetting).set({ primaryAccountId: target.id }).where(eq(householdSetting.primaryAccountId, feedAccount.id));
     await tx.update(account).set({ paymentFromAccountId: target.id }).where(eq(account.paymentFromAccountId, feedAccount.id));
+
+    // The days a history covers in the feed account are days of this account now.
+    for (const log of await tx.select({ id: importLog.id, stats: importLog.stats }).from(importLog).where(and(eq(importLog.kind, "csv.history"), sql`${importLog.stats} -> 'covers' ? ${feedAccount.id}`))) {
+      const { [feedAccount.id]: from, ...covers } = log.stats!["covers"] as unknown as Record<string, HistoryCover>;
+      const to = covers[target.id];
+      covers[target.id] = { first: to && to.first < from!.first ? to.first : from!.first, last: to && to.last > from!.last ? to.last : from!.last };
+      await tx.update(importLog).set({ stats: sql`${importLog.stats} || ${JSON.stringify({ covers })}::jsonb` }).where(eq(importLog.id, log.id));
+    }
 
     await tx.delete(account).where(eq(account.id, feedAccount.id));
     const feedIsNewer = feedAccount.balanceDate !== null && (target.balanceDate === null || feedAccount.balanceDate >= target.balanceDate);

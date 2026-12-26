@@ -199,6 +199,36 @@ export async function requeueStaleJobs(db: Db, olderThanMinutes = 30, held: read
   return outcome;
 }
 
+/** Reading the file of a history import, before its transaction, takes a few seconds at most. */
+export const IMPORT_SILENT_SECONDS = 60;
+
+/**
+ * History imports whose worker is gone (improvements, import lane): the page waits for them, so
+ * they do not wait half an hour for `requeueStaleJobs`. A running one holds its import log's row
+ * from the start of its transaction, and Postgres lets go of it when the worker dies, so one that
+ * has been claimed for `IMPORT_SILENT_SECONDS` without holding it has no worker. It left nothing
+ * in the ledger and is due again at once; the attempt counts, as for any crash. Should a worker
+ * after all be alive, the import still happens once (`runHistoryImport`).
+ */
+export async function requeueStalledImports(db: Db, held: readonly string[] = []): Promise<StaleJobsOutcome> {
+  return db.transaction(async (tx) => {
+    const free = await tx.execute<{ id: string }>(sql`
+      select j.id::text as id from job j join import_log l on l.id::text = j.payload ->> 'importLogId'
+      where j.type = 'import.history' and j.status = 'running' and j.started_at < now() - make_interval(secs => ${IMPORT_SILENT_SECONDS})
+      for update skip locked`);
+    const ids = free.map((r) => r.id).filter((id) => !held.includes(id));
+    if (ids.length === 0) return { requeued: 0, failed: 0 };
+    const spent = sql`${job.attempts} >= ${job.maxAttempts}`;
+    const rows = await tx
+      .update(job)
+      .set({ status: sql`case when ${spent} then 'failed' else 'queued' end`, finishedAt: sql`case when ${spent} then now() end`, lockedBy: null, lastError: STALE_JOB_MESSAGE, runAt: sql`now()` })
+      .where(inArray(job.id, ids))
+      .returning({ status: job.status });
+    const failed = rows.filter((r) => r.status === "failed").length;
+    return { requeued: rows.length - failed, failed };
+  });
+}
+
 export async function listRecentJobs(tx: DbOrTx, limit = 50): Promise<JobRow[]> {
   return tx.select().from(job).orderBy(desc(job.createdAt)).limit(limit);
 }

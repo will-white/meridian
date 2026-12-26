@@ -12,6 +12,7 @@ import { removeCreatedMasters, type MastersResult } from "./importUndoMasters.js
 import { feedCategory } from "./investmentIncome.js";
 import { investmentTxnAuditJson, pairInvestmentTransfers } from "./investmentTxns.js";
 import { enqueueJob } from "./jobs.js";
+import { joinAgain, type ApartRecord } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { rebuildLotsForAccounts } from "./lots.js";
 import { loadRules } from "./rules.js";
@@ -50,7 +51,7 @@ export interface UndoReport extends UndoImportOutcome, RestoreCounts {
 }
 
 /** What an import kept of the state it changed (`rememberBefore`; `marked`, `updated` and `trades` before imports had a journal). */
-function beforeOf(rawPayload: unknown): { day?: ImportDayRecord; marked?: MarkedLedgerRow[]; updated?: UpdatedBankRow[]; trades?: UpdatedTradeRow[] } {
+function beforeOf(rawPayload: unknown): { day?: ImportDayRecord; marked?: MarkedLedgerRow[]; updated?: UpdatedBankRow[]; trades?: UpdatedTradeRow[]; apart?: ApartRecord[] } {
   if (typeof rawPayload !== "object" || rawPayload === null) return {};
   return ((rawPayload as Record<string, unknown>)["before"] ?? {}) as ReturnType<typeof beforeOf>;
 }
@@ -195,6 +196,8 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   for (const id of oldTrades.accountIds) touched.add(id);
   const oldBank = await restoreBankRows(tx, before.updated ?? []);
   restore.dates.push(...oldBank.dates);
+  const whole = await joinAgain(tx, before.apart ?? []);
+  restore.dates.push(...whole.dates);
 
   // Rows left without their other half: the pair goes, and the rules run again (`releaseTransferPairs`).
   const alone = await releaseFromLaterImports(tx, [...restore.pairs], restore.unfit);
@@ -253,7 +256,7 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   await journal.drop(tx);
 
   const removed = created.length + trades.length;
-  const rowsRestored = restore.counts.rowsRestored + oldTrades.restored + oldBank.restored;
+  const rowsRestored = restore.counts.rowsRestored + oldTrades.restored + oldBank.restored + whole.joined;
   await tx
     .update(importLog)
     .set({ stats: sql`coalesce(${importLog.stats}, '{}'::jsonb) || ${JSON.stringify({ undoneAt: Date.now(), rowsRemoved: removed, rowsRestored })}::jsonb` })

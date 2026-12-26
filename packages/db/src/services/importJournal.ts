@@ -10,9 +10,9 @@ import type { JournalTable, RowImage } from "../schema/index.js";
  * so imports can be undone in any order and the last undo ends at the value before the first.
  */
 
-/** Run `write` with every change of a journal table recorded for the import. Without an id nothing is recorded. */
+/** Run `write` with every change of a journal table recorded for the import. Without an id the journal in progress goes on; with "" nothing is recorded meanwhile. */
 export async function journaled<T>(tx: DbOrTx, importLogId: string | null | undefined, write: () => Promise<T>): Promise<T> {
-  if (!importLogId) return write();
+  if (importLogId === null || importLogId === undefined) return write();
   const [was] = await tx.execute<{ id: string | null }>(sql`select current_setting('meridian.import_log_id', true) as id`);
   await tx.execute(sql`select set_config('meridian.import_log_id', ${importLogId}, true)`);
   const result = await write();

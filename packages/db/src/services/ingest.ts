@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   addDays,
   classifyInvestmentInflow,
+  compareIsoDate,
   csvIdScheme,
   dayDiff,
   evaluateRules,
@@ -21,6 +22,7 @@ import type { DbOrTx } from "../index.js";
 import { account, importLog, investmentTxn, split, transaction, transactionAlias } from "../schema/index.js";
 import { PayeeCache } from "./payees.js";
 import { addTransactionTags, tagsForTransactions } from "./tags.js";
+import { findParts, takeApart } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { applyRulesToRow } from "./rules.js";
 import { dropSplitsAfterAmountChange } from "./transactions.js";
@@ -136,7 +138,7 @@ export type Candidate = PendingRow & { postedDate: IsoDate | null };
 export type Item = PostedIncoming & { postedDate: IsoDate | null };
 
 export const asCandidate = (r: TxnRow): Candidate => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription, postedDate: r.postedAt ? toIsoDate(r.postedAt) : null });
-const asIncoming = (i: IncomingTransaction): Item => ({ externalId: i.externalId, amountCents: i.amountCents, date: i.date, description: i.description, postedDate: i.postedAt ? toIsoDate(i.postedAt) : null });
+export const asIncoming = (i: IncomingTransaction): Item => ({ externalId: i.externalId, amountCents: i.amountCents, date: i.date, description: i.description, postedDate: i.postedAt ? toIsoDate(i.postedAt) : null });
 
 /**
  * Days between two rows of one purchase from two sources (second round): their dates, or the
@@ -167,14 +169,37 @@ const postingDays = (pendingDate: IsoDate, postedDate: IsoDate): number => {
 /** Whether a row came with the history of another budgeting app (`historyImport.ts`): its text is that app's, not the bank's. */
 export const isHistoryRow = (r: Pick<TxnRow, "source" | "externalId">): boolean => r.source === "csv" && csvIdScheme(r.externalId) === "hist";
 
-/** The last day each history import covers in an account, by its log id. */
+/** The days of a history import's file in one account, kept in its log (`stats.covers`). */
+export interface HistoryCover {
+  first: IsoDate;
+  last: IsoDate;
+}
+
+/**
+ * The last day each history import covers in an account, by its log id, as the import itself
+ * recorded it: the rows it still has say less once the feed has taken some over. A later export
+ * that goes on where one ends covers for its rows too.
+ */
 export async function historyEnds(tx: DbOrTx, accountId: string): Promise<Map<string | null, IsoDate>> {
   const rows = await tx
     .select({ log: transaction.importLogId, end: sql<IsoDate>`max(${transaction.date})::text` })
     .from(transaction)
     .where(and(eq(transaction.accountId, accountId), eq(transaction.source, "csv"), sql`${transaction.externalId} like 'hist:%'`))
     .groupBy(transaction.importLogId);
-  return new Map(rows.map((r) => [r.log, r.end]));
+  if (rows.length === 0) return new Map();
+  const covers = await tx
+    .select({ log: importLog.id, cover: sql<HistoryCover>`${importLog.stats} -> 'covers' -> ${accountId}` })
+    .from(importLog)
+    .where(and(eq(importLog.kind, "csv.history"), eq(importLog.status, "ok"), sql`${importLog.stats} -> 'covers' ? ${accountId}`, sql`not ${importLog.stats} ? 'undoneAt'`));
+  covers.sort((a, b) => compareIsoDate(a.cover.first, b.cover.first));
+  const own = new Map(covers.map((c) => [c.log as string | null, c.cover.last]));
+  return new Map(
+    rows.map((r) => {
+      let end = own.get(r.log) ?? r.end;
+      for (const { cover } of covers) if (cover.first <= addDays(end, 1) && cover.last > end) end = cover.last;
+      return [r.log, end];
+    }),
+  );
 }
 
 /**
@@ -228,7 +253,7 @@ export const laterForm = (pendingDate: (row: Candidate, item: Item) => [IsoDate,
  *
  * Rows from another budgeting app's history (`isHistoryRow`) are matched like rows entered by hand,
  * within the days also under `sameDay`, and then, over the days that history covers, by the
- * amount alone (`inOwnWords`).
+ * amount alone (`inOwnWords`). An item that is one part of such a row is found by `findParts`.
  *
  * `sameDay` (a bank statement of an OFX file, Phase 6 review OFX-5): only a row dated or posted
  * on the item's own day counts; the caller asks the household about the others (`otherDay.ts`).
@@ -655,6 +680,10 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
       rekeyed,
       unlisted: unlistedPosted,
     });
+    // Items that are the parts of a history's joined row: it is taken apart, and each item is the row of its part.
+    const single = fresh.filter((f) => !folds.has(f.externalId) && !sameAs.has(f.externalId));
+    const parts = await findParts(tx, options.accountId, single.map(asIncoming), new Set([...replacedIds, ...[...folds.values(), ...sameAs.values()].map((r) => r.id), ...named]));
+    for (const [externalId, row] of await takeApart(tx, parts)) (replacements.has(externalId) ? folds : sameAs).set(externalId, row);
 
     for (const item of fresh) {
       const replacement = replacements.get(item.externalId);

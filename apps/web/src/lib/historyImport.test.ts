@@ -5,7 +5,7 @@ import { importHistoryLine } from "./ledgerCorrections.js";
 
 const fresh = (name: string, over: object = {}): HistoryAccountChoice => ({ name, action: "new", newName: name, type: "checking", closed: false, ...over });
 const rows = (...choices: HistoryAccountChoice[]) => ({ accounts: choices.map((suggestion) => ({ name: suggestion.name, suggestion, guessedType: "checking" as const, rows: 1, firstDate: "2026-01-01", lastDate: "2026-01-01", inCents: "0", outCents: "0", fresh: 1, duplicates: 0, suspects: 0 })) });
-const counts = { read: 0, splits: 0, transfers: 0, balanceEntries: 0, excluded: 0, pending: 0, future: 0, later: 0, skipped: 0, excludedOut: 0, duplicates: 0, suspects: 0, fresh: 0 };
+const counts = { read: 0, splits: 0, transferParts: 0, transfers: 0, balanceEntries: 0, excluded: 0, pending: 0, future: 0, later: 0, skipped: 0, excludedOut: 0, duplicates: 0, suspects: 0, fresh: 0 };
 
 describe("the import of another app's history on the page", () => {
   it("sends each account's choice, with the balance read by its kind: what is owed on a card is negative", () => {
@@ -34,6 +34,7 @@ describe("the import of another app's history on the page", () => {
   it("says what is left out, and what the plan does with the months", () => {
     expect(countLines({ counts, errorCount: 0 })).toEqual([]);
     expect(countLines({ counts: { ...counts, duplicates: 1200, pending: 1 }, errorCount: 1 })).toEqual(["1,200 are in the register already (from the bank feed, a file or an earlier import) and are not added again", "1 pending, left out: the bank or a later export brings them once they are final", "1 line could not be read"]);
+    expect(countLines({ counts: { ...counts, splits: 1, transferParts: 1 }, errorCount: 0 })[1]).toMatch(/^1 part of splits went to or came from another account: .* it stays uncategorized/);
     const plan = (p: Partial<HistoryPreviewResponse["plan"]>) => planLines({ startMonth: "2026-10", before: 0, within: 0, rollover: ["Food"], ...p });
     expect(plan({})).toHaveLength(1);
     expect(plan({ before: 12 })[1]).toMatch(/^12 rows are from before Oct\w* 2026\.$/);

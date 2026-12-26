@@ -1,10 +1,10 @@
 import { account, enqueueJob, historyImportState, importLog, job, queueHistoryImport, transaction, type Db } from "@meridian/db";
 import { createTestDb, TEST_DATABASE_URL, type TestDb } from "@meridian/db/testing";
 import { guessHistoryMapping, HistoryMapping, parseCsv, type HistoryAccountChoice } from "@meridian/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WorkerConfig } from "../env.js";
-import { drainQueue } from "../runner.js";
+import { drainQueue, sweepStaleJobs } from "../runner.js";
 import type { JobContext } from "./context.js";
 
 const csvText = "Date,Account,Payee,Category,Amount\n2026-01-05,Everyday,Shop,Food,-5.00\n2026-01-06,Everyday,Shop,Food,-6.00\n";
@@ -38,6 +38,33 @@ describe.skipIf(!TEST_DATABASE_URL)("import.history", () => {
     await drainQueue(ctx);
     expect(await historyImportState(db, id)).toMatchObject({ status: "error", message: 'Say where the rows of "Everyday" go' });
     expect(await db.select().from(account)).toHaveLength(1);
+  });
+
+  it("a stopping worker puts it back, whole and without counting the attempt", async () => {
+    const id = await queue([{ name: "Everyday", action: "new", newName: "Stopped", type: "checking", closed: false }]);
+    const stop = new AbortController();
+    // The job asks for the day before it reads the file.
+    await drainQueue({ ...ctx, stop: stop.signal, now: () => (stop.abort(), ctx.now()) });
+    expect((await db.select().from(job).where(eq(job.type, "import.history"))).filter((j) => j.payload["importLogId"] === id)).toMatchObject([{ status: "queued", attempts: 0 }]);
+    expect(await db.select().from(account).where(eq(account.name, "Stopped"))).toEqual([]);
+    await drainQueue(ctx);
+    expect(await historyImportState(db, id)).toMatchObject({ status: "ok", result: { created: 2 } });
+  });
+
+  it("one whose worker died is taken up after a minute, not one that is still at work", async () => {
+    const id = await queue([{ name: "Everyday", action: "new", newName: "Crashed", type: "checking", closed: false }]);
+    const claimed = (secondsAgo: number) => db.update(job).set({ status: "running", attempts: 1, lockedBy: "gone", startedAt: new Date(Date.now() - secondsAgo * 1000) }).where(sql`${job.payload} ->> 'importLogId' = ${id}`);
+    await claimed(30);
+    expect(await sweepStaleJobs(ctx)).toMatchObject({ requeued: 0 });
+    await claimed(90);
+    // Its transaction holds the import's row.
+    await db.transaction(async (tx) => {
+      await tx.select().from(importLog).where(eq(importLog.id, id)).for("update");
+      expect(await sweepStaleJobs(ctx)).toMatchObject({ requeued: 0 });
+    });
+    expect(await sweepStaleJobs(ctx)).toMatchObject({ requeued: 1 });
+    await drainQueue(ctx);
+    expect(await historyImportState(db, id)).toMatchObject({ status: "ok", result: { created: 2 } });
   });
 
   it("a failure is tried once more, then said", async () => {

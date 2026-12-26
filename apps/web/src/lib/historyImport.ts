@@ -96,6 +96,7 @@ export function countLines(p: Pick<HistoryPreviewResponse, "counts" | "errorCoun
   add(c.later, "after the last day you chose, left out");
   add(c.excludedOut, "left out because the other app excluded them");
   add(c.splits, "split over several categories");
+  add(c.transferParts, `${c.transferParts === 1 ? "part" : "parts"} of splits went to or came from another account: a split cannot mark that, so ${c.transferParts === 1 ? "it stays" : "they stay"} uncategorized and ${c.transferParts === 1 ? "counts" : "count"} as spending or income until you choose a category`)
   add(c.transfers, "marked as transfers between your accounts: in neither spending nor income");
   add(c.balanceEntries, "opening balances or balance corrections, kept as transfers");
   add(p.errorCount, `line${p.errorCount === 1 ? "" : "s"} could not be read`);

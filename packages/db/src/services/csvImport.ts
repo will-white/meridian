@@ -3,7 +3,8 @@ import type { IsoDate, MappedRow } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import { account, connection, importLog, investmentTxn, transaction, transactionAlias } from "../schema/index.js";
 import { journaled } from "./importJournal.js";
-import { findSameTransactions, ingestTransactions, type IncomingTransaction, type TxnRow } from "./ingest.js";
+import { asIncoming, findSameTransactions, ingestTransactions, type IncomingTransaction, type TxnRow } from "./ingest.js";
+import { findParts } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
 import { loadRules } from "./rules.js";
@@ -105,6 +106,10 @@ export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonl
   for (const [id, row] of same) {
     out.add(id);
     named.add(row.id);
+  }
+  for (const [id, part] of await findParts(db, accountId, unknown.filter((r) => !out.has(r.externalId)).map((r) => asIncoming(toIncoming(r))), new Set(named))) {
+    out.add(id);
+    named.add(part.row.id);
   }
   return { externalIds: out, rowIds: named };
 }

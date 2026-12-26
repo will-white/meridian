@@ -1,5 +1,5 @@
 import { utimesSync, writeFileSync } from "node:fs";
-import { claimNextJob, completeJob, driverError, errorMessageOf, failJob, failOrphanedSimRuns, failOrphanedStudies, releaseJob, requeueStaleJobs, requeueStalledSimJobs, JOB_LANES, type JobLane } from "@meridian/db";
+import { claimNextJob, completeJob, driverError, errorMessageOf, failJob, failOrphanedSimRuns, failOrphanedStudies, releaseJob, requeueStaleJobs, requeueStalledImports, requeueStalledSimJobs, JOB_LANES, type JobLane } from "@meridian/db";
 import { errorMessageText } from "@meridian/shared";
 import { retirementConfigOf } from "./env.js";
 import { dispatchJob } from "./jobs/index.js";
@@ -69,6 +69,7 @@ export async function drainQueue(ctx: JobContext, beat?: () => void, o: { lane?:
 
 /**
  * Simulations and studies a dead worker left running (their row silent for two minutes: tried again at once),
+ * history imports it left (after a minute, `requeueStalledImports`),
  * then other jobs a stopped worker left running (requeued after a backoff, or failed when their attempts are
  * spent), then the retirement runs and studies whose job failed that way while they were still active
  * (failed `worker_crashed`, since no job will finish them). `held` are the jobs this worker is running
@@ -77,13 +78,15 @@ export async function drainQueue(ctx: JobContext, beat?: () => void, o: { lane?:
 export async function sweepStaleJobs(ctx: Pick<JobContext, "db" | "config" | "log">, held: ReadonlySet<string> = new Set()): Promise<{ requeued: number; failed: number; orphanedRuns: number; orphanedStudies: number }> {
   const sims = await requeueStalledSimJobs(ctx.db, [...held]);
   if (sims.requeued + sims.failed > 0) ctx.log.warn(`[runner] a worker stopped during ${sims.requeued + sims.failed} simulation(s) or studies: ${sims.requeued} requeued, ${sims.failed} failed (attempts spent)`);
+  const imports = await requeueStalledImports(ctx.db, [...held]);
+  if (imports.requeued + imports.failed > 0) ctx.log.warn(`[runner] a worker stopped during ${imports.requeued + imports.failed} history import(s): ${imports.requeued} requeued, ${imports.failed} failed (attempts spent)`);
   const stale = await requeueStaleJobs(ctx.db, 30, [...held]);
   if (stale.requeued + stale.failed > 0) ctx.log.warn(`[runner] a worker stopped during ${stale.requeued + stale.failed} job(s): ${stale.requeued} requeued after a backoff, ${stale.failed} failed (attempts spent)`);
   const orphaned = await failOrphanedSimRuns(ctx.db, { keep: retirementConfigOf(ctx.config).keepRuns });
   if (orphaned.length > 0) ctx.log.warn(`[runner] ${orphaned.length} retirement run(s) failed: their job failed while they were active (${orphaned.join(", ")})`);
   const studies = await failOrphanedStudies(ctx.db);
   if (studies.length > 0) ctx.log.warn(`[runner] ${studies.length} retirement stud${studies.length === 1 ? "y" : "ies"} failed: their job failed while they were active (${studies.join(", ")})`);
-  return { requeued: sims.requeued + stale.requeued, failed: sims.failed + stale.failed, orphanedRuns: orphaned.length, orphanedStudies: studies.length };
+  return { requeued: sims.requeued + imports.requeued + stale.requeued, failed: sims.failed + imports.failed + stale.failed, orphanedRuns: orphaned.length, orphanedStudies: studies.length };
 }
 
 /** How long stopping waits for the job in progress: under Docker's 10 seconds before it kills, with room to close the database client. */
@@ -95,8 +98,8 @@ export const STOP_WAIT_MS = 4000;
  * study, two simulations never compete for the processors, and two jobs that write the ledger
  * never overlap. Whichever lane is free runs the stale sweep, once a minute.
  *
- * The returned function stops both: nothing more is claimed, a simulation in progress goes back to
- * the queue, and the promise resolves once the passes in progress have ended, or after
+ * The returned function stops both: nothing more is claimed, a simulation or a history import in
+ * progress goes back to the queue, and the promise resolves once the passes in progress have ended, or after
  * `STOP_WAIT_MS` (a job still running then is left to the stale sweep). `heartbeat` runs after each
  * pass that reached the database, with the time of the lane that has been silent longest.
  */
