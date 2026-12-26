@@ -189,10 +189,14 @@ export const UndoPreviewResponse = UndoImportResponse.extend({
     securities: z.array(z.string()),
     payees: z.array(z.string()),
     tags: z.array(z.string()),
+    /** The history of another app may create these too. */
+    categories: z.array(z.string()),
+    groups: z.array(z.string()),
+    accounts: z.array(z.string()),
     /** Other names and numbers it learned for securities. */
     identifiers: z.number().int(),
     /** Created by the import and left in place. */
-    kept: z.array(z.object({ kind: z.enum(["security", "payee", "tag"]), name: z.string(), reason: z.enum(["in_use", "edited"]) })),
+    kept: z.array(z.object({ kind: z.enum(["security", "payee", "tag", "category", "category group", "account"]), name: z.string(), reason: z.enum(["in_use", "edited"]) })),
   }),
   /** Later imports into the same account: rows their files also list go with this one. */
   laterImports: z.number().int(),

@@ -2,6 +2,7 @@ import { runRules, type JobRow } from "@meridian/db";
 import { runClaimJob } from "./claim.js";
 import { runCloseMonthJob } from "./closeMonth.js";
 import type { JobContext } from "./context.js";
+import { runImportHistoryJob } from "./importHistory.js";
 import { runInvestmentIncomeFeedJob } from "./investmentIncomeFeed.js";
 import { runInvestmentsValuationJob } from "./investmentsValuation.js";
 import { runPricesFetchJob } from "./pricesFetch.js";
@@ -35,6 +36,8 @@ export async function dispatchJob(ctx: JobContext, job: JobRow): Promise<unknown
       return runInvestmentsValuationJob(ctx, job);
     case "investments.income_feed":
       return runInvestmentIncomeFeedJob(ctx, job);
+    case "import.history":
+      return runImportHistoryJob(ctx, job);
     case "retirement.simulate":
       return runRetirementSimulateJob(ctx, job);
     case "retirement.study":

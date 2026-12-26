@@ -23,6 +23,8 @@ export const IMPORT_LOG_KINDS = [
   "prices.fetch",
   // Phase 6: one statement of an OFX or QFX file
   "ofx",
+  // Improvements: the whole export of another budgeting app
+  "csv.history",
 ] as const;
 export const JOB_TYPES = [
   "simplefin.claim",
@@ -38,6 +40,8 @@ export const JOB_TYPES = [
   "investments.income_feed",
   // Audit a5-ingest-transfers-13
   "simplefin.reprocess_transactions",
+  // Improvements: the history of another budgeting app
+  "import.history",
   // Phase 4
   "retirement.simulate",
   // Phase 5
@@ -128,6 +132,10 @@ export const JOURNAL_TABLES = [
   "investment_txn",
   "lot",
   "lot_pick",
+  // Only what an import creates (docs/improvements.md, import lane, 3).
+  "category",
+  "category_group",
+  "account",
 ] as const;
 export type JournalTable = (typeof JOURNAL_TABLES)[number];
 /** A row as the journal keeps it: every column as text, by its name in the database. */

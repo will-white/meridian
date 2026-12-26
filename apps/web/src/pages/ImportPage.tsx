@@ -30,6 +30,7 @@ import { useIsViewer } from "../components/investments/queries.js";
 import { ImportsAreOwnerOnly, PositionsImport } from "../components/import/PositionsImport.js";
 import { IMPORT_HISTORY_KEY, ImportHistory, useImportUndo, ImportUndoPanel } from "../components/import/ImportHistory.js";
 import { OfxImport } from "../components/import/OfxImport.js";
+import { AppImport } from "../components/import/AppImport.js";
 import { TradesImport } from "../components/import/TradesImport.js";
 import { nextFileKey, PREVIEW_KEY } from "../components/import/previewQuery.js";
 import { useCsvPreview } from "../components/import/useCsvPreview.js";
@@ -40,13 +41,13 @@ import { confirmDiscard, useUnsavedGuard } from "../lib/unsavedGuard.js";
 type Mapping = CsvMappingInput;
 type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; importSuspects: boolean; saveProfile?: { id?: string; name: string } };
 
-type FileKind = CsvKind | "ofx";
-const FILE_KINDS: ReadonlyArray<readonly [FileKind, string]> = [...CSV_KINDS, ["ofx", "OFX / QFX"]];
+type FileKind = CsvKind | "ofx" | "app";
+const FILE_KINDS: ReadonlyArray<readonly [FileKind, string]> = [...CSV_KINDS, ["ofx", "OFX / QFX"], ["app", "Another app"]];
 
 /**
- * Import a file: a kind switch (`?kind=bank|positions|trades|ofx`) over the CSV
+ * Import a file: a kind switch (`?kind=bank|positions|trades|ofx|app`) over the CSV
  * flows, which share the file → mapping → preview → commit skeleton, and the
- * OFX and QFX flow (Phase 6), which needs no mapping. The latest imports of
+ * OFX and QFX flow (Phase 6), which needs no mapping, and the history of another budgeting app. The latest imports of
  * every kind, each with its undo, are listed below. Bank
  * transactions are the Phase 1 flow; brokerage positions and trade history
  * are the Phase 3 flows (imports design §5), which only accept investment
@@ -55,7 +56,7 @@ const FILE_KINDS: ReadonlyArray<readonly [FileKind, string]> = [...CSV_KINDS, ["
 export function ImportPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const param = searchParams.get("kind");
-  const kind: FileKind = param === "ofx" ? "ofx" : csvKindFromParam(param);
+  const kind: FileKind = param === "ofx" || param === "app" ? param : csvKindFromParam(param);
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts") });
   const connections = useQuery({ queryKey: ["connections"], queryFn: () => api<ConnectionView[]>("/connections") });
   const setKind = (next: FileKind) =>
@@ -68,7 +69,7 @@ export function ImportPage() {
       },
       { replace: true },
     );
-  const titles: Record<FileKind, string> = { ofx: "Import an OFX or QFX file", bank: "Import a bank CSV", positions: "Import brokerage positions", trades: "Import trade history" };
+  const titles: Record<FileKind, string> = { ofx: "Import an OFX or QFX file", bank: "Import a bank CSV", positions: "Import brokerage positions", trades: "Import trade history", app: "Import another app's history" };
   return (
     <>
       <div className="row space wrap">
@@ -86,6 +87,7 @@ export function ImportPage() {
       {kind === "positions" && <PositionsImport key="positions" accounts={accounts.data} connections={connections.data ?? []} />}
       {kind === "trades" && <TradesImport key="trades" accounts={accounts.data} connections={connections.data ?? []} />}
       {kind === "ofx" && <OfxImport accounts={accounts.data} />}
+      {kind === "app" && <AppImport accounts={accounts.data} />}
       <ImportHistory />
     </>
   );

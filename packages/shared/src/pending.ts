@@ -48,6 +48,11 @@ export interface MatchPendingOptions<R extends PendingRow = PendingRow, P extend
   changedAmounts?: boolean;
   /** The least description similarity for an equal amount (always above 0). Default: anything above 0. */
   minSimilarity?: number;
+  /**
+   * An equal amount within the days is enough, whatever the texts: the closest text first, then
+   * the closest date. For rows from another app's export, which may name a purchase in its own words.
+   */
+  anyText?: boolean;
 }
 
 /** A description match strong enough to accept a changed amount (audit a5-ingest-transfers-06). */
@@ -192,7 +197,7 @@ export function matchPendingToPosted<R extends PendingRow, P extends PostedIncom
       const distance = days(first.row, item);
       if (!(distance <= maxDays)) continue;
       const score = similarity(group.text, text);
-      if (score === 0 || score < minSimilarity) continue;
+      if ((score === 0 && !options.anyText) || score < minSimilarity) continue;
       if (score > bestScore || (score === bestScore && (distance < bestDistance || (distance === bestDistance && first.order < bestOrder)))) {
         best = group;
         bestScore = score;

@@ -121,6 +121,7 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   if (!log) throw new PlanError(404, "not_found", "Import not found");
   if (!(FILE_IMPORT_KINDS as readonly string[]).includes(log.kind)) throw new PlanError(400, "not_undoable", "Only the import of a file can be undone here");
   if (typeof log.stats?.["undoneAt"] === "number") throw new PlanError(409, "already_undone", "This import was undone already");
+  if (log.kind === "csv.history" && log.status === "running") throw new PlanError(409, "still_running", "This import is still running");
   const before = beforeOf(log.rawPayload);
   if (log.kind === "csv.positions" && !before.day) throw new PlanError(409, "not_undoable", "This import was made before imports kept what they replaced; correct the positions on the Investments page");
   const edited = await editedRowIds(tx, importLogId);
@@ -147,7 +148,7 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
 
   let accountId = namedImportAccount(log.rawPayload);
   // The log keeps the account it went into, so the Import page's history still names it once its rows are gone (second round).
-  if (!accountId) {
+  if (!accountId && log.kind !== "csv.history") {
     accountId =
       created[0]?.accountId ??
       trades[0]?.accountId ??
@@ -158,7 +159,7 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
 
   // What goes back is decided before anything changes.
   const restore = await RowRestore.plan(tx, await Journal.load(tx, importLogId), { feedCategoryId: (await feedCategory(tx)).id });
-  const workedOn = (await countWorkedOn(tx, goingIds)) + edited.length;
+  const workedOn = (await countWorkedOn(tx, goingIds, log.kind === "csv.history")) + edited.length;
   const picksOnRemoved = await salesPickingFrom(tx, importLogId);
 
   // The rows it created.
@@ -276,7 +277,8 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
     },
     after: null,
   });
-  const laterImports = accountId ? await tx.select({ id: importLog.id }).from(importLog).where(and(otherImports(importLogId), sql`${importLog.startedAt} > ${log.startedAt.toISOString()}::timestamptz`, sql`${importLog.rawPayload} ->> 'accountId' = ${accountId}`)) : [];
+  const accountIds = accountId ? [accountId] : log.kind === "csv.history" ? [...new Set(goingRows.map((r) => r.accountId))] : [];
+  const laterImports = accountIds.length > 0 ? await tx.select({ id: importLog.id }).from(importLog).where(and(otherImports(importLogId), sql`${importLog.startedAt} > ${log.startedAt.toISOString()}::timestamptz`, or(eq(importLog.kind, "csv.history"), sql`${importLog.rawPayload} ->> 'accountId' in ${accountIds}`))) : [];
   return {
     ...restore.counts,
     picksLost: restore.counts.picksLost + picksOnRemoved,
@@ -296,13 +298,13 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   };
 }
 
-/** Of these ledger rows, the ones that carry the household's own work. */
-async function countWorkedOn(tx: DbOrTx, ids: readonly string[]): Promise<number> {
+/** Of these ledger rows, the ones that carry the household's own work. The categories, notes and splits another app's history came with are not: only what changed after the import counts. */
+async function countWorkedOn(tx: DbOrTx, ids: readonly string[], sinceImport: boolean): Promise<number> {
   let n = 0;
   for (const batch of chunks(ids)) {
     const [row] = await tx.execute<{ n: number }>(sql`
       select count(*)::int as n from "transaction" t
-      where t.id in ${batch} and (t.category_locked or t.payee_locked or t.transfer_locked or t.notes is not null or exists (select 1 from split s where s.transaction_id = t.id))`);
+      where t.id in ${batch} and ${sinceImport ? sql`t.updated_at > t.created_at` : sql`true`} and (t.category_locked or t.payee_locked or t.transfer_locked or t.notes is not null or exists (select 1 from split s where s.transaction_id = t.id))`);
     n += row!.n;
   }
   return n;

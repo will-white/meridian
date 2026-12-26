@@ -127,6 +127,13 @@
       "when": 1798240439735,
       "tag": "0017_import_journal",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798249176145,
+      "tag": "0018_history_import",
+      "breakpoints": true
     }
   ]
 }

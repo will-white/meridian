@@ -168,7 +168,7 @@ export function namedImportAccount(rawPayload: unknown): string | null {
 }
 
 /** The imports of files: each is one log row and is undone by it (`undoImport`). */
-export const FILE_IMPORT_KINDS = ["csv", "csv.trades", "csv.positions", "ofx"] as const;
+export const FILE_IMPORT_KINDS = ["csv", "csv.trades", "csv.positions", "ofx", "csv.history"] as const;
 export type FileImportKind = (typeof FILE_IMPORT_KINDS)[number];
 
 export interface ImportHistoryRow {
