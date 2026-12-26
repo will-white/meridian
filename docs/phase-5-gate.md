@@ -106,6 +106,7 @@ pnpm install
 # the four households, about a quarter of an hour; run it alone
 GATE=full TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test \
   pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts
+# the study that combines three questions, about half an hour: the first command with src/combinedGate.test.ts
 pnpm --filter @meridian/retirement exec vitest run src/gate.test.ts src/reference.test.ts   # hand cases, R1 to R5
 ```
 

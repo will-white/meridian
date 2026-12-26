@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import { type SimOutput } from "@meridian/retirement/node";
 import { createStudyResolver, inputHash, retirementPatch, SAFE_SPENDING_KEY, type RetirementProfileDocInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, Gate, id, LONG, ROTH, simulate, WHOLE_GATE, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, Gate, id, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The Phase 5 gate (docs/phase-5-plan.md §5; docs/design/phase-5/optimizers.md §13): "optimizer
@@ -25,7 +25,9 @@ import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, d
  * each comparison kind through the whole chain. `GATE_OUT=file` writes the figures as JSON.
  */
 
-afterAll(() => closeGate());
+const WHOLE_GATE = process.env["GATE"] === "full";
+
+afterAll(() => closeGate(process.env["GATE_OUT"]));
 
 describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)("Phase 5 gate, G1 and G1m: a couple with a large IRA", () => {
   let gate: Gate;

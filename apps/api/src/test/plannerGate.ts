@@ -19,7 +19,6 @@ import { createTestApp, signInOwner, TEST_DATABASE_URL, type TestApp } from "./h
  */
 
 export const R = RETIREMENT_API_PREFIX;
-export const WHOLE_GATE = process.env["GATE"] === "full";
 /** The plan starts in January 2027. */
 export const NOW = new Date("2027-01-04T18:00:00Z");
 /** The last trading day before it: an investment account's later balance would not count yet. */
@@ -503,8 +502,8 @@ export async function checkReasons(gate: Gate, name: string, answer: Answer, nai
 export const ROTH: StudyQuestion = { kind: "roth_conversion", params: { objective: "after_tax_wealth" } };
 export const CLAIMING: StudyQuestion = { kind: "claiming", params: { objective: "success" } };
 
-/** At the end of a suite: its threads, and its figures when `GATE_OUT` names a file. */
-export async function closeGate(suffix = ""): Promise<void> {
+/** At the end of a suite: its threads, and its figures when a file is named. */
+export async function closeGate(out?: string): Promise<void> {
   await pool.close();
-  if (process.env["GATE_OUT"]) writeFileSync(process.env["GATE_OUT"] + suffix, JSON.stringify({ engineVersion: ENGINE_VERSION, ...figures }, null, 1));
+  if (out) writeFileSync(out, JSON.stringify({ engineVersion: ENGINE_VERSION, ...figures }, null, 1));
 }

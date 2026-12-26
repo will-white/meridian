@@ -158,6 +158,32 @@ Decisions:
 - *Three goals:* most left after tax (the default), most income over a lifetime, most futures funded.
 - *Claiming ages are whole years*, and a conversion rule is one rule for the whole window. A plan that changes its rule from year to year is not searched.
 
+The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 (11 of 11, 33 minutes on a shared 4-processor machine): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
+
+| Household | Choice | Gain | Funded, plan and choice | From ages, order, conversions | Seconds, 3 threads and none |
+| --- | --- | --- | --- | --- | --- |
+| G1 | 70 and 69; 50% of the room under the 24% bracket, below the second IRMAA tier, to 83 | $1,336,649 ± 10,485 | 10,000 and 10,000 | $4,749, none, $1,331,901 | 154, 254 |
+| G1m | 69 and 69; the room below the first IRMAA tier within the marketplace limit, to 78 | $1,055,034 ± 9,014 | 10,000 and 10,000 | $13,418, none, $1,041,616 | 173, 289 |
+| G2 | 69; fill the 10% bracket from pre-tax first; the room under the 24% bracket below the first IRMAA tier, to 68 | $147,890 ± 1,199 | 9,948 and 9,970 | $14,998, −$60,319, $193,211 | 80, 141 |
+| G3 | 68 and 62; fill the 10% bracket first; 50% of the room under the 12% bracket, to 66 | $222,879 ± 3,255 | 8,568 and 9,073 | $16,753, $3,792, $202,333 | 98, 193 |
+| G4 | 66; 75% of the room under the 10% bracket, to 67 | $53,051 ± 865 | 6,973 and 6,991 (chance) | $3,640, none, $49,410 | 51, 99 |
+
+G2's order costs money alone and earns it beside the conversions; its share averages the two, and the page shows all three figures.
+
+Against the choice of each single study on a third set of futures (seed 777), it is ahead of all fifteen by more than chance. The closest is the Roth study's:
+
+| Household | Combined, less the Roth study's choice |
+| --- | --- |
+| G1 | $12,743 ± 438 |
+| G1m | $14,535 ± 271 |
+| G2 | $42,842 ± 791 |
+| G3 | $36,046 ± 2,178 |
+| G4 | $4,605 ± 325 |
+
+G2 under seed 12345 gives the same choice. Asked again of G2's saved choice, the study says that nothing beats it.
+
+Limits: the search is not proved to find the best combination; it was compared with full lists on three households only. "Not fewer futures funded" is judged against your plan, not against the other choices: on G4 the combined choice leaves more money but funds 6,991 futures, the Roth study's choice alone 7,064. Look for "Most futures funded" when that matters more. It took 51 to 173 seconds on three threads against the 15-minute limit; without threads 99 to 289.
+
 ### 2. The deeper Roth search
 
 The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. With marketplace cover the first list also holds the room below the first IRMAA tier within the credit's limit. Six finalists instead of four.

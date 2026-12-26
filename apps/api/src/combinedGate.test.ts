@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import type { SimOutput } from "@meridian/retirement/node";
 import { candidateChange, chargesOff, createStudyResolver, type CandidateLabel, type CombinedPart, type RunSettingsInput, type SimInput, type StudyQuestion } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, Gate, type Household, LONG, ROTH, simulate, WHOLE_GATE, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, Gate, type Household, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The gate of the combined study (docs/improvements.md, "Combined retirement study") on the
@@ -22,6 +22,7 @@ import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, d
  * `GATE=full` runs every household, and is to be run alone; without it G4 alone runs, on threads only.
  */
 
+const WHOLE_GATE = process.env["GATE"] === "full";
 const COMBINED: StudyQuestion = { kind: "combined", params: { objective: "after_tax_wealth" } };
 const ORDER: StudyQuestion = { kind: "withdrawal_order", params: {} };
 /** Of neither the studies' seeds (1 and 12345) nor their fresh ones. */
@@ -29,7 +30,7 @@ const THIRD_SEED = 777;
 
 type Combined = Extract<CandidateLabel, { type: "combined" }>;
 
-afterAll(() => closeGate(".combined"));
+afterAll(() => closeGate(process.env["GATE_OUT"]));
 
 /** Item 4, on the fresh paths. */
 async function checkFindings(name: string, { result, input }: Answer): Promise<void> {
