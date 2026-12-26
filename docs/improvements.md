@@ -82,7 +82,7 @@ Leaving a page with unsaved edits asked already: a link, Back and Forward, closi
 
 ### 1. Checks on GitHub
 
-`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in ten parallel jobs, among them the retirement reference check, the deploy scripts (with the one test that needs root) and the built app in Chromium (it installs, and its profile keeps nothing of the ledger); and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate (`GATE=full`) weekly, by hand, and when that file changes.
+`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in ten parallel jobs, among them the retirement reference check, the deploy scripts (with the one test that needs root) and the built app in Chromium (it installs, and its profile keeps nothing of the ledger); and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate and that of the combined study (`GATE=full`) weekly, by hand, and when that file changes.
 
 Decisions:
 
@@ -319,6 +319,8 @@ The Roth study's answers that moved, on fresh futures of seed 1, and the two cho
 | G1 | 24% bracket, $1,323,624 | 32% bracket, else the same, $1,330,014 | $6,377 ± 551 |
 | G5 | nothing | 75% of the room under the 12% bracket, to 89: $1,253,405; 9,732 futures funded before, 9,727 after (chance) | $1,248,476 ± 11,795 |
 
+Not solved: a household whose best allowed rule passes the full count by luck, see "Final check".
+
 G1m, G3 and G4 keep their choices. Of the combined answers G1's moved as well ($1,336,649 before), and G5 gets one.
 
 *What it costs:* nothing where a finalist stands and leads. For G5 the Roth study took about twice as long.
@@ -330,3 +332,17 @@ Backups are copied through Docker (Operations lane, 2). `.env.example` says that
 ### 5. Rejected
 
 *The focus after renaming a payee whose row moves.* In Chromium, with 40 payees, a payee renamed so that it moved to the end or the start of the list kept the focus on its own "rename" button. It is lost only when the row sorts past the payees loaded so far, where no button is left to take it.
+
+## Final check
+
+2026-12-26, by an agent who wrote none of the fixes, on the merged code.
+
+**The review's 14 findings.** Thirteen are gone. Their own reproductions were run again, with 1,000 new random households for the import (doubled rows, undo in order, undo in random order): no failure. An import of 50,000 rows was cut off by a stop and then by a kill of the worker. It left nothing, went on by itself 78 s after the next start, and added each row once. One finding, PLAN-1, is closed for the couple it is about (G5) and in part for the second household it names:
+
+- *Still open: the Roth study of a single person born in 1982* who retires at 60 (IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000, salary $110,000, spending $50,000). It chooses the whole 12% bracket to 80, which passes the full count narrowly (2 futures won, 4 lost), fails on fresh futures (0 won, 10 lost), and so answers "not confirmed" without naming another rule. By plain runs, 75% of that bracket to 85 gains about $561,000 to $570,000 on three seeds and funds more futures on each (5 won and 0 lost, 7 and 3, 10 and 0). The combined study does answer, with a gain of $658,674. A repair changes how the winner is chosen, therefore possibly every stored answer and pinned gate, so it is not made here. One way: prefer, among choices close in money, the one that loses no future, or keep a reserve choice and a further set of fresh futures.
+
+**The end of a history.** Also seen, and a consequence of the rule in the import lane, 3: a purchase of the history's last day that the bank dates a day later, under another text, is added a second time without a notice. The README says to look at those days.
+
+**The stack.** Built and started once, with a new database: owner and viewer, trades, positions, the history of another app through the page, a bank CSV that took a joined row apart, a run of 10,000 paths in 1.8 s, a combined study in 82 s, a backup and its restore check. Then 43 pages, each as owner and viewer at 1280 and 390 px: no console error, no failed request, no sideways scroll.
+
+**Speed.** `PERF=1` ran eight times with nothing else going, 9 of 9 each time; the figures are in `docs/phase-6-gate.md`.

@@ -221,7 +221,7 @@ The planner draws lifetimes from IRS Table 2010CM (unisex) because SSA's period 
 | Guardrails (14) | the freeze test's withdrawal, the raise in the last 15 years, no freeze when prices fall | unverified details |
 | VPW (15) | 5.0% and 1.9% real growth, 10% cap | reproduces nine published table values; the source was not read |
 | Trinity study (16) | 95% and 98% | secondary; the paper was not read |
-| Processors when the container's CPU is limited (18) | `RETIREMENT_THREADS=auto` counts what Node reports, and since Phase 6 no more than the container's CPU limit, rounded up | run in containers with a limit on a cgroup v1 host; cgroup v2 by fixture files only. A typed number still wins |
+| Processors when the container's CPU is limited (18) | `RETIREMENT_THREADS=auto` counts what Node reports, and since Phase 6 no more than the container's CPU limit, rounded up | run in containers with a limit under cgroup v1, and under v2 by the recovery rehearsal on GitHub. A typed number still wins |
 
 One reading of a reference case is also open. R2's second person, born in 1961, claims at her full retirement age in January 2028, because seams C50 says "both at full retirement age" and she reaches it only then. Read so, R2 runs out of money in 2056. The other reading, already paid in 2027 after an earlier claim, does not. The engine and the separate calculator were compared on the first reading only. It changes the household being tested, not a rule.
 

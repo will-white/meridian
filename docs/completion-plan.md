@@ -13,6 +13,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 4 Retirement planner v1 | Done (2026-12-24). The gate suites pass on synthetic households (`docs/phase-4-gate.md`), after two independent reviews whose 13 findings are fixed (`docs/phase-4-plan.md`). The outside-calculator comparison and the Social Security figures are the owner's to check. |
 | 5 Retirement planner v2 | Done (2026-12-24). The gate passes on synthetic households (`docs/phase-5-gate.md`), after two independent reviews whose 9 findings are fixed (`docs/phase-5-plan.md` §7). The figures the gate document marks as not primary are the owner's to confirm. |
 | 6 Polish | Built, reviewed and fixed (2026-12-24): two independent reviews, whose 13 findings are fixed (`docs/phase-6-plan.md` §7). The gate suite passes on synthetic data. The gate is passed (`docs/phase-6-gate.md`): the simulation's speed, the last condition open, meets its budget on the build machine since the engine was made faster (`docs/phase-6-plan.md` §9). |
+| Improvements after the hand-over | Done (2026-12-26): syncs during a study, subscriptions told apart, warnings before unsaved edits are lost, checks on GitHub, recovery on a new server, complete undo, more bank CSV layouts, the history of another app, the combined retirement study and a deeper Roth search. Reviewed, fixed and checked again: `docs/improvements.md`. |
 
 ## Work, in order
 
@@ -24,7 +25,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 
 **W4. Phase 6, polish.** Built after the Phase 5 gate. The six reports with filters and CSV export, the cash-flow Sankey, OFX/QFX import, PWA install, scheduled monthly restore test, performance of the grid and the simulations.
 
-**W5. Whole-spec check.** Done (2026-12-24). Four reviews checked the ledger, plan and investments, the retirement planner, the running app as a new owner, and security; their 20 findings are fixed and a further check found each of them gone (`docs/phase-6-plan.md` §8). One question that check raised is open, see [Open](#open). It covered: every sentence of the spec against the code, the containers built and run with Docker Compose, every page opened in a browser, a final fix round, README and CLAUDE.md made true.
+**W5. Whole-spec check.** Done (2026-12-24). Four reviews checked the ledger, plan and investments, the retirement planner, the running app as a new owner, and security; their 20 findings are fixed and a further check found each of them gone (`docs/phase-6-plan.md` §8). The one question that check left open, a brokerage's past net worth, was fixed afterwards. It covered: every sentence of the spec against the code, the containers built and run with Docker Compose, every page opened in a browser, a final fix round, README and CLAUDE.md made true.
 
 ## What only the owner can do
 
@@ -34,7 +35,7 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 2. **Keep `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server,** and set an off-site copy of the backups (`BACKUP_COPY_CMD`). They are what a new server is set up from (README, "Moving to a new server, or starting again after a loss").
 3. **Trust the certificate and install the app** on each phone and computer (README, "Install the app"). Neither this nor the Tailscale certificate was tried on a real device.
 4. **Connect SimpleFIN** and check three months of real transactions for duplicates and transfer pairing (the Phase 1 gate).
-5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades. Read the preview before importing. Schwab's positions layout was built from a constructed sample.
+5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades, and the history of your current app. After the first sync that follows such a history, look at its last days: a purchase can be there twice (README, "Bank sync"). Read the preview before importing. Schwab's positions layout was built from a constructed sample.
 6. **For each brokerage, import the trade history with its deposits,** before or after connecting it. Then compare the account with its statement on a chosen date, on Investments > Reconcile (the Phase 3 gate).
 7. **Prices:** decide whether to use Tiingo (`PRICE_PROVIDER`, a free key). Without it, values come from statements, trades and prices you type.
 8. **Budget one full month** here beside the current app (the Phase 2 gate).
@@ -44,6 +45,8 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 
 ## Open
 
+- **The Roth study can end in "not confirmed" although a good rule exists** (`docs/improvements.md`, "Final check"). It recommends nothing harmful then, but names no alternative. Ask "What works best together?" as well.
+- **The weekly long gate** starts once the workflow file is on `main`.
 - What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan.
 
 ## Working rules for every builder

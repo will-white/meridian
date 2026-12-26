@@ -105,7 +105,7 @@ The likely reason, not proved separately: until the benefits begin, this person'
 
 ```bash
 pnpm install
-# the four households, about a quarter of an hour; run it alone
+# all households, G5 included; run it alone
 GATE=full TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test \
   pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts
 # the study that combines three questions, about half an hour: the first command with src/combinedGate.test.ts
@@ -192,7 +192,7 @@ Each has a default that is built; tell us if you want another.
 
 ## Known limits
 
-- A study compares a list of choices and those near the best of them. Each of the first six answers one question at a time; the seventh searches conversions, order and claiming ages together, with one conversion rule for the whole window, not one per year. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
+- A study compares a list of choices and those near the best of them. Each of the first six answers one question at a time; the seventh searches conversions, order and claiming ages together, with one conversion rule for the whole window, not one per year. The highest fill either search tries is the top of the 32% bracket. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
 - Claiming ages are whole years, plus the plan's own.
 - A fill that respects IRMAA uses this year's thresholds; those that will judge the income are published two years later.
 - `assess`, the innermost tax function, takes about 1.35 times its time without charges. The design allowed 1.25. A whole run takes at most about a quarter longer, so this was accepted.

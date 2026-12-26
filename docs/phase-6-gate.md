@@ -74,7 +74,16 @@ The last check before hand-over ran it four times more on the merged code, with 
 | 3 | 3.39 | 1,296 ms | 3.22 | 1,105 ms |
 | 4 | 3.34 | 1,482 ms | 3.24 | 1,182 ms |
 
-The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 28 did.
+After the improvements that followed the hand-over it ran eight times more (2026-12-26, nothing else going, load average 0.2 to 3.1, most of it the run before). 9 of 9 passed each time. The figures of the first four were hidden by the test runner; the others:
+
+| Run | Parametric, µs | Parametric, 3 threads | Bootstrap, µs | Bootstrap, 3 threads |
+| --- | --- | --- | --- | --- |
+| 5 | 3.23 | 1,201 ms | 2.94 | 1,101 ms |
+| 6 | 3.14 | 1,179 ms | 2.90 | 1,139 ms |
+| 7 | 3.14 | 1,185 ms | 2.88 | 1,121 ms |
+| 8 | 3.18 | 1,188 ms | 2.90 | 1,068 ms |
+
+The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 36 did.
 
 Before this work the same checks gave 4.05 to 6.63 µs and 2.07 to 2.96 s, and four of nine failed in the last run. What changed is in `docs/phase-6-plan.md`, "Condition 6".
 
@@ -105,6 +114,5 @@ Condition 5 needs a browser and is skipped without `PLAYWRIGHT=<folder of the pl
 
 - An undo now restores what was there, also securities, split lines and picked lots (`docs/improvements.md`, import lane). For an import made before that release it still does not: such imports did not keep these. A positions CSV imported before Phase 6 cannot be undone at all.
 - A bank that uses a transaction id again for the same amount and text within 5 days is read as correcting the date. The preview marks such a row "will be changed".
-- The restore check restores into a throwaway database on the same server. It proves that the file decrypts and restores, not that a new server can be built from it.
-- The CPU limit of a container was tried on cgroup version 1; version 2 is covered by test files only.
+- The restore check restores into a throwaway database on the same server. It proves that the file decrypts and restores, not that a new server can be built from it. The recovery rehearsal shows that with invented data (`docs/improvements.md`, operations lane); your own server's recovery is yours to try.
 - The tag filter does not apply to net worth.
