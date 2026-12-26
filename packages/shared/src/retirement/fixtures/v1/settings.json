@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "paths": 10000,
+  "seed": 1,
+  "stepsPerYear": 1,
+  "returnModel": {
+    "kind": "bootstrap",
+    "meanBlockYears": 10
+  },
+  "portfolio": {
+    "taxableRebalance": "full"
+  },
+  "strategy": {
+    "kind": "constant_dollar"
+  },
+  "withdrawalOrder": {
+    "kind": "default",
+    "cashReserveCents": "0"
+  },
+  "taxRuleSet": "current_law",
+  "tax": {
+    "chainedCpiWedgeBp": 0,
+    "realWageGrowthBp": 0,
+    "includePayrollTax": true,
+    "capLossCarryInCents": "0",
+    "taxDrag": {}
+  }
+}

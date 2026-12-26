@@ -1,0 +1,17 @@
+/* Accounts: the cash-flow column summarises each account's threshold and card payment; an inline editor row opens below it. */
+.acct-cf { min-width: 10rem; }
+.acct-editor td { background: color-mix(in srgb, var(--accent) 6%, transparent); border-bottom: 2px solid var(--line); }
+.acct-form { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: flex-start; padding: 0.25rem 0; }
+.acct-form label { min-width: 12rem; max-width: 18rem; }
+.acct-form-actions { align-self: flex-end; padding-bottom: 0.1rem; }
+@media (max-width: 800px) {
+  .acct-form label { max-width: none; flex: 1 1 100%; }
+}
+/* Phase 3: the investment block under an investment account's name. */
+.acct-inv { margin-top: 0.35rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.acct-inv .row { gap: 0.25rem 0.6rem; }
+.acct-inv .badge { margin-left: 0; }
+.acct-inv .tone-ok { color: var(--ok); }
+.acct-inv .tone-warn { color: var(--warn); }
+.acct-inv .tone-neutral { color: var(--muted); }
+.acct-inv-links a + a { margin-left: 0.25rem; }

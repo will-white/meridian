@@ -1,7 +1,9 @@
 # LAN-only reverse proxy with an internally issued certificate.
 # Set SITE_ADDRESS in .env (e.g. meridian.local or the Tailscale MagicDNS name).
+# Trust Caddy's local CA on your devices (docker compose exec proxy cat /data/caddy/pki/authorities/local/root.crt).
 {$SITE_ADDRESS} {
 	tls internal
-	encode gzip
+	encode gzip zstd
+	# The app sets the security headers itself (apps/api/src/app.ts); set here too, each would be sent twice.
 	reverse_proxy web:3000
 }

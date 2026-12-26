@@ -1,0 +1,425 @@
+{
+  "schema": "meridian.retirement.input",
+  "schemaVersion": 1,
+  "meta": {
+    "createdAt": "2026-10-14T12:00:00.000Z",
+    "today": "2026-10-14",
+    "asOf": "2026-10-13",
+    "profileRevision": 1,
+    "baselineHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "scenarioId": "b0000000-0000-4000-8000-000000000001",
+    "scenarioRevision": 1,
+    "scenarioName": "Base plan",
+    "provenance": {
+      "accounts.a0000000-0000-4000-8000-000000000003.basis": "live",
+      "accounts.a0000000-0000-4000-8000-000000000001.allocation": "default",
+      "spending.base": "live"
+    },
+    "warnings": [
+      {
+        "code": "basis_unknown",
+        "severity": "warning",
+        "path": "accounts.a0000000-0000-4000-8000-000000000003.basisCents",
+        "message": "Basis unknown for 1,200.00",
+        "accountId": "a0000000-0000-4000-8000-000000000003"
+      },
+      {
+        "code": "allocation_assumed",
+        "severity": "warning",
+        "path": "accounts.a0000000-0000-4000-8000-000000000001.allocation",
+        "message": "Household targets used",
+        "accountId": "a0000000-0000-4000-8000-000000000001"
+      }
+    ]
+  },
+  "data": {
+    "version": "2026.11.1"
+  },
+  "plan": {
+    "startYear": 2026,
+    "startMonth": "2026-10",
+    "firstYearMonths": 3,
+    "endYear": 2072,
+    "stepsPerYear": 1,
+    "currency": "USD"
+  },
+  "household": {
+    "filingStatus": "married_joint",
+    "state": "CO",
+    "people": [
+      {
+        "id": "p1",
+        "name": "Alex",
+        "birthYear": 1975,
+        "birthMonth": 6,
+        "retirementMonth": "2035-06",
+        "longevity": {
+          "mode": "fixed",
+          "age": 95
+        }
+      },
+      {
+        "id": "p2",
+        "name": "Sam",
+        "birthYear": 1977,
+        "birthMonth": 9,
+        "retirementMonth": "2039-09",
+        "longevity": {
+          "mode": "fixed",
+          "age": 95
+        }
+      }
+    ]
+  },
+  "accounts": [
+    {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "name": "Acme 401(k)",
+      "type": "401k",
+      "bucket": "pre_tax",
+      "owner": "p1",
+      "balanceCents": "15000000",
+      "allocation": {
+        "us_stock": 5000,
+        "intl_stock": 2500,
+        "bonds": 2000,
+        "cash": 500,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "household_target",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000002",
+      "name": "HealthEquity HSA",
+      "type": "hsa",
+      "bucket": "hsa",
+      "owner": "p1",
+      "balanceCents": "125000",
+      "allocation": {
+        "us_stock": 5000,
+        "intl_stock": 2500,
+        "bonds": 2000,
+        "cash": 500,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "household_target",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000003",
+      "name": "Old Brokerage",
+      "type": "brokerage",
+      "bucket": "taxable",
+      "owner": "joint",
+      "balanceCents": "432500",
+      "basisCents": "200000",
+      "basisCoverage": "partial",
+      "allocation": {
+        "us_stock": 10000,
+        "intl_stock": 0,
+        "bonds": 0,
+        "cash": 0,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "holdings",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000004",
+      "name": "Savings",
+      "type": "savings",
+      "bucket": "cash",
+      "owner": "joint",
+      "balanceCents": "2000000",
+      "allocation": {
+        "us_stock": 0,
+        "intl_stock": 0,
+        "bonds": 0,
+        "cash": 10000,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "cash",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000007",
+      "name": "Brokerage",
+      "type": "brokerage",
+      "bucket": "taxable",
+      "owner": "joint",
+      "balanceCents": "2705200",
+      "basisCents": "2378200",
+      "basisCoverage": "full",
+      "allocation": {
+        "us_stock": 6839,
+        "intl_stock": 2632,
+        "bonds": 0,
+        "cash": 529,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "holdings",
+      "expenseRatioPpm": 270,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000008",
+      "name": "Roth IRA",
+      "type": "roth",
+      "bucket": "roth",
+      "owner": "p2",
+      "balanceCents": "1820000",
+      "allocation": {
+        "us_stock": 4680,
+        "intl_stock": 831,
+        "bonds": 4341,
+        "cash": 148,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "holdings",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000009",
+      "name": "Checking",
+      "type": "checking",
+      "bucket": "cash",
+      "owner": "joint",
+      "balanceCents": "500000",
+      "allocation": {
+        "us_stock": 0,
+        "intl_stock": 0,
+        "bonds": 0,
+        "cash": 10000,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "cash",
+      "expenseRatioPpm": 0,
+      "synthetic": false
+    },
+    {
+      "id": "synthetic:roth:p1",
+      "name": "Roth (for conversions)",
+      "bucket": "roth",
+      "owner": "p1",
+      "balanceCents": "0",
+      "allocation": {
+        "us_stock": 5000,
+        "intl_stock": 2500,
+        "bonds": 2000,
+        "cash": 500,
+        "real_estate": 0,
+        "other": 0
+      },
+      "allocationSource": "pretax_mix",
+      "expenseRatioPpm": 0,
+      "synthetic": true
+    }
+  ],
+  "incomes": [
+    {
+      "id": "pen1",
+      "kind": "pension",
+      "personId": "p2",
+      "name": "Sam's pension",
+      "annualCents": "1200000",
+      "dollars": "nominal",
+      "startMonth": "2039-09",
+      "realGrowthBp": 0,
+      "cola": {
+        "mode": "none"
+      },
+      "survivorBp": 5000,
+      "taxableBp": 10000,
+      "earned": false
+    },
+    {
+      "id": "salary_p1",
+      "kind": "salary",
+      "personId": "p1",
+      "name": "Salary",
+      "annualCents": "12000000",
+      "startMonth": "2026-10",
+      "endMonth": "2035-06",
+      "realGrowthBp": 100,
+      "dollars": "today",
+      "cola": {
+        "mode": "cpi"
+      },
+      "survivorBp": 0,
+      "taxableBp": 10000,
+      "earned": true
+    },
+    {
+      "id": "salary_p2",
+      "kind": "salary",
+      "personId": "p2",
+      "name": "Salary",
+      "annualCents": "6000000",
+      "startMonth": "2026-10",
+      "endMonth": "2039-09",
+      "realGrowthBp": 0,
+      "dollars": "today",
+      "cola": {
+        "mode": "cpi"
+      },
+      "survivorBp": 0,
+      "taxableBp": 10000,
+      "earned": true
+    }
+  ],
+  "socialSecurity": {
+    "people": [
+      {
+        "personId": "p1",
+        "mode": "estimate",
+        "monthlyAtFraCents": "280000",
+        "asOfYear": 2026,
+        "claimMonth": "2042-06",
+        "claimAgeMonths": 804
+      },
+      {
+        "personId": "p2",
+        "mode": "estimate",
+        "monthlyAtFraCents": "190000",
+        "asOfYear": 2026,
+        "claimMonth": "2044-09",
+        "claimAgeMonths": 804
+      }
+    ],
+    "spousal": true,
+    "survivor": true
+  },
+  "spending": {
+    "baseAnnualCents": "4000000",
+    "essentialAnnualCents": "2400000",
+    "startMonth": "2035-06",
+    "survivorBp": 10000,
+    "phases": [
+      {
+        "fromYear": 2035,
+        "multiplierBp": 10000
+      },
+      {
+        "fromYear": 2050,
+        "multiplierBp": 10000
+      },
+      {
+        "fromYear": 2060,
+        "multiplierBp": 10000
+      }
+    ],
+    "goals": [
+      {
+        "id": "roof",
+        "name": "Roof",
+        "year": 2031,
+        "amountCents": "1800000",
+        "dollars": "today"
+      }
+    ],
+    "healthcare": [
+      {
+        "personId": "p1",
+        "preMedicareAnnualCents": "0",
+        "preMedicareFrom": "2035-06",
+        "medicareFrom": "2040-06",
+        "medicareAnnualCents": "0",
+        "realGrowthBp": 0,
+        "inBase": true
+      },
+      {
+        "personId": "p2",
+        "preMedicareAnnualCents": "0",
+        "preMedicareFrom": "2039-09",
+        "medicareFrom": "2042-09",
+        "medicareAnnualCents": "0",
+        "realGrowthBp": 0,
+        "inBase": true
+      }
+    ],
+    "longTermCare": []
+  },
+  "contributions": [
+    {
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "employeeAnnualCents": "1200000",
+      "employerAnnualCents": "600000",
+      "scaleWith": "p1",
+      "salaryBasisCents": "12000000",
+      "endMonth": "2035-06"
+    },
+    {
+      "accountId": "a0000000-0000-4000-8000-000000000002",
+      "employeeAnnualCents": "360000",
+      "employerAnnualCents": "0",
+      "scaleWith": "p1",
+      "salaryBasisCents": "12000000",
+      "endMonth": "2035-06"
+    },
+    {
+      "accountId": "a0000000-0000-4000-8000-000000000007",
+      "employeeAnnualCents": "500000",
+      "employerAnnualCents": "0",
+      "scaleWith": "household",
+      "salaryBasisCents": "18000000",
+      "endMonth": "2039-09"
+    },
+    {
+      "accountId": "a0000000-0000-4000-8000-000000000008",
+      "employeeAnnualCents": "300000",
+      "employerAnnualCents": "0",
+      "scaleWith": "p2",
+      "salaryBasisCents": "6000000",
+      "endMonth": "2039-09"
+    }
+  ],
+  "rothConversions": [
+    {
+      "year": 2036,
+      "personId": "p1",
+      "amountCents": "3000000",
+      "dollars": "today"
+    }
+  ],
+  "settings": {
+    "schemaVersion": 1,
+    "paths": 10000,
+    "seed": 1,
+    "stepsPerYear": 1,
+    "returnModel": {
+      "kind": "bootstrap",
+      "meanBlockYears": 10
+    },
+    "portfolio": {
+      "taxableRebalance": "full"
+    },
+    "strategy": {
+      "kind": "constant_dollar"
+    },
+    "withdrawalOrder": {
+      "kind": "default",
+      "cashReserveCents": "0"
+    },
+    "taxRuleSet": "current_law",
+    "tax": {
+      "chainedCpiWedgeBp": 0,
+      "realWageGrowthBp": 0,
+      "includePayrollTax": true,
+      "capLossCarryInCents": "0",
+      "taxDrag": {}
+    }
+  }
+}

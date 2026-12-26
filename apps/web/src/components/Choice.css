@@ -1,0 +1,8 @@
+/* A drop-down of checkboxes. On a phone it opens in the page, not over it. */
+.report-choice { position: relative; }
+.report-choice > summary { cursor: pointer; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-choice > fieldset { position: absolute; z-index: 5; top: calc(100% + 0.25rem); left: 0; margin: 0; min-width: 14rem; max-width: min(22rem, calc(100vw - 2rem)); max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 0.4rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.75rem; }
+@media (max-width: 800px) {
+  .report-choice > fieldset { position: static; max-width: 100%; }
+  .report-choice[open] { flex: 1 1 100%; }
+}
