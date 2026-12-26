@@ -251,7 +251,7 @@ function BankPreview({ bank, card, choices, setsBalance, patch }: { bank: NonNul
   const rows = showAll ? bank.rows : bank.rows.slice(0, 25);
   return (
     <>
-      <Suspects count={bank.suspectCount} of={bank.suspects} why="under another bank id or another day" checked={choices.importSuspects} onChange={(importSuspects) => patch({ importSuspects })} />
+      <Suspects count={bank.suspectCount} of={bank.suspects} why="under another bank id, another text or another day" checked={choices.importSuspects} onChange={(importSuspects) => patch({ importSuspects })} />
       {bank.changedCount > 0 && (
         <p className="imp-bar imp-bar-warn">
           {bank.changedCount} transaction{bank.changedCount === 1 ? "" : "s"} already in the ledger {bank.changedCount === 1 ? "has" : "have"} another day, amount or text in this file and will be changed to it. Undoing the import puts {bank.changedCount === 1 ? "it" : "them"} back.

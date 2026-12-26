@@ -22,7 +22,8 @@ describe("ledger corrections wording (audit a5-ingest-transfers)", () => {
     const closedFeed = { ...feed, id: "g", closed: true } as AccountView;
     expect(linkableFeedAccounts(manual, [manual, feed, closedFeed]).map((a) => a.id)).toEqual(["f"]);
     expect(linkableFeedAccounts(feed, [manual, feed])).toEqual([]);
-    expect(linkResultText({ merged: 2, moved: 1, dropped: 0, transfersPaired: 0 })).toBe("Linked: 2 transactions were already here, 1 was moved in.");
+    expect(linkResultText({ merged: 2, moved: 1, dropped: 0, unsure: 0, transfersPaired: 0 })).toBe("Linked: 2 transactions were already here, 1 was moved in.");
+    expect(linkResultText({ merged: 2, moved: 1, dropped: 0, unsure: 1, transfersPaired: 0 })).toBe("Linked: 2 transactions were already here, 1 was moved in. 1 transaction may be there twice: the Transactions page asks about it.");
   });
 
   it("a5-ingest-transfers-02 (second round): an account the Bridge no longer lists can take over a feed account of its own connection", () => {

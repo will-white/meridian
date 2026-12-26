@@ -354,7 +354,7 @@ export const AccountView = z.object({
 export type AccountView = z.infer<typeof AccountView>;
 /** Audit a5-ingest-transfers-02: this account (without a connection, or one the Bridge no longer lists) takes over a feed account (`POST /api/accounts/:id/link-feed`). */
 export const LinkFeedAccountBody = z.object({ feedAccountId: z.string().uuid() });
-export const LinkFeedAccountResult = z.object({ merged: z.number().int(), moved: z.number().int(), dropped: z.number().int(), transfersPaired: z.number().int() });
+export const LinkFeedAccountResult = z.object({ merged: z.number().int(), moved: z.number().int(), dropped: z.number().int(), /** Rows that may be there twice now, under two texts (`PurchaseQuestionView`). */ unsure: z.number().int(), transfersPaired: z.number().int() });
 export type LinkFeedAccountResult = z.infer<typeof LinkFeedAccountResult>;
 /** An account's name: trimmed, then 1 to 100 characters (audit a6-text-rules-accounts-20: "   " is no name). */
 const AccountName = z.string().trim().min(1, "An account needs a name").max(100);
@@ -638,6 +638,25 @@ export const MappedRowView = z.object({
   externalId: z.string(),
   duplicate: z.boolean(),
 });
+/**
+ * Two rows that may be one purchase: `history` from another budgeting app's history, `bank` from the
+ * feed, for the same amount within days, under two texts (docs/improvements.md, "The end of a
+ * history"). Both count until the household answers.
+ */
+const QuestionedRow = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string(), payeeName: z.string().nullable(), categoryName: z.string().nullable(), pending: z.boolean() });
+export const PurchaseQuestionView = z.object({
+  accountId: z.string().uuid(),
+  accountName: z.string(),
+  history: QuestionedRow,
+  bank: QuestionedRow,
+  /** The bank's row has the amount of one part of the history's split row. */
+  part: z.boolean(),
+  /** Both are legs of transfers whose other legs are asked about too: one answer is for both accounts. */
+  withOtherHalf: z.boolean(),
+});
+export type PurchaseQuestionView = z.infer<typeof PurchaseQuestionView>;
+/** `same`: keep one row, the bank's, with what the history says about it. Otherwise both stay for good. */
+export const AnswerPurchaseQuestionBody = z.object({ historyId: z.string().uuid(), bankId: z.string().uuid(), same: z.boolean() });
 /** The ledger row a file's row is compared with. */
 export const LedgerRowRef = z.object({ id: z.string().uuid(), date: IsoDateString, amountCents: CentsString, description: z.string() });
 /** A row whose purchase the ledger probably has (another day, another bank id): not imported unless asked. */
@@ -1291,7 +1310,7 @@ export const DashboardView = z.object({
       })
       .nullable(),
   }),
-  review: z.object({ uncategorized: z.number().int(), suggestedRecurring: z.number().int(), alerts: z.number().int() }),
+  review: z.object({ uncategorized: z.number().int(), suggestedRecurring: z.number().int(), alerts: z.number().int(), /** Rows that may be one purchase, waiting for an answer. */ samePurchase: z.number().int() }),
   sync: z.object({
     lastSyncAt: z.string().nullable(),
     /** Connections that need a person; `syncPaused`: scheduled syncs stopped after a 403 or 402 (audit b7-plan-ui-12). */

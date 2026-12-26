@@ -6,6 +6,7 @@ export * from "./payee.js";
 export * from "./rules.js";
 export * from "./transfers.js";
 export * from "./pending.js";
+export * from "./alignPurchases.js";
 export * from "./simplefin.js";
 export * from "./csv.js";
 export * from "./bankLayouts.js";

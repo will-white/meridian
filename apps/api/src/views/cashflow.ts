@@ -150,7 +150,7 @@ export function toDashboardView(d: DashboardResult): DashboardView {
         otherCents: cents(d.netWorth.breakdown.otherCents),
       },
     },
-    review: { uncategorized: d.review.uncategorized, suggestedRecurring: d.review.suggestedRecurring, alerts: d.review.alerts },
+    review: { uncategorized: d.review.uncategorized, suggestedRecurring: d.review.suggestedRecurring, alerts: d.review.alerts, samePurchase: d.review.samePurchase },
     sync: {
       lastSyncAt: d.sync.lastSyncAt === null ? null : d.sync.lastSyncAt.toISOString(),
       attention: d.sync.attention.map((c) => ({ connectionId: c.connectionId, name: c.name, status: c.status, syncPaused: c.syncPaused })),

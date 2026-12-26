@@ -53,7 +53,8 @@ export function linkConfirmText(target: Pick<AccountView, "name" | "connectionId
 export function linkResultText(r: LinkFeedAccountResult): string {
   const parts = [`${plural(r.merged, "transaction was", "transactions were")} already here`, `${plural(r.moved, "was", "were")} moved in`];
   if (r.dropped > 0) parts.push(`${r.dropped} had the same id`);
-  return `Linked: ${parts.join(", ")}.`;
+  const unsure = r.unsure > 0 ? ` ${plural(r.unsure, "transaction", "transactions")} may be there twice: the Transactions page asks about ${r.unsure === 1 ? "it" : "them"}.` : "";
+  return `Linked: ${parts.join(", ")}.${unsure}`;
 }
 
 /** How an import other than a bank CSV is named in the history. */

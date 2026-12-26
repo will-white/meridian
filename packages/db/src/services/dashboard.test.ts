@@ -62,7 +62,7 @@ const ZERO_BREAKDOWN = { investmentsCents: 0n, investmentsAsOf: null, cashCents:
     });
     expect(d.investments).toBeNull();
 
-    expect(d.review).toEqual({ uncategorized: 1, suggestedRecurring: 2, alerts: 1 });
+    expect(d.review).toEqual({ uncategorized: 1, suggestedRecurring: 2, alerts: 1, samePurchase: 0 });
     expect(d.sync).toEqual({ lastSyncAt: null, attention: [] });
     expect(d.retirement).toBeNull();
 
@@ -209,7 +209,7 @@ const ZERO_BREAKDOWN = { investmentsCents: 0n, investmentsAsOf: null, cashCents:
       { type: "simplefin", name: "Bank C", status: "disabled" },
     ]);
     const d = await getDashboard(t.db, { today });
-    expect(d.review).toEqual({ uncategorized: 0, suggestedRecurring: 1, alerts: 0 });
+    expect(d.review).toEqual({ uncategorized: 0, suggestedRecurring: 1, alerts: 0, samePurchase: 0 });
     expect(d.plan.uncategorized).toEqual({ count: 0, cents: 0n });
     // Shopping Oct actual 4500 with planned 0: committed spending 85000 + 4500, pace 170852 / 19.
     expect(d.plan).toMatchObject({ leftToSpendCents: 170852n, toAssignCents: 175452n, pace: { daysLeft: 19, perDayCents: 8992n, overCents: 0n } });

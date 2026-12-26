@@ -450,7 +450,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Phase 2 gate: October 2026 budgeted end to 
     const dash = await get<DashboardView>(`/api/dashboard?today=${today}`);
     expect(dash.plan.month).toBe("2026-11");
     expect(dash.plan.planned).toEqual({ income: "521234", bills: "191000", savings: "50000", spending: "0" });
-    expect(dash.review).toEqual({ uncategorized: 0, suggestedRecurring: 0, alerts: 0 });
+    expect(dash.review).toEqual({ uncategorized: 0, suggestedRecurring: 0, alerts: 0, samePurchase: 0 });
     // Outflows due in the next 14 days, soonest first; income never appears here.
     expect(dash.billsDue.map((b) => [b.name, b.dueDate, b.amountCents, b.overdue])).toEqual([
       ["Rent Payment Oakwood Apts", "2026-11-01", "-180000", false],

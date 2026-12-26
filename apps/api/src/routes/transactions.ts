@@ -3,10 +3,12 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import {
   alwaysRuleCheck,
+  answerPurchaseQuestion,
   createManualTransaction,
   deleteTransaction,
   enqueueJob,
   getTransaction,
+  listPurchaseQuestions,
   listTags,
   listTransactions,
   pairTransactionsByHand,
@@ -18,9 +20,11 @@ import {
 import {
   AlwaysRuleCheck,
   AlwaysRuleQuery,
+  AnswerPurchaseQuestionBody,
   CreateManualTransactionBody,
   OkResponse,
   PairTransactionBody,
+  PurchaseQuestionView,
   SetTransactionSplitsBody,
   TagView,
   TransactionList,
@@ -70,6 +74,16 @@ export async function transactionRoutes(app: FastifyInstance): Promise<void> {
     const check = await alwaysRuleCheck(app.db, request.params.id, request.query.categoryId);
     if (!check) throw notFound("Transaction not found");
     return check;
+  });
+
+  /** Rows at the end of another app's history that the bank may have sent again under its own text (docs/improvements.md, "The end of a history"). */
+  r.get("/transactions/same-purchase", { schema: { response: { 200: z.array(PurchaseQuestionView) } } }, async () => listPurchaseQuestions(app.db));
+
+  /** "Same purchase" or "two purchases", for good. 404 `not_asked` when the question is no longer open. */
+  r.post("/transactions/same-purchase", { schema: { body: AnswerPurchaseQuestionBody, response: { 200: OkResponse } } }, async (request) => {
+    await answerPurchaseQuestion(app.db, request.body, auditContext(request), { today: await serverToday(app), now: app.now() });
+    await enqueueJob(app.db, "recurring.detect", { reason: "ledger" }, { dedupe: true });
+    return { ok: true as const };
   });
 
   r.get("/transactions/:id", { schema: { params: UuidParams, response: { 200: TransactionView } } }, async (request) => {

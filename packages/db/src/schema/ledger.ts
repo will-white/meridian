@@ -204,3 +204,21 @@ export const transferDismissal = pgTable(
   },
   (t) => [primaryKey({ columns: [t.firstId, t.secondId] }), index("transfer_dismissal_second_idx").on(t.secondId)],
 );
+
+/**
+ * Two rows of one account that may be the same purchase (docs/improvements.md, "The end of a
+ * history"): `history_id` came with another app's history, `bank_id` with the bank feed, for the
+ * same amount within days, under texts that share nothing. Both stay in the ledger until the
+ * household answers: "same purchase" folds the first into the second, and this row goes with it;
+ * "two purchases" sets `two_at`, and the two are never asked about again.
+ */
+export const purchaseQuestion = pgTable(
+  "purchase_question",
+  {
+    historyId: uuid("history_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
+    bankId: uuid("bank_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
+    askedAt: timestamp("asked_at", { withTimezone: true }).notNull().defaultNow(),
+    twoAt: timestamp("two_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.historyId, t.bankId] }), index("purchase_question_bank_idx").on(t.bankId)],
+);

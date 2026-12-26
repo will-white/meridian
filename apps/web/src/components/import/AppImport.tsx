@@ -254,7 +254,7 @@ function AppImportEditor({ accounts }: { accounts: readonly AccountView[] }) {
                 <li key={l}>{l}</li>
               ))}
             </ul>
-            <Suspects count={p.counts.suspects} of={p.suspects} why="with the same amount near the same day but another text" checked={options.importSuspects} onChange={(importSuspects) => change(setOptions)({ ...options, importSuspects })} />
+            <Suspects count={p.counts.suspects} of={p.suspects} why="with the same amount near the same day but another text or day" checked={options.importSuspects} onChange={(importSuspects) => change(setOptions)({ ...options, importSuspects })} />
             <div className="imp-plan" role="note">
               <strong>Your plan</strong>
               {planLines(p.plan).map((l) => (

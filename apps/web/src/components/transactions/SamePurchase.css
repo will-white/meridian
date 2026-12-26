@@ -1,0 +1,8 @@
+/* Possible double purchases at the end of an imported history. */
+.same-purchase { margin-bottom: 1rem; }
+.same-purchase h2 { margin-top: 0; font-size: 1.05rem; }
+.same-purchase ul { list-style: none; margin: 0; padding: 0; }
+.same-purchase li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.6rem 0; border-top: 1px solid var(--line); }
+.same-purchase-rows { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.same-purchase-rows p { margin: 0.1rem 0; }
+.same-purchase-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }

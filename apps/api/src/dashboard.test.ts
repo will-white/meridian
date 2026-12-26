@@ -81,7 +81,7 @@ describe.skipIf(!TEST_DATABASE_URL)("GET /api/dashboard", () => {
       breakdown: { investmentsCents: "0", investmentsAsOf: null, cashCents: "620000", debtCents: "-45000", otherCents: "0" },
     });
 
-    expect(view.review).toEqual({ uncategorized: 1, suggestedRecurring: 2, alerts: 1 });
+    expect(view.review).toEqual({ uncategorized: 1, suggestedRecurring: 2, alerts: 1, samePurchase: 0 });
     expect(view.sync).toEqual({ lastSyncAt: null, attention: [] });
     expect(view.retirement).toBeNull();
     expect(view.investments).toBeNull();
@@ -148,7 +148,7 @@ describe.skipIf(!TEST_DATABASE_URL)("GET /api/dashboard", () => {
     expect(confirmed.statusCode).toBe(200);
 
     const { view } = await getDashboard();
-    expect(view.review).toEqual({ uncategorized: 0, suggestedRecurring: 1, alerts: 0 });
+    expect(view.review).toEqual({ uncategorized: 0, suggestedRecurring: 1, alerts: 0, samePurchase: 0 });
     expect(view.plan.uncategorized).toEqual({ count: 0, cents: "0" });
     // Shopping Oct actual 4500 against planned 0: committed spending 85000 + 4500, pace 170852 / 19 = 8992 rem 4.
     expect(view.plan).toMatchObject({

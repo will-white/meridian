@@ -23,6 +23,7 @@ import {
 import type { DbOrTx } from "../index.js";
 import { account, balanceSnapshot, category, connection, recurring } from "../schema/index.js";
 import { countOpenAlerts } from "./alerts.js";
+import { countPurchaseQuestions } from "./purchaseQuestions.js";
 import { PlanError } from "./audit.js";
 import { projectForHousehold } from "./cashflow.js";
 import { dashboardInvestments, type DashboardInvestmentsBlock } from "./investmentViews.js";
@@ -112,7 +113,7 @@ export interface DashboardResult {
   cashFlow: DashboardCashFlowBlock;
   billsDue: BillDue[];
   netWorth: NetWorthBlock;
-  review: { uncategorized: number; suggestedRecurring: number; alerts: number };
+  review: { uncategorized: number; suggestedRecurring: number; alerts: number; samePurchase: number };
   /** `attention`: connections in auth_required or error, or with scheduled syncs paused (`syncPaused`). */
   sync: { lastSyncAt: Date | null; attention: Array<{ connectionId: string; name: string; status: ConnectionStatus; syncPaused: boolean }> };
   /** Phase 4 (inputs-and-data §4.9): the default scenario's newest finished run; null until a profile exists. */
@@ -342,6 +343,7 @@ export async function getDashboard(db: DbOrTx, q: DashboardQuery): Promise<Dashb
     uncategorized: await countUncategorized(db),
     suggestedRecurring: await countSuggestedRecurring(db),
     alerts: await countOpenAlerts(db),
+    samePurchase: await countPurchaseQuestions(db),
   };
   const sync = await syncStatus(db);
   const investments = await dashboardInvestments(db, { today, now: q.now ?? new Date(), priceProvider: q.priceProvider ?? null });

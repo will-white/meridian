@@ -412,7 +412,7 @@ describe("a8-ledger-ui-14: the register's search is bounded like the API's", () 
     const value = /<input[^>]*aria-label="Search transactions"[^>]*value="(x*)"/.exec(html)?.[1] ?? /<input[^>]*value="(x*)"[^>]*aria-label="Search transactions"/.exec(html)?.[1];
     expect(value).toHaveLength(200);
     // The register's request carries that search, so it is not refused.
-    expect(qc.getQueryCache().findAll({ queryKey: ["transactions"] }).map((q) => (q.queryKey[1] as { q: string }).q.length)).toContain(200);
+    expect(qc.getQueryCache().findAll({ queryKey: ["transactions"] }).map((q) => (q.queryKey[1] as { q?: string }).q?.length)).toContain(200);
   });
 });
 

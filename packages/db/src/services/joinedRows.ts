@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
-import { addDays, isJoinedRow, matchPendingToPosted, type IsoDate } from "@meridian/shared";
+import { addDays, isJoinedRow, matchPendingToPosted, type IsoDate, type MatchPendingOptions } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import { importLog, split, transaction, transactionAlias, transactionTag } from "../schema/index.js";
 import { chunks, journaled } from "./importJournal.js";
@@ -45,8 +45,11 @@ export const lineOf = (id: string): { rowId: string; index: number } => {
  * the history covers by the amount alone. One part is enough for a row that was joined only
  * because its rows looked alike (purchases of one day may post on different days); a split the
  * other app marks as one, or made by hand, needs all of its parts.
+ *
+ * With `probable` the amount alone is enough on any day it calls near (the distance between a
+ * history's row, by its id, and an item): parts that are only probably the items.
  */
-export async function findParts(tx: DbOrTx, accountId: string, items: readonly Item[], exclude: ReadonlySet<string>): Promise<Map<string, Part>> {
+export async function findParts(tx: DbOrTx, accountId: string, items: readonly Item[], exclude: ReadonlySet<string>, probable?: (rowId: string, item: Item) => number): Promise<Map<string, Part>> {
   const out = new Map<string, Part>();
   if (items.length === 0) return out;
   const days = items.flatMap((i) => (i.postedDate ? [i.date, i.postedDate] : [i.date])).sort();
@@ -78,7 +81,10 @@ export async function findParts(tx: DbOrTx, accountId: string, items: readonly I
     if (candidates.length === 0) continue;
     const rowOfLine = new Map(candidates.map((c) => [c.id, byId.get(lineOf(c.id).rowId)!]));
     const taken = new Map<string, string>();
-    for (const options of [{ changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays, near: purchaseDates }, inOwnWords(ends, rowOfLine)]) {
+    const passes: Array<MatchPendingOptions<Candidate, Item>> = probable
+      ? [{ changedAmounts: false, anyText: true, maxDays: DUPLICATE_MAX_DAYS, dayDistance: (line, item) => probable(lineOf(line.id).rowId, item) }]
+      : [{ changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays, near: purchaseDates }, inOwnWords(ends, rowOfLine)];
+    for (const options of passes) {
       const used = new Set(taken.values());
       const found = matchPendingToPosted(
         candidates.filter((c) => !used.has(c.id)),

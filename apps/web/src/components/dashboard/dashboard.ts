@@ -77,6 +77,8 @@ export function reviewLinks(review: ReviewView): ReviewLink[] {
     { to: "/transactions?uncategorized=true&planScope=true", label: "uncategorized transactions", count: review.uncategorized },
     { to: "/recurring?status=suggested", label: "suggested recurring items", count: review.suggestedRecurring },
     { to: "/alerts", label: "open alerts", count: review.alerts },
+    // Only at the end of an imported history, so it is no line of an ordinary day.
+    ...(review.samePurchase > 0 ? [{ to: "/transactions", label: "possible double purchases", count: review.samePurchase }] : []),
   ];
 }
 

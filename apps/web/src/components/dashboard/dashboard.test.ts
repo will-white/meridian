@@ -60,7 +60,8 @@ describe("bills and review", () => {
   });
 
   it("links each review count to its page", () => {
-    expect(reviewLinks({ uncategorized: 1, suggestedRecurring: 2, alerts: 0 }).map((l) => [l.to, l.count])).toEqual([
+    expect(reviewLinks({ uncategorized: 0, suggestedRecurring: 0, alerts: 0, samePurchase: 3 }).at(-1)).toEqual({ to: "/transactions", label: "possible double purchases", count: 3 });
+    expect(reviewLinks({ uncategorized: 1, suggestedRecurring: 2, alerts: 0, samePurchase: 0 }).map((l) => [l.to, l.count])).toEqual([
       ["/transactions?uncategorized=true&planScope=true", 1],
       ["/recurring?status=suggested", 2],
       ["/alerts", 0],

@@ -14,6 +14,7 @@ export * from "./ofxImport.js";
 export { journaled } from "./importJournal.js";
 export * from "./importUndo.js";
 export * from "./historyImport.js";
+export { answerPurchaseQuestion, countPurchaseQuestions, listPurchaseQuestions, type PurchaseAnswer } from "./purchaseQuestions.js";
 export * from "./queryText.js";
 export * from "./transactions.js";
 export * from "./plan.js";

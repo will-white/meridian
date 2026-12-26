@@ -315,7 +315,7 @@ Import > **Another app** (`/import?kind=app`) takes one CSV with every account. 
 
 **What is there already** (`packages/db/src/services/historyImport.ts`). Each ledger row answers for one row of the file: the same id from an earlier import; an earlier history row of the same day and amount, whatever its names are now; a row of the feed, a bank's file, a statement or the household with the same amount within 5 days and a text in common; the feed's pending row. An equal amount within 5 days under another text is "probably there": listed, left out unless ticked, also when an earlier export named that row. Joined rows are compared part by part too, both ways: the file's with the ledger's single rows, and single rows of the file with the lines of a row joined before, so a category changed in the other app doubles nothing. Where the ledger has only some of the parts, the row is taken apart and the others are added. Existing rows are not changed; the file's category is not written on them.
 
-**What comes later** (`ingest.ts`, `linkFeedAccount`). The other app's words are often not the bank's, so a history row also matches a later bank row by amount alone, within 5 days, for days up to the last one that history covers in the account. The import records those days in its log (`stats.covers`); a later export that goes on from there extends them. The trade: a second purchase of the same amount in those days that the other app did not have would be taken for the first. After the last day a text in common is needed. A pending bank row gives the history row the bank's text, so its posted form is found by it.
+**What comes later** (`ingest.ts`, `linkFeedAccount`). The other app's words are often not the bank's, so a history row also matches a later bank row by amount alone, within 5 days, for days up to the last one that history covers in the account. The import records those days in its log (`stats.covers`); a later export that goes on from there extends them. The trade: a second purchase of the same amount in those days that the other app did not have would be taken for the first. After the last day a text in common is needed; without one the household is asked (4. The end of a history). A pending bank row gives the history row the bank's text, so its posted form is found by it.
 
 **Joined rows the bank has one by one** (`joinedRows.ts`). When bank rows of a sync, a CSV or OFX file or a linked feed account are the parts of a history's split row and no row is its total, the split row is replaced by one row for each part, with its category, note and tags, and the bank's rows match those. One part is enough for a row that was joined by its looks (its id says so), since purchases of one day can post in different syncs; a split the other app marks, or one made by hand, needs all of its parts. The new rows are the history's: its undo takes them. Undoing the bank's file joins them again, unless the feed or another file names a part by then. The trade: a purchase of exactly the amount of one part, in the same shop within 5 days, would be taken for that part. If you turned the split into one category by hand, it is one purchase for Meridian.
 
@@ -339,6 +339,37 @@ Import > **Another app** (`/import?kind=app`) takes one CSV with every account. 
 The undo took 20 s at first (with 40,827 rows): each created payee asked the whole journal whether another import needs it. It is asked once now.
 
 **Tests.** `historyCsv.test.ts` (layouts, splits, ids), `historyImport.test.ts` in `packages/db` (matching both ways with the feed, a bank CSV and OFX, linking a feed account, undo compared table by table, plan start, and hand-worked figures of the reports, recurring detection, subscriptions and the retirement baseline), one suite each in the API, the worker and the web app. In Chromium at 1280 and 390 px: preview, changed choices, import, the same file again, the mapper by hand, undo; no sideways scroll, no console errors.
+
+### 4. The end of a history
+
+*The fault.* A purchase of the history's last days that the bank dates after its end, under another text, was added a second time without a notice. Reproduced through a sync, a bank CSV, an OFX statement, a linked feed account and a newer export: two rows for one purchase each time. The amount alone may decide up to the history's last day, because the history has every purchase until then. After it the same amount can as well be a new purchase, and nothing in the data says which.
+
+*Sequences instead of the nearest day* (`packages/shared/src/alignPurchases.ts`). A coffee at one price every morning that posts a day later was paired with the wrong day all along the history, and the last one was left over. The rows of one amount are now paired as two sequences in date order, by how long this bank takes to post, which the amounts met only once show. This applies wherever a feed or a bank's file meets a history.
+
+*A file* (CSV, OFX, a newer export). A row left over with the amount of a free history row within 5 days, or of one part of a joined row, is listed in the preview as probably there and left out. Ticking "import as well" records it as another purchase, so the feed does not ask about it later. Undo of the file takes both back.
+
+*A sync or a linked account* has no preview. The row is added, both count, and Transactions shows both at the top with two buttons (`purchaseQuestions.ts`, migration `0020_purchase_question`); the dashboard's review list links to it. "Same purchase" keeps the bank's row with the history's category, notes, tags, split and transfer; edits made on the bank's row win. "Two purchases" keeps both. Neither is asked again, by later syncs or another import. A question goes by itself when its reason does: the bank's own row of that purchase arrives, a pending row vanishes or posts with another amount, or the history is undone. If both halves of a transfer are in question, one answer covers both accounts. A viewer sees the rows without the buttons. Doubles of this kind that are in the ledger already are asked about at the next sync of the account.
+
+*Why these defaults.* 600 random households (20 days of purchases, a history of the first 14, posting after 0 to 3 days, a coffee and a bus fare at one price, round prices at several shops; a third each by daily syncs, a CSV followed by a sync, and a linked account):
+
+| | Before | Now |
+| --- | --- | --- |
+| Purchases there twice at the end | 1,895 | 3, in 3 households |
+| Purchases missing at the end | 0 | 0 |
+| Questions after a sync or a link | none | 361: 349 the same purchase, 12 another one |
+| File rows listed as probably there | none | 400, all of them there |
+
+"Now" is after every question is answered rightly. Joining without asking would have lost 12 real purchases silently; adding without asking would have left 349 twice. A preview shows what is left out before anything is written, so there leaving out is the default; a sync cannot, so it keeps both. The simulation is invented, so the shares are not a forecast for a real bank.
+
+*Known limits.*
+
+- The 3 left are the coffee or the fare, shifted by a day somewhere in the sequence.
+- If the history begins 12 days before the bank's list, which coffee that list begins with is a guess: 87 rows too many in 600 such households, none missing.
+- More than 5 days between the two dates is not asked about.
+- The listed rows of a file are imported all or none. If one of several is another purchase, import them and delete the doubles, or add that one by hand.
+- "Same purchase" has no undo; add the other by hand if it was wrong.
+
+*Tests.* `alignPurchases.test.ts`, `purchaseQuestions.test.ts` (each way in, both answers, pending rows, a tip, a daily coffee, splits, transfers, undo before and after an answer) and `purchaseQuestions.property.test.ts` (12 households; `HISTORY_WORLDS=600` prints the counts above), one case in the API and one suite in the web app. In Chromium at 1280 and 390 px, as owner and viewer: the dashboard's link, both rows, both answers, gone after a reload; no sideways scroll, no console errors.
 
 ## Fix round
 
@@ -393,7 +424,7 @@ Backups are copied through Docker (Operations lane, 2). `.env.example` says that
 
 - *The Roth study of a single person born in 1982* who retires at 60 (IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000, salary $110,000, spending $50,000). It chose the whole 12% bracket to 80, which passes the full count narrowly (2 futures won, 4 lost), fails on fresh futures (0 won, 10 lost), and so answered "not confirmed" without naming another rule. By plain runs, 75% of that bracket to 85 gains about $561,000 to $570,000 on three seeds and funds more futures on each (5 won and 0 lost, 7 and 3, 10 and 0). The combined study does answer, with a gain of $658,674. Fixed since, with reserve choices: "Combined retirement study", 3.
 
-**The end of a history.** Also seen, and a consequence of the rule in the import lane, 3: a purchase of the history's last day that the bank dates a day later, under another text, is added a second time without a notice. The README says to look at those days.
+**The end of a history.** Also seen, and a consequence of the rule in the import lane, 3: a purchase of the history's last day that the bank dates a day later, under another text, was added a second time without a notice. Fixed since: import lane, 4.
 
 **The stack.** Built and started once, with a new database: owner and viewer, trades, positions, the history of another app through the page, a bank CSV that took a joined row apart, a run of 10,000 paths in 1.8 s, a combined study in 82 s, a backup and its restore check. Then 43 pages, each as owner and viewer at 1280 and 390 px: no console error, no failed request, no sideways scroll.
 
