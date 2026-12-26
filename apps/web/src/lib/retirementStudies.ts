@@ -364,6 +364,14 @@ function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][numbe
       return isNegative(cents("medianDiffCents"))
         ? `In the middle future it is ${aboutDollars(magnitude(cents("medianDiffCents")))} behind: a few very good futures carry the average.`
         : "In the middle future it gains nothing: a few very good futures carry the average.";
+    case "check_failed": {
+      const failed = r.confirm?.failed ?? [];
+      const at = failed.findIndex((f) => f.key === data["key"]);
+      // The search's own first choice heads the list when a later one is named; else the headline is about it.
+      const who = r.verdict !== "beats_naive" ? `${capital(doing)} was checked next, on fresh ${unit} of its own, and did not hold either` : at === 0 ? `${capital(doing)} led the search, but did not hold on fresh ${unit}` : `${capital(doing)} was checked next and did not hold either`;
+      const why = data["moreFail"] === true ? `more of them fail with it (${wonLost(data, unit)})` : r.objective === "success" ? `it was not clearly better there (${wonLost(data, unit)})` : `its gain there was not clear enough (${aboutDollars(magnitude(cents("meanDiffCents")))} ${isNegative(cents("meanDiffCents")) ? "behind" : "ahead"} on average)`;
+      return `${who}: ${why}.`;
+    }
   }
 }
 

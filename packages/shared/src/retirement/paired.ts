@@ -16,6 +16,11 @@ import { rankIndex } from "./percentile.js";
 export const Z95 = 1.959963984540054;
 /** `invNorm(0.995)`: the stricter z between the candidates of a search, where many pairs are looked at (asserted likewise). */
 export const TIE_Z = 2.5758293035489;
+/**
+ * `invNorm(0.9975)`: a reserve choice of a study is judged by this one, after the first choice failed
+ * its check (asserted likewise). One chance in 400 each to pass without a gain, beside the first's one in 40.
+ */
+export const RESERVE_Z = 2.8070337683438114;
 
 function checkPair(a: ArrayLike<unknown>, b: ArrayLike<unknown>): number {
   if (a.length !== b.length || a.length === 0) throw new RangeError(`not a pair of runs: ${a.length} and ${b.length} paths`);
@@ -42,9 +47,9 @@ export function pairedCounts(a: ArrayLike<number>, b: ArrayLike<number>): Paired
 }
 
 /** McNemar with continuity correction: `max(|won − lost| − 1, 0)² > z²(won + lost)`. */
-export function successDistinct({ won, lost }: PairedCounts): boolean {
+export function successDistinct({ won, lost }: PairedCounts, z = Z95): boolean {
   const excess = Math.max(Math.abs(won - lost) - 1, 0);
-  return excess * excess > Z95 * Z95 * (won + lost);
+  return excess * excess > z * z * (won + lost);
 }
 
 export interface PairedAmounts {

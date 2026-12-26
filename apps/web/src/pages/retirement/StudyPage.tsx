@@ -138,10 +138,11 @@ function RunAgain({ study, today }: { study: StudyDetail; today: string }) {
 
 function StudyAssumptions({ study, result, isViewer }: { study: StudyDetail; result: StudyResult; isViewer: boolean }) {
   const fresh = result.confirm ?? (result.answer?.kind === "sensitivity" ? undefined : result.answer?.confirm);
+  const failed = result.confirm?.failed?.map((f) => f.seed) ?? [];
   const rows: Array<[string, React.ReactNode]> = [
     ["Balances as of", shortDate(study.baselineAsOf)],
     ["Paths simulated", `${countText(study.pathsDone)} in all, ${durationText(study.durationMs)}`],
-    ["Seeds", fresh === undefined ? String(study.seed) : `${study.seed} for the search, ${fresh.seed} for the fresh futures`],
+    ["Seeds", fresh === undefined ? String(study.seed) : `${study.seed} for the search, ${fresh.seed} for the fresh futures${failed.length === 0 ? "" : `, ${failed.join(" and ")} for the ${failed.length === 1 ? "choice" : "choices"} that did not hold`}`],
     ["Versions", `engine ${study.engineVersion ?? "—"}, data ${study.dataVersion}`],
   ];
   if (result.answer === undefined)

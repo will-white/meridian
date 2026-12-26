@@ -53,7 +53,7 @@ export function FreshCheck({ result, names }: { result: StudyResult; names: Stud
           </tbody>
         </table>
       </div>
-      <p className="muted small">The best of many choices is partly lucky on the futures that chose it. The fresh futures had no part in that, so theirs are the figures to use.</p>
+      <p className="muted small">The best of many choices is partly lucky on the futures that chose it. The fresh futures had no part in that, so theirs are the figures to use.{result.confirm?.failed && " When a choice does not hold, up to two more are checked, each on fresh futures of its own and by a stricter measure, so that trying again does not come down to luck."}</p>
     </Card>
   );
 }

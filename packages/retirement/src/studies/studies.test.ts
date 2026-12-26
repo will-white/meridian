@@ -5,6 +5,7 @@ import {
   STATES_WITH_OWN_AGE_CURVE,
   STATE_TAX_MODULES,
   STUDY_NOTES,
+  RESERVE_Z,
   TIE_Z,
   Z95,
   canonicalJson,
@@ -119,9 +120,10 @@ const reasonsOf = (e: { reasons: { code: string }[] }) => e.reasons.map((r) => r
 // ---- Constants ----
 
 describe("constants shared cannot import", () => {
-  it("Z95 is Wilson's z, TIE_Z is invNorm(0.995)", () => {
+  it("Z95 is Wilson's z, TIE_Z is invNorm(0.995), RESERVE_Z is invNorm(0.9975)", () => {
     expect(Z95).toBe(WILSON_Z);
     expect(TIE_Z).toBe(invNorm(0.995));
+    expect(RESERVE_Z).toBe(invNorm(0.9975));
   });
 
   it("the state modules and the states with their own age curve equal the engine's data", () => {
@@ -137,6 +139,8 @@ describe("constants shared cannot import", () => {
 
   it("O6 the fresh seed", () => {
     expect([freshSeed(1), freshSeed(2_147_483_649), freshSeed(0), freshSeed(4_294_967_295)]).toEqual([2_147_483_649, 1, 2_147_483_648, 2_147_483_647]);
+    // The two reserves: 2^31 + 2^28 + 1 and 2^31 + 2^29 + 1.
+    expect([freshSeed(1, 1), freshSeed(1, 2)]).toEqual([2_415_919_105, 2_684_354_561]);
   });
 });
 
@@ -224,6 +228,21 @@ describe("selection and verdict", () => {
     expect(["better", "few", "worse", "riskier"].map((k) => verdict(k))).toEqual(["beats_naive", "mixed", "not_confirmed", "not_confirmed"]);
     expect(verdict("better", "success")).toBe("not_confirmed");
     expect(verdictOf(run.pair(track("riskier"), track("naive"), "afterTax"), "success")).toBe("beats_naive");
+  });
+
+  it("a reserve is judged by a stricter measure, in money and in futures", async () => {
+    // By turns 40 above and below 2.5, with one future more above: 2.5 + 80 / 1,600 = 2.55 on average and 42.5 in the middle.
+    // The error is 40 / √1,599 = 1.0003, so the gain is 2.55 errors: more than 1.96, less than 2.807.
+    const { run, track } = await plans(1600, {
+      naive: (k) => ({ free: 100, success: k >= 10 }),
+      gain: (k) => ({ free: 102.5 + (k % 2 === 0 || k === 1 ? 40 : -40), success: k >= 10 }),
+      // Eight futures won: 7² / 8 = 6.125, more than 1.96² = 3.84 and less than 2.807² = 7.88. Ten: 9² / 10 = 8.1.
+      eight: (k) => ({ free: 100, success: k >= 2 }),
+      ten: () => ({ free: 100 }),
+    });
+    const verdict = (key: string, z: number, objective: StudyObjective = "after_tax_wealth") => verdictOf(run.pair(track("naive"), track(key), "afterTax"), objective, z);
+    expect([verdict("gain", Z95), verdict("gain", RESERVE_Z)]).toEqual(["beats_naive", "not_confirmed"]);
+    expect([verdict("eight", Z95, "success"), verdict("eight", RESERVE_Z, "success"), verdict("ten", RESERVE_Z, "success")]).toEqual(["beats_naive", "not_confirmed", "beats_naive"]);
   });
 
   it("O7 the paths that must succeed, rounded up", () => {
@@ -429,6 +448,118 @@ describe("a comparison's stages", () => {
     for (const { code, data } of result.reasons) if (code === "naive_leads") expect(Number(data["meanDiffCents"])).toBeLessThanOrEqual(0);
   });
 
+  /** The first check's fresh seed and the two of the reserves, under the study's seed 1. */
+  const CHECKS = [2_147_483_649, 2_415_919_105, 2_684_354_561];
+
+  /**
+   * Filling bracket 1 gains 50,000 times the share. With more than three quarters of the room 3 futures of the search's
+   * 10,000 fail ((3 − 1)² / 3 = 1.33 < 3.84: allowed) and 10 of any other 10,000 (9² / 10 = 8.1: refused).
+   */
+  const narrow = (input: SimInput, k: number): PathFigures => {
+    const { conversions: rule, seed } = input.settings;
+    if (rule.kind !== "fill" || rule.bracket !== 1) return { free: 1_000_000 + (k % 7) };
+    return { free: 1_000_000 + (k % 7) + (50_000 * rule.shareBp) / 10_000 + (rule.window.lastAge ?? 74), success: rule.shareBp <= 7_500 || k >= (seed === 1 ? 3 : 10) };
+  };
+
+  it("a leader that passes the full count narrowly and fails its check makes way for a choice that lost no future, checked on futures of its own", async () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const deps = fakeEngine(frozen, narrow);
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result.verdict).toBe("beats_naive");
+    expect(result.winnerKey).toMatch(/^fill:b1:.*s7500/);
+    // 37,500 and the last age.
+    expect(Number(result.confirm!.pair.meanDiff)).toBeGreaterThanOrEqual(3_750_000);
+    expect(result.confirm).toMatchObject({ seed: CHECKS[1], paths: 10_000, pair: { won: 0, lost: 0 } });
+    // The first choice, with what refused it.
+    const [first, ...more] = result.confirm!.failed!;
+    expect(more).toEqual([]);
+    expect(first).toMatchObject({ seed: CHECKS[0], pair: { won: 0, lost: 10, successDistinct: true } });
+    expect(result.candidates.find((c) => c.key === first!.key)).toMatchObject({ eligible: true, tied: false, score: { paths: 10_000 }, vsNaive: { won: 0, lost: 3 } });
+    expect(result.reasons[0]).toEqual({ code: "check_failed", data: { key: first!.key, seed: CHECKS[0], moreFail: true, won: 0, lost: 10, meanDiffCents: first!.pair.meanDiff, seCents: "0" } });
+    // Its check is the last thing that ran, on a seed nothing else saw before.
+    const seeds = deps.calls.map((c) => c.input.settings.seed);
+    expect(seeds.slice(seeds.indexOf(CHECKS[1]!)).every((s) => s === CHECKS[1])).toBe(true);
+    expect(new Set(deps.calls.map((c) => `${canonicalJson(c.input as never)}:${c.from}`)).size).toBe(deps.calls.length);
+    const last = deps.progress.at(-1)!;
+    expect(last.totalPaths).toBe(last.donePaths);
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
+  });
+
+  it("a reserve that loses no future goes before one that gains more and loses one in 10,000, which is taken when there is no other", async () => {
+    // Filling bracket 1 fails its check at any share. The other fills gain 25,000 and lose one future of every 10,000; a yearly amount gains 10,000.
+    const study = async (levelHelps: boolean) => {
+      const frozen = frozenStudy({ kind: "roth_conversion" });
+      const deps = fakeEngine(frozen, (input, k) => {
+        const { conversions: rule, seed } = input.settings;
+        const free = 1_000_000 + (k % 7);
+        if (rule.kind === "schedule") return { free };
+        if (rule.kind === "level") return { free: free + (levelHelps ? 10_000 : -10_000) };
+        return rule.bracket === 1 ? { free: free + 50_000, success: k >= (seed === 1 ? 3 : 10) } : { free: free + 25_000, success: k !== 9_000 };
+      });
+      return StudyResult.parse(await runStudy(frozen, deps));
+    };
+    const safe = await study(true);
+    expect(safe).toMatchObject({ verdict: "beats_naive", confirm: { seed: CHECKS[1], pair: { won: 0, lost: 0, meanDiff: "1000000" } } });
+    expect(safe.winnerKey).toMatch(/^level:/);
+    const next = await study(false);
+    expect(next).toMatchObject({ verdict: "beats_naive", confirm: { seed: CHECKS[1], pair: { won: 0, lost: 1, meanDiff: "2500000" } } });
+    expect(next.winnerKey).not.toMatch(/^(level|fill:b1)/);
+  });
+
+  it("a choice that did well on the search's futures alone is no reserve: those of the failed check count too", async () => {
+    // Every rule looks 30,000 better on the search's seed, none on another: 15,000 over both, and nothing in the middle future of them.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const deps = fakeEngine(frozen, (input, k) => {
+      const { conversions: rule, seed } = input.settings;
+      const level = rule.kind === "fill" ? (rule.bracket ?? 5) + (rule.irmaaTier ?? 7) * 10 : 0;
+      return { free: 1_000_000 + (k % 7) + (rule.kind === "schedule" ? 0 : seed === 1 ? 30_000 + level : -30_000 - level) };
+    });
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { seed: CHECKS[0] } });
+    expect(result.confirm!.failed).toBeUndefined();
+    expect(new Set(deps.calls.map((c) => c.input.settings.seed))).toEqual(new Set([1, CHECKS[0]]));
+    expect(reasonsOf(result)).toEqual(["within_noise"]);
+  });
+
+  it("no more than two reserves are checked; when none holds, the leader stays as not confirmed and every check is told", async () => {
+    // Filling bracket 1 fails 10 more futures of every seed but the search's; the others gain less, and nothing on the seeds of their own checks.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const deps = fakeEngine(frozen, (input, k) => {
+      const { conversions: rule, seed } = input.settings;
+      const { free } = narrow(input, k);
+      if (rule.kind === "schedule" || (rule.kind === "fill" && rule.bracket === 1)) return { free: free!, success: rule.kind === "schedule" || k >= (seed === 1 ? 3 : 10) };
+      const gain = rule.kind === "level" ? 21_000 : 22_000 + (rule.bracket ?? 5) * 2_000 + rule.shareBp / 10;
+      return { free: free! + (seed === CHECKS[1] || seed === CHECKS[2] ? 0 : gain) };
+    });
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { seed: CHECKS[0], pair: { lost: 10 } } });
+    expect(result.winnerKey).toMatch(/^fill:b1/);
+    expect(result.confirm!.failed!.map((f) => [f.seed, f.pair.lost, f.pair.meanDiff])).toEqual([[CHECKS[1], 0, "0"], [CHECKS[2], 0, "0"]]);
+    expect(new Set(result.confirm!.failed!.map((f) => f.key)).size).toBe(2);
+    expect(reasonsOf(result)).toEqual(["success_falls", "check_failed", "check_failed"]);
+    expect(result.reasons.slice(1).every((r) => r.data["moreFail"] === false)).toBe(true);
+    expect(Math.max(...deps.calls.map((c) => CHECKS.indexOf(c.input.settings.seed)))).toBe(2);
+  });
+
+  it("by success too: the choice that leaves most among equals may fail its check, and the one that funds the most is next", async () => {
+    // The plan fails 300 futures. Alex at 70 saves 60 of them on every seed; at 69 as many on the search's seed, with more left, but 5 on others.
+    const frozen = frozenStudy({ kind: "claiming" });
+    const result = StudyResult.parse(
+      await runStudy(
+        frozen,
+        fakeEngine(frozen, (input, k) => {
+          const [a, b] = input.socialSecurity.people.map((p) => (p.mode === "estimate" ? p.claimAgeMonths / 12 : 0));
+          // Futures 0, 33, 66 and on fail, 300 in all: every fifth of them is 60, every sixtieth 5 ((5 − 1)² / 5 = 3.2 < 3.84: chance).
+          const nth = k / 33;
+          const saves = b !== 67 ? undefined : a === 70 ? 5 : a === 69 ? (input.settings.seed === 1 ? 5 : 60) : undefined;
+          return { success: !Number.isInteger(nth) || nth >= 300 || (saves !== undefined && nth % saves === 0), free: a === 69 ? 1_100 : 1_000 };
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ winnerKey: "claim:p1-70-0:p2-67-0", verdict: "beats_naive", confirm: { seed: CHECKS[1], pair: { won: 60, lost: 0 }, failed: [{ key: "claim:p1-69-0:p2-67-0" }] } });
+    expect(result.reasons[0]).toMatchObject({ code: "check_failed", data: { moreFail: false } });
+  });
+
   it("nothing better: the naive plan, the closest choice named, and the reasons with their numbers", async () => {
     // Every rule gives up 40,000 of free money to save pre-tax money for heirs: behind the naive plan.
     const frozen = frozenStudy({ kind: "roth_conversion" }, { doc: (d) => void (d.rothConversions = {}) });
@@ -549,6 +680,71 @@ describe("a comparison's stages", () => {
   });
 });
 
+// ---- How often a study is wrong ----
+
+describe("trying again is not picking the lucky one", () => {
+  /** A bijection of 32-bit words that mixes them well. */
+  const mixed = (x: number) => {
+    let a = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+    a = Math.imul(a ^ (a >>> 13), 0xc2b2ae35);
+    return (a ^ (a >>> 16)) >>> 0;
+  };
+  const NORMAL = Float64Array.from({ length: 65_536 }, (_, i) => invNorm((i + 0.5) / 65_536));
+
+  /**
+   * `studies` order studies of 2,000 futures, each on a seed of its own. The five other orders gain `mean`
+   * give or take 100,000 in a future, each by its own draw (one error of a check is 100,000 / √2,000 = 2,236), and win
+   * and lose the given numbers of 2,000 futures on average. How many the first check recommends, and how many a reserve.
+   */
+  async function recommended(studies: number, world: (order: number) => { mean: number; won: number; lost: number }) {
+    const frozen = frozenStudy({ kind: "withdrawal_order" }, { settings: { paths: 2_000 } });
+    const orderOf = ({ settings: { withdrawalOrder: o } }: SimInput) => (o.kind === "default" ? 0 : o.kind === "proportional" ? 1 : 2 + o.bracket);
+    const out = { first: 0, reserve: 0, orders: [] as number[] };
+    for (let seed = 1; seed <= studies; seed++) {
+      const figures = (input: SimInput, k: number): PathFigures => {
+        const order = orderOf(input);
+        const future = mixed(k ^ mixed(input.settings.seed));
+        // One future in ten fails under the plan.
+        const fails = future % 10 === 0;
+        if (order === 0) return { free: 1_000_000, success: !fails };
+        const draw = mixed(future ^ mixed(order * 7_919));
+        const other = mixed(draw ^ 0x1234567) / 2 ** 32;
+        const { mean, won, lost } = world(order);
+        return { free: 1_000_000 + mean + 100_000 * NORMAL[draw & 65_535]!, success: fails ? other < won / 200 : other >= lost / 1_800 };
+      };
+      const seeded = { ...frozen, base: { ...frozen.base, settings: { ...frozen.base.settings, seed } }, source: { ...frozen.source, settings: { ...frozen.source.settings, seed } } };
+      const result = await runStudy(seeded, fakeEngine(seeded, figures));
+      if (result.verdict !== "beats_naive") continue;
+      out[result.confirm!.seed === freshSeed(seed) ? "first" : "reserve"]++;
+      out.orders.push(orderOf({ settings: { withdrawalOrder: (result.candidates.find((c) => c.key === result.winnerKey)!.label as { order: SimInput["settings"]["withdrawalOrder"] }).order } } as SimInput));
+    }
+    return out;
+  }
+
+  it("where nothing gains, the bound of 3 in 100 holds with room, and the reserves add next to nothing", async () => {
+    const { first, reserve } = await recommended(400, () => ({ mean: 0, won: 0, lost: 0 }));
+    expect(first + reserve).toBeLessThanOrEqual(12);
+    expect(reserve).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("where every order gains and all lose futures, a reserve lets next to none through that the first check stopped", async () => {
+    // 10 lost and 2 won: a check refuses about half of them.
+    const { first, reserve } = await recommended(200, (order) => ({ mean: 50_000 + order * 1_000, won: 2, lost: 10 }));
+    expect(first).toBeGreaterThan(40);
+    expect(first).toBeLessThan(160);
+    expect(reserve).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("where the order that gains most loses futures and another does not, the reserve finds the other", async () => {
+    // 6 lost of 2,000 and none won are refused (5² = 25 > 3.84 × 6 = 23.05), 5 are not (16 < 19.2): with 6 on average a count
+    // refuses somewhat more than half, so about a quarter of the studies pass the search and fail the check.
+    const { reserve, orders } = await recommended(100, (order) => (order === 3 ? { mean: 60_000, won: 0, lost: 6 } : order === 4 ? { mean: 40_000, won: 0, lost: 0 } : { mean: -20_000, won: 0, lost: 0 }));
+    expect(reserve).toBeGreaterThan(10);
+    expect(orders.length).toBeGreaterThanOrEqual(98);
+    expect(orders.filter((o) => o === 4).length).toBeGreaterThanOrEqual(reserve);
+  }, 120_000);
+});
+
 // ---- The combined study ----
 
 describe("the combined study", () => {
@@ -663,6 +859,26 @@ describe("the combined study", () => {
     expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { pair: { meanDiff: "0" } } });
     expect(result.reasons).toMatchObject([{ code: "within_noise", data: { fresh: true } }]);
     expect(result.combined!.parts.reduce((s, p) => s + BigInt(p.amount), 0n)).toBe(0n);
+  });
+
+  it("a reserve of the combined study: its parts are measured on the futures of its own check, and a part it can do without is left out", async () => {
+    // Filling bracket 1 brings 50,000 times the share, and with more than three quarters of the room fails 3 futures on the search's seed and 10 on
+    // others; Alex at 70 brings 20,000. Proportional adds 500: less than 0.1% of the plan's million, so no version with it is worth the change.
+    const share = ({ input }: Parts) => (input.settings.conversions.kind === "fill" && input.settings.conversions.bracket === 1 ? input.settings.conversions.shareBp : 0);
+    const { result, deps } = await study(
+      (p) => 5 * share(p) + (p.p1 === 70 ? 20_000 : 0) + (p.order === "proportional" ? 500 : 0) - (p.p2 === 67 ? 0 : 5_000) - (p.order === "default" || p.order === "proportional" ? 0 : 5_000),
+      { success: (p, k) => share(p) <= 7_500 || k >= (p.input.settings.seed === 1 ? 3 : 10) },
+    );
+    expect(result).toMatchObject({ verdict: "beats_naive", confirm: { seed: 2_415_919_105, pair: { meanDiff: "5750000", won: 0, lost: 0 }, failed: [{ seed: 2_147_483_649, pair: { won: 0, lost: 10 } }] } });
+    expect(result.winnerKey).toMatch(/^claim:p1-70-0:p2-67-0\|order:default\|fill:b1:.*s7500/);
+    // 20,000 and 0.75 × 50,000 = 37,500: neither part depends on the other.
+    expect(result.combined!.parts.map((p) => [p.part, p.alone.meanDiff, p.added.meanDiff, p.amount])).toEqual([["claiming", "2000000", "2000000", "2000000"], ["conversions", "3750000", "3750000", "3750000"]]);
+    expect(result.combined!.conditions.every((c) => c.pair?.meanDiff === "5750000")).toBe(true);
+    expect(result.candidates.every((c) => c.score!.paths === 10_000)).toBe(true);
+    const changes = result.candidates.map((c) => c.key.split("|").filter((part, i) => part !== planKey.split("|")[i]).length);
+    expect(changes).toEqual([...changes].sort((a, b) => a - b));
+    expect(new Set(deps.calls.map((c) => `${canonicalJson(c.input as never)}:${c.from}`)).size).toBe(deps.calls.length);
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
   });
 
   it("when its finalists all fail on the full count, the combined study goes on with other rules of the broad search", async () => {

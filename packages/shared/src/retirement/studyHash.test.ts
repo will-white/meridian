@@ -16,9 +16,9 @@ const CLAIMING: StudyQuestion = { kind: "claiming", params: { objective: "succes
 const ORDER: StudyQuestion = { kind: "withdrawal_order", params: {} };
 
 describe("studyHash (optimizers.md §6)", () => {
-  it("an order study is the hash of its kind, options and frozen plan alone", async () => {
+  it("an order study is the hash of its kind, options, frozen plan and search alone", async () => {
     const input = study(ORDER);
-    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ kind: "withdrawal_order", params: {}, base: hashableInput(input.base) })));
+    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ kind: "withdrawal_order", params: {}, base: hashableInput(input.base), search: 2 })));
     // Its candidates change the settings only, so the document behind the frozen plan is not read again.
     expect(await studyHash(study(ORDER, (i) => void (i.source.doc.people.p1.retirementAge = 40)))).toBe(await studyHash(input));
   });
@@ -29,8 +29,8 @@ describe("studyHash (optimizers.md §6)", () => {
     const { asOf: _asOf, today: _today, computedAt: _computedAt, accounts, ...rest } = baseline;
     const source = { doc, baseline: { ...rest, accounts: accounts.map(({ valuationDate: _date, valuationBasis: _basis, stale: _stale, ...account }) => account) } };
     const parts = { kind: "roth_conversion", params: input.params, base: hashableInput(input.base), source };
-    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 3 })));
-    expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson({ ...parts, search: 2 })));
+    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 4 })));
+    expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson({ ...parts, search: 3 })));
     expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson(parts)));
   });
 

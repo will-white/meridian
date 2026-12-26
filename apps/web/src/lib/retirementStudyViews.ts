@@ -54,6 +54,7 @@ function badgesOf(r: StudyResult, c: StudyCandidate): ChoiceRow["badges"] {
   const out: ChoiceRow["badges"] = [];
   if (c.key === r.winnerKey) out.push({ text: r.verdict === "not_confirmed" || r.verdict === "mixed" ? "led the search" : "best", tone: r.verdict === "beats_naive" || r.verdict === "naive_best" ? "ok" : "neutral" });
   else if (c.tied) out.push({ text: "same as best", tone: "neutral" });
+  if (r.confirm?.failed?.some((f) => f.key === c.key)) out.push({ text: "did not hold", tone: "neutral" });
   if (c.key === r.currentKey) out.push({ text: "your plan", tone: "info" });
   if (c.score !== undefined && !c.eligible) out.push({ text: "more futures fail", tone: "bad" });
   return out;
@@ -109,7 +110,10 @@ export interface CheckRow {
   strong?: boolean;
 }
 
-/** The winner on the paths that chose it and on fresh ones, then the plan and the runner-up on the fresh ones. Empty when nothing was checked again. */
+/**
+ * The winner on the paths that chose it and on fresh ones, then the plan and the runner-up on the fresh
+ * ones, and the choices whose own check failed. Empty when nothing was checked again.
+ */
 export function checkRows(r: StudyResult, names: StudyNames = {}): CheckRow[] {
   const winner = candidateOf(r, r.winnerKey);
   if (r.confirm === undefined || winner?.vsNaive === undefined || winner.score === undefined) return [];
@@ -125,9 +129,10 @@ export function checkRows(r: StudyResult, names: StudyNames = {}): CheckRow[] {
   };
   const { confirm } = r;
   return [
-    row("On the futures it was chosen on", winner.score.paths, winner.vsNaive),
+    row(confirm.failed === undefined ? "On the futures it was chosen on" : "On the futures of the search", winner.score.paths, winner.vsNaive),
     { ...row("On fresh futures", confirm.paths, confirm.pair), strong: true },
     ...confirm.others.map((o) => row(`${o.key === r.currentKey ? "Your plan" : (candidateOf(r, o.key) && choiceIn(r, candidateOf(r, o.key)!.label, names)) || "The next best"}, fresh futures`, confirm.paths, o.pair)),
+    ...(confirm.failed ?? []).map((f) => row(`Did not hold: ${choiceIn(r, candidateOf(r, f.key)!.label, names)}`, confirm.paths, f.pair)),
   ];
 }
 

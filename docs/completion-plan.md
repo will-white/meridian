@@ -45,7 +45,6 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 
 ## Open
 
-- **The Roth study can end in "not confirmed" although a good rule exists** (`docs/improvements.md`, "Final check"). It recommends nothing harmful then, but names no alternative. Ask "What works best together?" as well.
 - **The weekly long gate** starts once the workflow file is on `main`.
 - What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan.
 

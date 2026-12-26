@@ -152,14 +152,14 @@ The gate found two faults in the first version, on the couples G1 and G1m, where
 
 Decisions:
 
-- *Against the lucky winner:* the full count decides among the finalists, choices level with the leader (99%, or within 0.1% of what the plan leaves) count as equal, and of equals the one that changes the fewest parts wins. The figures shown are those of the fresh futures.
+- *Against the lucky winner* (and 3 below): the full count decides among the finalists, choices level with the leader (99%, or within 0.1% of what the plan leaves) count as equal, and of equals the one that changes the fewest parts wins. The figures shown are those of the fresh futures.
 - *Nothing is recommended that leaves distinguishably fewer futures funded*, as in the other studies; "nothing beats your plan" comes with its reasons.
 - *What a part contributes* is shown three ways: alone, added to the others, and its share. The share is the Shapley value, the average of what the part adds over every order of adding it; the shares add up to the whole to the cent.
 - *What the answer depends on:* the same choice against the plan with returns a point higher and lower and without IRMAA, marketplace and state tax, on the fresh futures; and at other heirs' rates, with the rate at which it turns. The search is not repeated under them, and the page says so.
 - *Three goals:* most left after tax (the default), most income over a lifetime, most futures funded.
 - *Claiming ages are whole years*, and a conversion rule is one rule for the whole window. A plan that changes its rule from year to year is not searched.
 
-The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 with the search of the fix round (13 of 13, 42 minutes on a shared 4-processor machine): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
+The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 with the reserve choices of 3 below (15 of 15, 61 minutes on a shared 4-processor machine; the seconds of G1 to G5 are from the run before them, which gave the same answers): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
 
 | Household | Choice | Gain | Funded, plan and choice | From ages, order, conversions | Seconds, 3 threads and none |
 | --- | --- | --- | --- | --- | --- |
@@ -169,10 +169,11 @@ The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-
 | G3 | 68 and 62; fill the 10% bracket first; 50% of the room under the 12% bracket, to 66 | $222,879 ± 3,255 | 8,568 and 9,073 | $16,753, $3,792, $202,333 | 91, 190 |
 | G4 | 66; 75% of the room under the 10% bracket, to 67 | $53,051 ± 865 | 6,973 and 6,991 (chance) | $3,640, none, $49,410 | 50, 102 |
 | G5 | 69 and 66; 75% of the room under the 12% bracket, to 89 | $1,274,469 ± 11,385 | 9,732 and 9,738 (chance) | $21,167, none, $1,253,302 | 161, 354 |
+| G6 | 69; 60% of the room under the 22% bracket, to 82 | $658,674 ± 6,846 | 9,780 and 9,779 (chance) | $27,235, none, $631,439 | 113, 242 |
 
 G2's order costs money alone and earns it beside the conversions; its share averages the two, and the page shows all three figures.
 
-Against the choice of each single study on a third set of futures (seed 777), it is ahead of all eighteen by more than chance. The closest is the Roth study's:
+Against the choice of each single study on a third set of futures (seed 777), it is ahead of all twenty-one by more than chance. The closest is the Roth study's:
 
 | Household | Combined, less the Roth study's choice |
 | --- | --- |
@@ -182,6 +183,7 @@ Against the choice of each single study on a third set of futures (seed 777), it
 | G3 | $36,046 ± 2,178 |
 | G4 | $4,605 ± 325 |
 | G5 | $23,019 ± 643 |
+| G6 | $100,821 ± 2,638 |
 
 G2 under seed 12345 gives the same choice. Asked again of G2's saved choice, the study says that nothing beats it.
 
@@ -201,6 +203,56 @@ Gain over converting nothing, fresh futures of seed 1, and the two choices again
 | G4 | $43,463 | $48,798 | $5,382 ± 131 |
 
 (± is one standard error.) G1m had lost 8%, not the 1% the gate document supposed: a fill below an IRMAA tier *and* the marketplace limit was never tried. The studies of the old search are marked out of date (`SEARCH_VERSION`), the engine version is unchanged.
+
+### 3. When the first choice does not hold
+
+*The fault.* A study takes the best of many choices on the search's futures and checks it once on fresh ones. When it failed there, the answer was "not confirmed", although a good rule could stand next to it. A plan that funds nearly every future refuses a rule for about six lost ones in 10,000 against none won; a rule that loses four or five passes one count and fails the next by chance.
+
+*How common it was.* Random households (single or a couple, ages 34 to 70, IRA $80,000 to $2.2 million, thrifty to too expensive), the old code, seed 1:
+
+| Study | Households | "Not confirmed" before | Of these answered now |
+| --- | --- | --- | --- |
+| Roth conversions | 80 | 8 | 8 |
+| Withdrawal order | 80 | 0 | |
+| Combined | 24 | 1 | 1 |
+| Claiming, futures funded | 30 | 4 | 1 |
+| Claiming, lifetime income | 16 | 1 | 1 |
+| Roth conversions, futures funded | 24 | 1 | 0 |
+
+In the four that stay, 2 to 19 futures in 10,000 were won: too few to tell from chance by the stricter measure below. Another 15 studies ended "better on average, but not in a typical future"; that is an answer, and nothing is tried again for it. 21 of the studies that had an answer were run again with the new code: the same document each time.
+
+*The repair* (`conclude` and `nextReserve` in `packages/retirement/src/studies/driver.ts`). The first check is as it was. Only when it fails, up to two more choices are checked, one after the other, each with the plan it is compared with on 10,000 futures of its own that nothing has seen.
+
+- *Which one is next* is decided on all futures seen so far, those of the failed checks included, so what led by luck falls back. Up to eight choices are looked at, one of each other rule first. A reserve must fund no fewer futures than the plain plan there, net. If none does, it may fund one fewer in 10,000. Its middle future must gain too.
+- *A stricter measure.* A choice without a gain passes the first check once in 40 (95%, two-sided), a reserve once in 400. All tries together let one through at most 3 times in 100 (2.5% + 2 × 0.25%), however the choices were found. "No more futures fail" is judged at 95% for a reserve as for a first choice.
+- *When none holds,* the first choice stays as "not confirmed", and the page lists the others that were tried.
+- `StudyConfirm.failed` keeps every failed check with its seed, and the reason `check_failed` its numbers. The parts and conditions of a combined answer are measured on the futures of the check that decided.
+- Stored answers of all four comparison studies are marked out of date (`SEARCH_VERSION`).
+
+*Is trying again picking the lucky one?* The Roth study's own code ran on made-up futures, 600 studies in each world. Gains vary by $100,000 a future; futures won and lost are per 10,000:
+
+| World | First check recommends | A reserve adds |
+| --- | --- | --- |
+| Nothing helps: every gain is 0 | 0.33% | 0.00% |
+| Half the choices lose $2,000, the rest gain nothing | 0.17% | 0.00% |
+| Every choice loses $500 | 0.00% | 0.00% |
+| All gain $50,000; all win 2 and lose 6 | 81.5% | 10.3% |
+| the same, lose 8 | 64.7% | 4.7% |
+| the same, lose 10 | 46.8% | 1.3% |
+| the same, lose 12 or 16 | 29.7%, 8.0% | 0.0% |
+| A third gains $100,000 and loses 10, the rest gains $60,000 and loses 1 (all win 1) | 26.8% | 72.8%, none of the losing third |
+
+The first check cannot see a loss of a few futures in 10,000 reliably, and could not before; the reserves add little to that where the loss is 8 or more. The combined study's code, 400 studies in each of the first three worlds: 0.5%, 1.0% and 0.25% by the first check, none by a reserve. A smaller version of the null, the harmful and the last world runs with the unit tests.
+
+*On futures no study saw* (seeds 777, 778 and 779, plain runs), each of the 11 reserves the survey recommended had its gain again, by far more than chance (the claiming one by futures funded, its goal). Futures won and lost over the 30,000: 31 and 0, 0 and 0, 43 and 20, 45 and 34, 1 and 0, 0 and 3, 35 and 17, 4 and 4, 27 and 1, 14 and 1, 35 and 16.
+
+*The known household* (single, born 1982; G6 in the gates). The whole 12% bracket to 80 fails its check (0 won, 10 lost). The answer is now 75% of that bracket to 77: $566,532 ± 5,163, 6 futures won and 3 lost. In the built app it took 94 s on three threads of a busy machine.
+
+*Known limits.*
+
+- A reserve is chosen for safety before money: it can gain clearly less than the choice that failed, once $1.9 million against $3.1 million.
+- With many combinations and a loss spread at random over them, unlike in any household seen, eight choices are too few to find the good ones: in 40 such made-up combined studies 29 first checks failed and no reserve was found. The answer is then "not confirmed", as before.
+- A study whose first choice fails takes longer: G6 81 s on three threads and 153 s without, against the 15-minute limit.
 
 ## Import lane
 
@@ -319,7 +371,7 @@ The Roth study's answers that moved, on fresh futures of seed 1, and the two cho
 | G1 | 24% bracket, $1,323,624 | 32% bracket, else the same, $1,330,014 | $6,377 ± 551 |
 | G5 | nothing | 75% of the room under the 12% bracket, to 89: $1,253,405; 9,732 futures funded before, 9,727 after (chance) | $1,248,476 ± 11,795 |
 
-Not solved: a household whose best allowed rule passes the full count by luck, see "Final check".
+A household whose best allowed rule passes the full count by luck was solved later: "Combined retirement study", 3.
 
 G1m, G3 and G4 keep their choices. Of the combined answers G1's moved as well ($1,336,649 before), and G5 gets one.
 
@@ -339,7 +391,7 @@ Backups are copied through Docker (Operations lane, 2). `.env.example` says that
 
 **The review's 14 findings.** Thirteen are gone. Their own reproductions were run again, with 1,000 new random households for the import (doubled rows, undo in order, undo in random order): no failure. An import of 50,000 rows was cut off by a stop and then by a kill of the worker. It left nothing, went on by itself 78 s after the next start, and added each row once. One finding, PLAN-1, is closed for the couple it is about (G5) and in part for the second household it names:
 
-- *Still open: the Roth study of a single person born in 1982* who retires at 60 (IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000, salary $110,000, spending $50,000). It chooses the whole 12% bracket to 80, which passes the full count narrowly (2 futures won, 4 lost), fails on fresh futures (0 won, 10 lost), and so answers "not confirmed" without naming another rule. By plain runs, 75% of that bracket to 85 gains about $561,000 to $570,000 on three seeds and funds more futures on each (5 won and 0 lost, 7 and 3, 10 and 0). The combined study does answer, with a gain of $658,674. A repair changes how the winner is chosen, therefore possibly every stored answer and pinned gate, so it is not made here. One way: prefer, among choices close in money, the one that loses no future, or keep a reserve choice and a further set of fresh futures.
+- *The Roth study of a single person born in 1982* who retires at 60 (IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000, salary $110,000, spending $50,000). It chose the whole 12% bracket to 80, which passes the full count narrowly (2 futures won, 4 lost), fails on fresh futures (0 won, 10 lost), and so answered "not confirmed" without naming another rule. By plain runs, 75% of that bracket to 85 gains about $561,000 to $570,000 on three seeds and funds more futures on each (5 won and 0 lost, 7 and 3, 10 and 0). The combined study does answer, with a gain of $658,674. Fixed since, with reserve choices: "Combined retirement study", 3.
 
 **The end of a history.** Also seen, and a consequence of the rule in the import lane, 3: a purchase of the history's last day that the bank dates a day later, under another text, is added a second time without a notice. The README says to look at those days.
 

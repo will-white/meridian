@@ -77,11 +77,11 @@ export function pickWinner<T extends Scored>(run: StudyRun, list: readonly T[], 
   return { leader, winner, tied, eligible };
 }
 
-/** §2.4: a winner that is not the naive plan, on the paths that decide. */
-export function verdictOf(pair: Pair, objective: StudyObjective): StudyVerdict {
+/** §2.4: a winner that is not the naive plan, on the paths that decide. A gain must stand out by `z` errors; that no more futures fail is always judged at 95%. */
+export function verdictOf(pair: Pair, objective: StudyObjective, z = Z95): StudyVerdict {
   const { counts, amounts } = pair;
-  if (objective === "success") return successDistinct(counts) && counts.won > counts.lost ? "beats_naive" : "not_confirmed";
-  if (!(amounts.mean > 0) || !amountDistinct(amounts, Z95) || failsMore(pair)) return "not_confirmed";
+  if (objective === "success") return successDistinct(counts, z) && counts.won > counts.lost ? "beats_naive" : "not_confirmed";
+  if (!(amounts.mean > 0) || !amountDistinct(amounts, z) || failsMore(pair)) return "not_confirmed";
   return amounts.median > 0 ? "beats_naive" : "mixed";
 }
 

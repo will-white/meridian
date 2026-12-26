@@ -207,6 +207,11 @@ export const StudyConfirm = z
     pair: PairedDifference,
     /** The current plan and the runner-up, each against the naive plan. */
     others: z.array(z.object({ key: z.string(), score: StudyScore, pair: PairedDifference }).strict()),
+    /**
+     * The other choices that were checked and did not hold, in the order they were tried, each against
+     * the naive plan on fresh paths of its own. Absent when the first check decided.
+     */
+    failed: z.array(z.object({ key: z.string(), seed: Count, pair: PairedDifference }).strict()).optional(),
   })
   .strict();
 export type StudyConfirm = z.infer<typeof StudyConfirm>;
@@ -372,6 +377,8 @@ export const StudyReasonCode = z.enum([
   "naive_leads",
   /** The average gain is real, but the middle future gains nothing: a few very good ones carry it. */
   "median_not_ahead",
+  /** Another choice was checked on fresh paths of its own (`seed`) and did not hold; `StudyConfirm.failed` has it. */
+  "check_failed",
 ]);
 export type StudyReasonCode = z.infer<typeof StudyReasonCode>;
 

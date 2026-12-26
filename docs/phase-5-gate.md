@@ -36,6 +36,9 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 | G3 | 60% of the room under the 12% bracket, to age 69 | $185,174 ± 3,540; median 90,352 | $154,474 | 8,568 and 8,581 (48 won, 35 lost: chance) |
 | G4 | 85% of the room under the 10% bracket, to age 66 | $48,798 ± 679; median 24,876 | $43,463 | 6,973 and 7,064 (93 won, 2 lost) |
 | G5 | 75% of the room under the 12% bracket, to age 89 | $1,253,405 ± 11,690; median 972,316 | not asked | 9,732 and 9,727 (3 won, 8 lost: chance) |
+| G6 | 75% of the room under the 12% bracket, to age 77 | $566,532 ± 5,163; median 439,040 | not confirmed | 9,780 and 9,783 (6 won, 3 lost: chance) |
+
+**Reserve choices, 2026-12-26.** When a study's first choice fails its check on fresh futures, up to two others are now checked, each on fresh futures of its own (`docs/improvements.md`, "Combined retirement study", 3). G6 was added for it: its first choice, the whole 12% bracket to 80, wins no future there and loses 10. On every household that was here before, the first choice holds, so no pinned answer or digest moved, and there is nothing to compare on further seeds. The version of the search was raised all the same for the four studies that choose among a list (orders, conversions, claiming, combined): their answer to another plan can differ, so stored ones are marked out of date. The suite simulates each failed check again as well. The whole gate passed on the final code, 15 of 15 in 24 minutes 48 seconds beside other work.
 
 The rows and notes on Roth conversions below are those of 2026-12-24.
 
@@ -54,6 +57,7 @@ The study that searches claiming ages, order and conversions together has a suit
 | G3w | G3 still at work, see [deviations](#where-the-gate-differs-from-the-design) |
 | G4 | Single, born 1965, living to 92. IRA $250,000, Roth $10,000, taxable $150,000, cash $20,000. Spends $45,000 |
 | G5 | Added after the review, 2026-12-26: a couple born 1985 and 1987 who retire at 58 and 60 and live to 92; IRA $800,000, Roth $60,000, brokerage $200,000, savings $30,000; salary $140,000; benefits $3,000 and $1,500 at 67; spending $80,000, $50,000 of it essential |
+| G6 | Added after the final check, 2026-12-26: single, born 1982, retires at 60, lives to 95; IRA $400,000, Roth $50,000, brokerage $150,000, savings $30,000; salary $110,000; benefit $2,800 at 67; spending $50,000, $35,000 of it essential |
 
 No household, threshold or number of futures was changed after a result was seen.
 
@@ -105,10 +109,10 @@ The likely reason, not proved separately: until the benefits begin, this person'
 
 ```bash
 pnpm install
-# all households, G5 included; run it alone
+# all households, G5 and G6 included; run it alone
 GATE=full TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test \
   pnpm --filter @meridian/api exec vitest run src/plannerV2Gate.test.ts
-# the study that combines three questions, about half an hour: the first command with src/combinedGate.test.ts
+# the study that combines three questions, about an hour: the first command with src/combinedGate.test.ts
 pnpm --filter @meridian/retirement exec vitest run src/gate.test.ts src/reference.test.ts   # hand cases, R1 to R5
 ```
 
@@ -194,6 +198,7 @@ Each has a default that is built; tell us if you want another.
 
 - A study compares a list of choices and those near the best of them. Each of the first six answers one question at a time; the seventh searches conversions, order and claiming ages together, with one conversion rule for the whole window, not one per year. The highest fill either search tries is the top of the 32% bracket. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
 - Claiming ages are whole years, plus the plan's own.
+- After a first choice that fails its check, two more are tried at most, so a study can still end "not confirmed" where a better plan exists. No check on 10,000 futures sees a loss of a few of them reliably.
 - A fill that respects IRMAA uses this year's thresholds; those that will judge the income are published two years later.
 - `assess`, the innermost tax function, takes about 1.35 times its time without charges. The design allowed 1.25. A whole run takes at most about a quarter longer, so this was accepted.
 - Not modelled: Medicaid, Colorado's own premium help and credits, TABOR refunds, the tax of other states (a warning is shown, not a zero), and the ten-year rule for inherited Roth accounts. Retirement > Rules has the whole list.

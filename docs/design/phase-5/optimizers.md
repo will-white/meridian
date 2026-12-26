@@ -98,6 +98,8 @@ From the fresh paths only, winner W against naive V:
 | `not_confirmed` | It led in the search and is not distinguishable on fresh paths, or its success now falls distinguishably |
 | `naive_best` | The winner is the naive plan |
 
+*Changed since:* a winner that ends `not_confirmed` makes way for up to two reserve choices, each checked on fresh paths of its own with `z = RESERVE_Z = invNorm(0.9975)` in place of `Z`; see `docs/improvements.md`, "Combined retirement study", 3. The seed of check `n` (0, 1, 2) is `(seed XOR 0x80000000 XOR n × 2^28) >>> 0`.
+
 `explain(study)` adds reason codes, each with its numbers:
 
 | Code | Condition |

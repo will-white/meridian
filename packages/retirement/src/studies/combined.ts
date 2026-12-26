@@ -192,7 +192,12 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
 
   const order = new Map(field.leading(Infinity, atFull()).map((e, i) => [e, changedParts(plan, labelOf(e)).length * 1000 + i]));
   const last = new Field(run, objective, field.naiveKey, [...order.keys()].sort((a, b) => order.get(a)! - order.get(b)!));
-  const { result, winner, deciding } = await conclude(last, field.naiveKey, 6 * full);
+  const simplest = (some: readonly ScoredEntry[]) => {
+    const merit = field.leading(Infinity, some);
+    return COMBINED_PARTS.reduce<ScoredEntry[][]>((rows, _, n) => [...rows, merit.filter((e) => changedParts(plan, labelOf(e)).length === n + 1)], [merit.filter((e) => e.key === field.naiveKey)]).flat();
+  };
+  const reserves = { from: field, arrange: simplest, simpler: (choice: CandidateSpec) => versions(plan, labelOf(choice), changedParts(plan, labelOf(choice))).map(specOf) };
+  const { result, winner, deciding, check } = await conclude(last, field.naiveKey, reserves, 6 * full);
 
   // ---- What the answer is made of, and what it rests on ----
 
@@ -200,7 +205,7 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
   const combined: CombinedFindings = {
     combinations: COMBINED_PARTS.reduce((n, part) => n * choices[part].length, 1),
     tried: field.scored().length,
-    parts: await partsOf(last, plan, chosen, deciding),
+    parts: await partsOf(last, plan, chosen, deciding, check),
     conditions: await conditionsOf(last, deciding, winner),
   };
   const notes: StudyNote[] = [...(claiming.specs.length === 1 ? (["no_claiming_choice"] as const) : []), ...(claimsOnFixedLife(frozen) ? (["fixed_life_expectancy"] as const) : [])];
@@ -262,7 +267,7 @@ export function shapley(values: readonly bigint[], count: number): { numerators:
 }
 
 /** What each changed part does alone and its share of the whole, on the paths that decide. */
-async function partsOf(field: Field, plan: Combined, choice: Combined, deciding: ReadonlyMap<string, Track>): Promise<CombinedFindings["parts"]> {
+async function partsOf(field: Field, plan: Combined, choice: Combined, deciding: ReadonlyMap<string, Track>, check: number): Promise<CombinedFindings["parts"]> {
   const { run } = field;
   const parts = changedParts(plan, choice);
   const naive = deciding.get(field.naiveKey)!;
@@ -274,7 +279,7 @@ async function partsOf(field: Field, plan: Combined, choice: Combined, deciding:
       const { patch, settings } = candidateChange(version, run.frozen.source.settings);
       const resolved = resolvedPlan(run.deps.resolve(patch, settings));
       if ("issue" in resolved) return [];
-      track = run.sampled ? run.freshTrack(resolved.input) : run.track(resolved.input);
+      track = run.sampled ? run.freshTrack(resolved.input, check) : run.track(resolved.input);
       if ((await scoredOr(run, track)) !== undefined) return [];
     }
     tracks.push(track);

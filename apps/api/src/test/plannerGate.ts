@@ -29,6 +29,8 @@ export const LONG = 1_800_000;
 export const INLINE_WORKER = fileURLToPath(new URL("./drainInline.ts", import.meta.url));
 /** Two-sided 95%, typed here on purpose: the shared constant is one of the things under test. */
 export const Z = 1.959963984540054;
+/** One-sided 1 in 400: what a gain must stand out by when the choice before it failed its check. */
+export const Z_AGAIN = 2.807033768343811;
 
 // ---- The households ----
 
@@ -141,6 +143,25 @@ export const G5: Household = {
   },
 };
 
+/**
+ * "Next in line": one person of 44 whose plan funds nearly every future. The rule that gains most passes the search with
+ * two futures won and four lost and fails its check, none won and ten lost (docs/improvements.md, "Final check").
+ */
+export const G6: Household = {
+  accounts: [
+    { id: id(61), name: "IRA", type: "ira", dollars: 400_000 },
+    { id: id(62), name: "Roth", type: "roth", dollars: 50_000, basis: 50_000 },
+    { id: id(63), name: "Brokerage", type: "brokerage", dollars: 150_000, basis: 150_000 },
+    { id: id(64), name: "Savings", type: "savings", dollars: 30_000 },
+  ],
+  doc: {
+    people: { p1: { ...retired("One", 1982, { mode: "fixed", age: 95 }), retirementAge: 60 } },
+    incomes: { pay: { kind: "salary", personId: "p1", annualGrossCents: dollars(110_000) } },
+    socialSecurity: { p1: benefit(2_800, 67) },
+    spending: spending(50_000, 35_000),
+  },
+};
+
 export function profileDoc({ accounts, doc }: Household): RetirementProfileDocInput {
   const settings = accounts.map((a) => [
     a.id,
@@ -196,6 +217,7 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G3w earliest retirement": ["d0637f67", "p1-63:p2-61"],
   "G4 roth": ["5d74eff9", "fill:b0:s8500:to66"],
   "G5 roth": ["63ec6f57", "fill:b1:s7500:to89"],
+  "G6 roth": ["fab861b2", "fill:b1:s7500:to77"],
   "G1 combined": ["48cf1215", "claim:p1-69-0:p2-69-0|order:default|fill:b4:t1:s5000:to82"],
   "G1m combined": ["8d297abb", "claim:p1-69-0:p2-69-0|order:default|fill:t0:aca:to78"],
   "G2 combined": ["1fe6a322", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
@@ -203,6 +225,7 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G3 combined": ["be5488a1", "claim:p1-68-0:p2-62-0|order:bracket_fill:0|fill:b1:s5000:to66"],
   "G4 combined": ["44298fd8", "claim:p1-66-0|order:default|fill:b0:s7500:to67"],
   "G5 combined": ["4a5f5e7c", "claim:p1-69-0:p2-66-0|order:default|fill:b1:s7500:to89"],
+  "G6 combined": ["a5fc3e1c", "claim:p1-69-0|order:default|fill:b2:s6000:to82"],
 };
 export function expectPinned(name: string, r: StudyResult): void {
   const choice = r.answer === undefined ? r.winnerKey : r.answer.kind === "safe_spending" ? r.answer.annualCents : r.answer.kind === "earliest_retirement" ? (r.answer.answerKey ?? "none") : "";
@@ -388,13 +411,13 @@ export function compare(a: SimOutput, b: SimOutput, amounts: (o: SimOutput) => n
 }
 
 /** McNemar's test with the continuity correction. */
-export const successDiffers = ({ won, lost }: { won: number; lost: number }): boolean => Math.max(Math.abs(won - lost) - 1, 0) ** 2 > Z * Z * (won + lost);
+export const successDiffers = ({ won, lost }: { won: number; lost: number }, z = Z): boolean => Math.max(Math.abs(won - lost) - 1, 0) ** 2 > z * z * (won + lost);
 export const failsMore = (c: { won: number; lost: number }): boolean => successDiffers(c) && c.lost > c.won;
 
-/** §2.4's table. */
-export function verdictFrom(c: Compared, byShare: boolean): StudyVerdict {
-  if (byShare) return successDiffers(c) && c.won > c.lost ? "beats_naive" : "not_confirmed";
-  if (!(c.mean > Z * c.se) || failsMore(c)) return "not_confirmed";
+/** §2.4's table; the gain of a choice checked after another failed stands out by `z` = `Z_AGAIN` errors. */
+export function verdictFrom(c: Compared, byShare: boolean, z = Z): StudyVerdict {
+  if (byShare) return successDiffers(c, z) && c.won > c.lost ? "beats_naive" : "not_confirmed";
+  if (!(c.mean > z * c.se) || failsMore(c)) return "not_confirmed";
   return c.median > 0 ? "beats_naive" : "mixed";
 }
 
@@ -409,11 +432,14 @@ export function expectPair(pair: Pick<PairedDifference, "won" | "lost" | "meanDi
 }
 
 export const freshOf = (seed: number) => (seed >= 2 ** 31 ? seed - 2 ** 31 : seed + 2 ** 31);
+/** The seeds of a study's checks in their order: the first choice's and those of two more. For seeds under 2^28, as the gates' are. */
+export const checksOf = (seed: number) => [0, 1, 2].map((n) => freshOf(seed) + n * 2 ** 28);
 
 /**
  * Gate items 2, 3 and 6 for a comparison: the winner, saved as a scenario, is run on its own and
  * gives the study's figures; the fresh paths, simulated again, give the verdict; the winner does not
- * fail distinguishably more often; and a study without `beats_naive` explains itself.
+ * fail distinguishably more often; a study without `beats_naive` explains itself; and each choice that
+ * did not hold, simulated again on the fresh paths of its own check, does not.
  */
 export async function checkComparison(gate: Gate, name: string, answer: Answer): Promise<StudyVerdict> {
   const { result } = answer;
@@ -436,12 +462,26 @@ export async function checkComparison(gate: Gate, name: string, answer: Answer):
   const { p10, p50, mean: average } = run.summary!.endingAfterTaxReal!;
   expect({ p10, p50, mean: average }).toEqual(winner.score!.afterTaxReal);
 
-  const fresh = { naive: await simulate(naiveInput, { seed: freshOf(seed) }), winner: await simulate(saved.input, { seed: freshOf(seed) }) };
-  expect(confirm).toMatchObject({ seed: freshOf(seed), paths: FULL });
+  // The checks ran in order; the first that held decides, and when none did the first of them.
+  const checks = checksOf(seed);
+  const failed = confirm.failed ?? [];
+  const held = result.verdict !== "not_confirmed";
+  const at = checks.indexOf(confirm.seed);
+  expect(at, name).toBe(held ? failed.length : 0);
+  expect(failed.map((f) => f.seed), name).toEqual(checks.slice(held ? 0 : 1).slice(0, failed.length));
+  expect(new Set([winner.key, ...failed.map((f) => f.key)]).size, name).toBe(failed.length + 1);
+  for (const f of failed) {
+    const again = compare(await simulate(naiveInput, { seed: f.seed }), await simulate((await gate.save(answer, f.key)).input, { seed: f.seed }), amounts);
+    expectPair(f.pair, again, `${name}, ${f.key}`);
+    expect(verdictFrom(again, byShare, f.seed === checks[0] ? Z : Z_AGAIN), `${name}, ${f.key}`).not.toBe("beats_naive");
+  }
+
+  const fresh = { naive: await simulate(naiveInput, { seed: confirm.seed }), winner: await simulate(saved.input, { seed: confirm.seed }) };
+  expect(confirm.paths).toBe(FULL);
   expect([confirm.naive.successPaths, confirm.winner.successPaths]).toEqual([fresh.naive.successPaths, fresh.winner.successPaths]);
   const decisive = compare(fresh.naive, fresh.winner, amounts);
   expectPair(confirm.pair, decisive, `${name}, fresh paths`);
-  const verdict = winner.key === result.naiveKey ? "naive_best" : verdictFrom(decisive, byShare);
+  const verdict = winner.key === result.naiveKey ? "naive_best" : verdictFrom(decisive, byShare, at === 0 ? Z : Z_AGAIN);
   expect(result.verdict).toBe(verdict);
   expect(failsMore(decisive), `${name}: the recommended plan fails more often`).toBe(false);
 
@@ -469,6 +509,13 @@ export async function checkReasons(gate: Gate, name: string, answer: Answer, nai
     }
     expect(typeof data["key"], what).toBe("string");
     const key = data["key"] as string;
+    if (code === "check_failed") {
+      // The pair was worked out again from its own paths before; the reason repeats it.
+      const { seed, pair } = result.confirm!.failed!.find((f) => f.key === key)!;
+      const { won, lost, meanDiff, seCents } = pair;
+      expect(data, what).toEqual({ key, seed, won, lost, meanDiffCents: meanDiff, seCents, moreFail: result.objective !== "success" && failsMore(pair) });
+      continue;
+    }
     const [a, b] = data["fresh"] === true ? [fresh.naive, fresh.winner] : await outputs(key);
     const c = compare(a, b, amounts);
     if (data["won"] !== undefined) expect([data["won"], data["lost"]], what).toEqual([c.won, c.lost]);

@@ -22,9 +22,12 @@ import type { StudyDeps } from "./types.js";
 export const MAX_STUDY_PATHS = 10_000;
 export const MIN_STUDY_PATHS = 2_000;
 
-/** The seed of the fresh paths: another key, so another independent stream (P4). */
-export function freshSeed(seed: number): number {
-  return (seed ^ 0x8000_0000) >>> 0;
+/**
+ * The seed of the fresh paths: another key, so another independent stream (P4). Each reserve choice is
+ * checked on a stream of its own: the check's number, 1 and up, stands in the bits under the highest.
+ */
+export function freshSeed(seed: number, check = 0): number {
+  return (seed ^ 0x8000_0000 ^ (check << 28)) >>> 0;
 }
 
 const FLOAT_COLUMNS = ["free", "deferred", "spend", "federalTax", "charges", "irmaa", "stateTax", "socialSecurity", "convertedReal"] as const;
@@ -67,6 +70,23 @@ export class Track {
     this.afterTax = grown(new Float64Array(to), this.afterTax, afterTax);
     this.income = grown(new Float64Array(to), this.income, afterTax.map((v, k) => v + s.spend[k]!));
     this.paths = to;
+  }
+
+  /** This plan's paths and, behind them, those of another run of it: one longer run, for statistics only. */
+  followedBy(more: Track): Track {
+    const out = new Track(this.input, this.keep);
+    out.paths = this.paths + more.paths;
+    const joined = <T extends Uint8Array | Uint16Array | Float64Array>(empty: T, a: T, b: T): T => {
+      empty.set(a);
+      empty.set(b, this.paths);
+      return empty;
+    };
+    out.success = joined(new Uint8Array(out.paths), this.success, more.success);
+    out.afterTax = joined(new Float64Array(out.paths), this.afterTax, more.afterTax);
+    out.income = joined(new Float64Array(out.paths), this.income, more.income);
+    for (const c of FLOAT_COLUMNS) out.floats.set(c, joined(new Float64Array(out.paths), this.floats.get(c)!, more.floats.get(c)!));
+    for (const c of COUNT_COLUMNS) out.counts.set(c, joined(new Uint16Array(out.paths), this.counts.get(c)!, more.counts.get(c)!));
+    return out;
   }
 
   successCount(paths = this.paths): number {
@@ -175,9 +195,9 @@ export class StudyRun {
     return new Track(this.withPaths(input), (10_000 - this.heirTaxBp) / 10_000);
   }
 
-  /** The same plan on the fresh paths. */
-  freshTrack(input: SimInput): Track {
-    return this.track({ ...input, settings: { ...input.settings, seed: freshSeed(input.settings.seed) } });
+  /** The same plan on the fresh paths of a check; `input` has the study's own seed. */
+  freshTrack(input: SimInput, check = 0): Track {
+    return this.track({ ...input, settings: { ...input.settings, seed: freshSeed(input.settings.seed, check) } });
   }
 
   /** Names the stage and what the study still expects to run, this stage included. */

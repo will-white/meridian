@@ -19,9 +19,10 @@ const RESOLVES_AGAIN: Readonly<Record<StudyKind, boolean>> = {
  * The version of a kind's search, where it has changed since the first: a stored answer of an
  * earlier search is no longer the one the same question gets, while the engine, and with it every
  * run, is the same. Version 2 of the Roth search follows good rules further, version 3 of it
- * and 2 of the combined one go on when their best fail on the full count (docs/improvements.md).
+ * and 2 of the combined one go on when their best fail on the full count. The last version of each
+ * checks reserve choices when the first does not hold on fresh paths (docs/improvements.md).
  */
-const SEARCH_VERSION: Partial<Readonly<Record<StudyKind, number>>> = { roth_conversion: 3, combined: 2 };
+const SEARCH_VERSION: Partial<Readonly<Record<StudyKind, number>>> = { withdrawal_order: 2, roth_conversion: 4, claiming: 2, combined: 3 };
 
 /**
  * What the resolver reads besides the settings: the scenario's effective document (its overrides

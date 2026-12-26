@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimingResult, combinedResult, pair, retirementResult, rothResult, sensitivityResult, spendingResult, study, activeStudy } from "../components/retirement/studyFixtures.js";
+import { claimingResult, combinedResult, pair, retirementResult, rothReserveResult, rothResult, sensitivityResult, spendingResult, study, activeStudy } from "../components/retirement/studyFixtures.js";
 import { aboutDollars, answerLine, breakEvenText, choiceIn, choiceText, doingText, planErrorLink, saveOptions, scenarioNameFor, startQuestion, studyBlocked, studyCards, studyPageState, studyProgressView, verdictText, type StudyNames } from "./retirementStudies.js";
 import { ageRows, checkRows, choiceRows, claimingDisagreement, claimingGrid, claimingShortList, conditionRows, conversionFacts, gainHeading, heirRateRows, partRows, pointsText, probeRows, sensitivityRows, spendingCurve, taxesView } from "./retirementStudyViews.js";
 
@@ -61,6 +61,22 @@ describe("the verdict of a comparison (optimizers.md §12)", () => {
     expect(verdictText(fails, NAMES).details).toEqual(["More futures fail with it (3 futures better, 40 worse)."]);
     const mixed = rothResult({ verdict: "mixed", reasons: [{ code: "median_not_ahead", data: { key: "fill:b1", medianDiffCents: "-500000", fresh: true } }] });
     expect(verdictText(mixed, NAMES)).toMatchObject({ tone: "warn", details: ["In the middle future it is $5,000 behind: a few very good futures carry the average."] });
+  });
+
+  it("a choice that did not hold and what was checked after it", () => {
+    const [first, fresh, dropped] = checkRows(rothReserveResult(), NAMES);
+    const { headline, details, tone } = verdictText(rothReserveResult(), NAMES);
+    expect(tone).toBe("ok");
+    expect(headline).toMatch(/leaves about \$1,010,000 more after tax/);
+    expect(details.at(-1)).toBe("Filling the 10% bracket with conversions led the search, but did not hold on fresh futures: more of them fail with it (0 futures better, 10 worse).");
+    expect([first!.label, fresh!.label, dropped!.label]).toEqual(["On the futures of the search", "On fresh futures", "Did not hold: Fill the 10% bracket with conversions"]);
+    expect(dropped).toMatchObject({ success: "0 better, 10 worse", gain: "+$610,547 ± $19,600" });
+    expect(choiceRows(rothReserveResult(), NAMES).find((c) => c.key === "fill:b0")!.badges).toEqual([{ text: "did not hold", tone: "neutral" }]);
+
+    // Nothing held: the first is what the headline is about, the others follow.
+    const base = rothReserveResult();
+    const none = rothResult({ verdict: "not_confirmed", confirm: { ...rothResult().confirm!, failed: base.confirm!.failed! }, reasons: [{ code: "check_failed", data: { key: "fill:b0", seed: 2415919105, moreFail: false, won: 1, lost: 0, meanDiffCents: "120000", seCents: "50000" } }] });
+    expect(verdictText(none, NAMES).details).toEqual(["Filling the 10% bracket with conversions was checked next, on fresh futures of its own, and did not hold either: its gain there was not clear enough ($1,200 ahead on average)."]);
   });
 
   it("the break-even rate runs the other way for a winner that leaves more pre-tax money", () => {

@@ -59,6 +59,16 @@ export function rothResult(o: Partial<StudyResult> = {}): StudyResult {
   });
 }
 
+/** Filling the lowest bracket led the search and failed its check, 0 futures won and 10 lost; the second, checked on futures of its own, holds. */
+export function rothReserveResult(): StudyResult {
+  const base = rothResult();
+  const lost = pair("61054700", { won: 0, lost: 10, medianDiff: "60000000" });
+  return rothResult({
+    confirm: { ...base.confirm!, seed: 2415919105, failed: [{ key: "fill:b0", seed: 2147483649, pair: lost }] },
+    reasons: [{ code: "check_failed", data: { key: "fill:b0", seed: 2147483649, moreFail: true, won: 0, lost: 10, meanDiffCents: "61054700", seCents: "1000000" } }],
+  });
+}
+
 /** Two people, ages 62, 66 and 70 each. Success: 66/70 is best and 70/70 its equal; income: 62/62. The plan claims at 66 and 66. */
 export function claimingResult(o: Partial<StudyResult> = {}): StudyResult {
   const ages = [62, 66, 70];

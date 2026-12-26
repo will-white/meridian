@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../App.js";
 import { exampleComparison } from "../../components/retirement/compareFixtures.js";
 import { metaKey, newestStudyKey, profileKey, scenarioKey, scenariosKey, scenarioStudiesKey, studyKey } from "../../components/retirement/queries.js";
-import { activeStudy, claimingResult, combinedResult, retirementResult, rothResult, sensitivityResult, spendingResult, study } from "../../components/retirement/studyFixtures.js";
+import { activeStudy, claimingResult, combinedResult, retirementResult, rothReserveResult, rothResult, sensitivityResult, spendingResult, study } from "../../components/retirement/studyFixtures.js";
 import { META, savedProfile, signedIn, text } from "../../components/retirement/testFixtures.js";
 import { localToday } from "../../lib/plan.js";
 
@@ -82,6 +82,12 @@ describe("a study's page", () => {
   it("conversions: the verdict, the check, the choices, the taxes, the heirs and the way to keep it", () => {
     const t = page(study(rothResult()));
     for (const part of ["Should I convert to Roth?", "leaves about $1,010,000 more after tax", "Does it hold up?", "Every choice tried", "more futures fail", "Taxes over a lifetime", "If your heirs pay another rate", "Save as a scenario", "1 for the search, 2147483649 for the fresh futures", "Change it in the run settings", "Delete this study"]) expect(t).toContain(part);
+  });
+
+  it("a choice that did not hold on fresh futures is told, with the way the next one was checked", () => {
+    const t = page(study(rothReserveResult()));
+    for (const part of ["led the search, but did not hold on fresh futures", "Did not hold: ", "by a stricter measure", "1 for the search, 2415919105 for the fresh futures, 2147483649 for the choice that did not hold"]) expect(t).toContain(part);
+    expect(page(study(rothResult()))).not.toContain("by a stricter measure");
   });
 
   it("the viewer reads the same and changes nothing", () => {

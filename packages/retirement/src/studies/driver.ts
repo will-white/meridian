@@ -1,8 +1,8 @@
-import type { PlanIssue, ResolveResult, SimInput, StudyCandidate, StudyConfirm, StudyObjective, StudyResult, StudyStage } from "@meridian/shared";
-import { Z95, TIE_Z } from "@meridian/shared";
+import type { PlanIssue, ResolveResult, SimInput, StudyCandidate, StudyConfirm, StudyObjective, StudyResult, StudyStage, StudyVerdict } from "@meridian/shared";
+import { RESERVE_Z, Z95, TIE_Z } from "@meridian/shared";
 import { EngineInputError } from "../errors.js";
 import { type CandidateList, type CandidateSpec, changeOf, ruleFamily } from "./candidates.js";
-import { amountOf, breakEvenHeirBp, eligibleKeys, explain, pickWinner, ranked, verdictOf, type Scored } from "./selection.js";
+import { amountOf, breakEvenHeirBp, eligibleKeys, explain, pickWinner, ranked, verdictOf, type Scored, type Selection } from "./selection.js";
 import { type Pair, pairView, type StudyRun, type Track } from "./track.js";
 
 /** The stages of a comparison (optimizers.md §4): screen, refine, final, confirm. */
@@ -69,6 +69,20 @@ export class Field {
 
   scored(): ScoredEntry[] {
     return this.entries.filter(isScored);
+  }
+
+  /** Those of `specs` the field holds with a score. */
+  find(specs: readonly CandidateSpec[]): ScoredEntry[] {
+    return specs.flatMap(({ key }) => this.byKey.get(key) ?? []).filter(isScored);
+  }
+
+  /** Takes in candidates another field scored, and puts them all in order again when one is new. */
+  adopt(some: readonly ScoredEntry[], arrange: Reserves["arrange"]): void {
+    const added = some.filter((e) => !this.byKey.has(e.key));
+    if (added.length === 0) return;
+    for (const e of added) this.byKey.set(e.key, e);
+    const invalid = this.entries.filter((e) => !isScored(e));
+    this.entries.splice(0, this.entries.length, ...arrange([...this.scored(), ...added]), ...invalid);
   }
 
   /** Puts what was added after the first `count` in order of merit, invalid ones last: none is simpler than another, so of a tie the best stands first. */
@@ -259,7 +273,112 @@ export async function compareCandidates(run: StudyRun, plan: ComparisonPlan): Pr
     await field.score(going, "final", full);
     await holdOnFull(field, known, confirmBudget);
   }
-  return (await conclude(field, list.currentKey)).result;
+  return (await conclude(field, list.currentKey, { from: field, arrange: (some) => field.entries.filter((e): e is ScoredEntry => some.includes(e as ScoredEntry)) })).result;
+}
+
+// ---- Reserve choices ----
+
+/**
+ * How many more choices are checked when the first does not hold on fresh paths, and how many are
+ * looked at to choose each. The first check lets a choice without a gain pass once in 40, each of
+ * these once in 400 (`RESERVE_Z`): together no more than 3 in 100, however the choices were found.
+ */
+const MAX_RESERVES = 2;
+const CONTENDERS = 8;
+/** The futures lost on net a reserve may show per this many looked at, and only when no choice shows none. */
+const PATHS_PER_LOST = 10_000;
+
+/** Where a reserve choice comes from. */
+export interface Reserves {
+  /** Everything the search scored, on however many paths. */
+  readonly from: Field;
+  /** Puts choices in the order that breaks a tie, simpler before more complex. */
+  readonly arrange: (some: readonly ScoredEntry[]) => readonly ScoredEntry[];
+  /** The simpler versions a choice has to be worth more than. */
+  readonly simpler?: (choice: CandidateSpec) => readonly CandidateSpec[];
+}
+
+/** One check on fresh paths: every plan that ran on them. */
+type FreshTracks = Map<ScoredEntry, Track>;
+
+/**
+ * The next choice to check after those in `tried` failed theirs, with the plans it was compared with.
+ *
+ * It is chosen on every path seen so far, the full count and the paths of the failed checks: those
+ * decided about other choices, and this one is judged on paths of its own afterwards. A choice that
+ * leads by luck falls back here. Because a loss of a few futures is what refuses good rules, and a
+ * check may miss it, a reserve must fund no fewer futures than the naive plan on all of these paths
+ * (when none does, one fewer in 10,000), and gain in the middle future too. None: nothing is left
+ * that is clearly better than the naive plan.
+ */
+async function nextReserve(field: Field, reserves: Reserves, tried: readonly ScoredEntry[], checks: readonly FreshTracks[], after: number): Promise<{ selection: Selection<ScoredEntry>; looked: ScoredEntry[] } | undefined> {
+  const { run, objective } = field;
+  const { from, arrange, simpler } = reserves;
+  const { full } = run;
+  const amount = amountOf(objective);
+  const naive = field.must(field.naiveKey);
+  const promising = ({ counts, amounts }: Pair, allowed = 0) => (objective === "success" ? counts.won > counts.lost : counts.lost - counts.won <= allowed && amounts.mean > 0);
+
+  const open = from.scored().filter((e) => e !== naive && !tried.includes(e) && promising(run.pair(naive.track, e.track, amount)));
+  // What did as a failed choice did in every future is the same choice.
+  const waiting = distinct([...tried, ...from.best(Infinity, open)], Infinity).filter((e) => !tried.includes(e));
+  // One of each other rule first: what refused a rule refuses its neighbours.
+  const families = new Set(tried.map((e) => ruleFamily(e.label)));
+  const looked: ScoredEntry[] = [];
+  for (const others of [true, false]) {
+    for (const e of waiting) {
+      if (looked.length >= CONTENDERS) break;
+      const family = ruleFamily(e.label);
+      if (looked.includes(e) || (others && families.has(family))) continue;
+      families.add(family);
+      looked.push(e);
+    }
+  }
+
+  const everything = new Map<ScoredEntry, Track>();
+  /** Runs them on every path seen so far; those that fall behind on the full count go no further. */
+  const look = async (some: readonly ScoredEntry[]): Promise<void> => {
+    run.begin("final", some.reduce((n, e) => n + full - e.track.paths, 0) + some.length * checks.length * full + after);
+    await from.score(some, "final", full);
+    for (const e of some) {
+      if (e.track.paths < full || (e !== naive && !promising(run.pair(naive.track, e.track, amount), full / PATHS_PER_LOST))) continue;
+      let all = e.track;
+      for (const [i, check] of checks.entries()) {
+        const track = check.get(e) ?? run.freshTrack(e.track.input, i);
+        check.set(e, track);
+        await run.extend(track, full);
+        all = all.followedBy(track);
+      }
+      everything.set(e, all);
+    }
+  };
+  const pick = (): Selection<ScoredEntry> => {
+    const all = everything.get(naive)!;
+    const standing = (allowed: number) =>
+      [...everything].flatMap(([e, track]) => {
+        const pair = run.pair(all, track, amount);
+        return e !== naive && promising(pair, allowed) && (objective === "success" || pair.amounts.median > 0) ? [e] : [];
+      });
+    const none = standing(0);
+    const stands = none.length > 0 ? none : standing(all.paths / PATHS_PER_LOST);
+    const list = [naive, ...arrange(stands)].map((e) => ({ key: e.key, entry: e, track: everything.get(e)! }));
+    const { leader, winner, tied, eligible } = pickWinner(run, list, list, list[0]!, objective);
+    return { leader: leader.entry, winner: winner.entry, tied, eligible };
+  };
+
+  if (looked.length === 0) return undefined;
+  await look([naive, ...looked]);
+  let selection = pick();
+  if (selection.winner === naive) return undefined;
+  if (simpler !== undefined) {
+    const specs = simpler(selection.leader);
+    await from.score(from.add(specs), "final", full);
+    const versions = from.find(specs).filter((e) => !tried.includes(e) && !everything.has(e));
+    await look(versions);
+    looked.push(...versions);
+    selection = pick();
+  }
+  return selection.winner === naive ? undefined : { selection, looked: looked.filter((e) => e.track.paths === full) };
 }
 
 /** A comparison's answer and the plans on the paths that decide it: the fresh ones, or the full count where nothing is drawn. */
@@ -267,10 +386,17 @@ export interface Conclusion {
   readonly result: ComparisonResult;
   readonly winner: ScoredEntry;
   readonly deciding: ReadonlyMap<string, Track>;
+  /** The number of the check whose fresh paths decide (`freshSeed`). */
+  readonly check: number;
 }
 
-/** Picks among the candidates on the full count, runs the pick again on fresh paths, and gives the verdict with its reasons. */
-export async function conclude(field: Field, currentKey: string, after = 0): Promise<Conclusion> {
+/**
+ * Picks among the candidates on the full count, runs the pick again on fresh paths, and gives the
+ * verdict with its reasons. A pick that does not hold there makes way for a reserve choice, checked
+ * on other fresh paths by a stricter measure; when no reserve holds either, the first pick stands
+ * as not confirmed.
+ */
+export async function conclude(field: Field, currentKey: string, reserves: Reserves, after = 0): Promise<Conclusion> {
   const { run, objective, entries } = field;
   const { full } = run;
   const amount = amountOf(objective);
@@ -278,26 +404,58 @@ export async function conclude(field: Field, currentKey: string, after = 0): Pro
   const current = field.must(currentKey);
   const all = field.scored();
   const finalists = all.filter((e) => e.track.paths === full);
-  const selection = pickWinner(run, all, finalists, naive, objective);
-  const { winner, tied, eligible } = selection;
+  const first = pickWinner(run, all, finalists, naive, objective);
 
-  let confirm: StudyConfirm | undefined;
-  let decisive = { naive: naive.track, winner: winner.track };
-  let deciding = new Map(finalists.map((e) => [e.key, e.track]));
-  if (run.sampled) {
-    const outside = finalists.filter((e) => eligible.has(e.key) && !tied.has(e.key) && e !== naive && e !== current);
+  const checks: FreshTracks[] = [];
+  /** One choice, the naive and the current plan and the runner-up on the next fresh paths. */
+  const checked = async (selection: Selection<ScoredEntry>, among: readonly ScoredEntry[]) => {
+    const { winner, tied, eligible } = selection;
+    const check = checks.length;
+    const outside = among.filter((e) => eligible.has(e.key) && !tied.has(e.key) && e !== naive && e !== current);
     const runnerUp = ranked(run, naive, outside, objective)[0];
     const again = [...new Set([winner, naive, current, ...(runnerUp === undefined ? [] : [runnerUp])])];
     run.begin("confirm", again.length * full + after);
-    const fresh = new Map<ScoredEntry, Track>();
+    const fresh: FreshTracks = new Map();
+    checks.push(fresh);
     for (const e of again) {
-      const track = run.freshTrack(e.track.input);
+      const track = run.freshTrack(e.track.input, check);
       fresh.set(e, track);
       await run.extend(track, full);
     }
+    const against = (e: ScoredEntry) => run.pair(fresh.get(naive)!, fresh.get(e)!, amount);
+    const pair = against(winner);
+    const verdict = winner === naive ? "naive_best" : verdictOf(pair, objective, check === 0 ? Z95 : RESERVE_Z);
+    return { check, selection, winner, again, fresh, pair, against, verdict };
+  };
+
+  let selection = first;
+  let check = 0;
+  let confirm: StudyConfirm | undefined;
+  let decisive = { naive: naive.track, winner: first.winner.track };
+  let deciding = new Map(finalists.map((e) => [e.key, e.track]));
+  let verdict: StudyVerdict = first.winner === naive ? "naive_best" : verdictOf(run.pair(decisive.naive, decisive.winner, amount), objective);
+  let failed: Awaited<ReturnType<typeof checked>>[] = [];
+  if (run.sampled) {
+    let decides = await checked(first, finalists);
+    if (decides.verdict === "not_confirmed") {
+      const tries = [decides];
+      while (tries.length <= MAX_RESERVES) {
+        const next = await nextReserve(field, reserves, tries.map((t) => t.winner), checks, 4 * full + after);
+        if (next === undefined) break;
+        field.adopt(next.looked, reserves.arrange);
+        const reserve = await checked(next.selection, next.looked);
+        tries.push(reserve);
+        if (reserve.verdict !== "beats_naive") continue;
+        decides = reserve;
+        break;
+      }
+      failed = tries.filter((t) => t !== decides);
+    }
+    const { winner, again, fresh, against } = decides;
+    ({ selection, check, verdict } = decides);
     deciding = new Map([...fresh].map(([e, track]) => [e.key, track]));
     decisive = { naive: fresh.get(naive)!, winner: fresh.get(winner)! };
-    const view = (e: ScoredEntry) => ({ score: fresh.get(e)!.score(), pair: pairView(run.pair(decisive.naive, fresh.get(e)!, amount), Z95) });
+    const view = (e: ScoredEntry) => ({ score: fresh.get(e)!.score(), pair: pairView(against(e), Z95) });
     confirm = {
       seed: decisive.winner.input.settings.seed,
       paths: full,
@@ -305,11 +463,14 @@ export async function conclude(field: Field, currentKey: string, after = 0): Pro
       naive: decisive.naive.score(),
       pair: view(winner).pair,
       others: again.filter((e) => e !== winner && e !== naive).map((e) => ({ key: e.key, ...view(e) })),
+      ...(failed.length === 0 ? {} : { failed: failed.map((t) => ({ key: t.winner.key, seed: t.fresh.get(t.winner)!.input.settings.seed, pair: pairView(t.pair, Z95) })) }),
     };
   }
 
+  const { winner, tied } = selection;
+  // Who may be recommended is said of every candidate, on the full count or the paths it has.
+  const eligible = failed.length === 0 && check === 0 ? first.eligible : eligibleKeys(run, naive, field.scored(), objective);
   const pair = run.pair(decisive.naive, decisive.winner, amount);
-  const verdict = winner === naive ? "naive_best" : verdictOf(pair, objective);
   const breakEven = winner === naive || run.frozen.kind === "claiming" ? undefined : breakEvenHeirBp(decisive.naive, decisive.winner);
   const candidates = entries.map((e): StudyCandidate => {
     const { key, label } = e;
@@ -317,6 +478,12 @@ export async function conclude(field: Field, currentKey: string, after = 0): Pro
     const base = { key, label, status: "scored" as const, stage: e.stage, score: e.track.score(), eligible: eligible.has(key), tied: tied.has(key) };
     return e === naive ? base : { ...base, vsNaive: pairView(run.pair(naive.track, e.track, amount), TIE_Z) };
   });
+  const notHeld = (confirm?.failed ?? []).map(({ key, seed, pair: { won, lost, meanDiff, seCents, successDistinct } }): StudyResult["reasons"][number] => ({
+    code: "check_failed",
+    // `moreFail`: what refused it, more futures without enough or no clear gain.
+    data: { key, seed, moreFail: objective !== "success" && successDistinct && lost > won, won, lost, meanDiffCents: meanDiff, ...(seCents === undefined ? {} : { seCents }) },
+  }));
+  const reasons = explain(run, { list: field.scored(), naive, current, selection: { ...selection, eligible }, objective, verdict, fresh: confirm === undefined ? undefined : pair });
   const result: ComparisonResult = {
     objective,
     candidates,
@@ -325,8 +492,9 @@ export async function conclude(field: Field, currentKey: string, after = 0): Pro
     currentKey: current.key,
     ...(confirm === undefined ? {} : { confirm }),
     verdict,
-    reasons: explain(run, { list: all, naive, current, selection, objective, verdict, fresh: confirm === undefined ? undefined : pair }),
+    // Why another choice than the search's leader is named comes first.
+    reasons: check === 0 ? [...reasons, ...notHeld] : [...notHeld, ...reasons],
     ...(breakEven === undefined ? {} : { breakEvenHeirBp: breakEven }),
   };
-  return { result, winner, deciding };
+  return { result, winner, deciding, check };
 }

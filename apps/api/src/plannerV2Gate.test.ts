@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import { type SimOutput } from "@meridian/retirement/node";
 import { createStudyResolver, inputHash, retirementPatch, SAFE_SPENDING_KEY, type RetirementProfileDocInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, G5, Gate, id, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, G5, G6, Gate, id, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The Phase 5 gate (docs/phase-5-plan.md §5; docs/design/phase-5/optimizers.md §13): "optimizer
@@ -219,6 +219,24 @@ describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)("Phase 5 gate, G5: a couple a
     expect(await checkComparison(gate, "G5 roth", answer)).toBe("beats_naive");
     expect(answer.result.reasons.map((x) => x.code)).toContain("success_falls");
     expect(answer.result.candidates.find((c) => c.key === "fill:b1:to90")).toMatchObject({ eligible: false, stage: "final" });
+  }, LONG);
+});
+
+// Not in the design's table: found by the final check of the improvements.
+describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)("Phase 5 gate, G6: one person at work whose best rule passes the search and fails its check", () => {
+  let gate: Gate;
+  beforeAll(async () => {
+    gate = await Gate.open(G6);
+  }, 120_000);
+  afterAll(() => gate?.close());
+
+  it("Roth conversions: the same twice; the first choice does not hold, and the next one, on futures of its own, does", async () => {
+    const answer = await gate.askTwice("G6 roth", gate.planId, ROTH);
+    expect(await checkComparison(gate, "G6 roth", answer)).toBe("beats_naive");
+    // The whole 12% bracket to 80, as the final check found it.
+    expect(answer.result.confirm!.failed).toMatchObject([{ key: "fill:b1:to80", pair: { won: 0, lost: 10 } }]);
+    expect(answer.result.candidates.find((c) => c.key === "fill:b1:to80")).toMatchObject({ eligible: true, vsNaive: { won: 2, lost: 4 } });
+    expect(answer.result.reasons[0]).toMatchObject({ code: "check_failed", data: { key: "fill:b1:to80", moreFail: true } });
   }, LONG);
 });
 
