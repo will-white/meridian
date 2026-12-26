@@ -64,7 +64,7 @@ jobs:
               pnpm --filter @meridian/api exec vitest run src/deployConfig.test.ts src/deployStack.test.ts src/deployScripts.test.ts
               # One test needs root, as the backup container starts: it must have run, not been skipped.
               cd apps/api
-              sudo env "PATH=$PATH" NO_COLOR=1 "TEST_DATABASE_URL=$TEST_DATABASE_URL" node_modules/.bin/vitest run src/deployScripts.test.ts -t "started as root" > "$RUNNER_TEMP/root.txt" 2>&1 || { cat "$RUNNER_TEMP/root.txt"; exit 1; }
+              sudo env "PATH=$PATH" NO_COLOR=1 "TEST_DATABASE_URL=$TEST_DATABASE_URL" ../../node_modules/.bin/vitest run src/deployScripts.test.ts -t "started as root" > "$RUNNER_TEMP/root.txt" 2>&1 || { cat "$RUNNER_TEMP/root.txt"; exit 1; }
               cat "$RUNNER_TEMP/root.txt"
               grep -Eq "Tests +1 passed" "$RUNNER_TEMP/root.txt"
           - name: the app in Chromium
