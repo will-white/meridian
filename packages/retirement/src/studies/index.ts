@@ -5,7 +5,8 @@
  */
 
 import type { StudyInput, StudyNote, StudyResult } from "@meridian/shared";
-import { claimingCandidates, claimsOnFixedLife, conversionWindow, orderCandidates, rothCandidates, rothVariants } from "./candidates.js";
+import { claimingCandidates, claimsOnFixedLife, conversionSteps, conversionWindow, isConversion, listOf, orderCandidates, rothCandidates } from "./candidates.js";
+import { combinedStudy } from "./combined.js";
 import { compareCandidates, type ComparisonResult } from "./driver.js";
 import { solveEarliestRetirement } from "./earliestRetirement.js";
 import { stateModule } from "../tax/charges/index.js";
@@ -18,18 +19,20 @@ export type { PathRange, StudyDeps, StudyProgress } from "./types.js";
 export { freshSeed, MAX_STUDY_PATHS, MIN_STUDY_PATHS } from "./track.js";
 
 const ROTH_SCREEN_PATHS = 2_000;
+const ROTH_FINALISTS = 6;
 const CLAIMING_SCREEN_PATHS = 4_000;
 
-type Outcome = Partial<ComparisonResult> & Pick<StudyResult, "answer"> & { notes?: StudyNote[] };
+type Outcome = Partial<ComparisonResult> & Pick<StudyResult, "answer" | "combined"> & { notes?: StudyNote[] };
 
 async function rothStudy(run: StudyRun, frozen: Extract<StudyInput, { kind: "roth_conversion" }>): Promise<Outcome> {
   const window = conversionWindow(frozen);
+  const steps = conversionSteps(frozen, window);
   const result = await compareCandidates(run, {
     list: rothCandidates(frozen, window),
     objective: frozen.params.objective,
     screenPaths: ROTH_SCREEN_PATHS,
-    finalists: 4,
-    refine: ({ label }) => (window.years === 0 ? [] : rothVariants(label, window)),
+    finalists: ROTH_FINALISTS,
+    refine: { near: ({ label }) => listOf(isConversion(label) ? steps.near(label) : []), fine: ({ label }) => listOf(isConversion(label) ? steps.fine(label) : []) },
   });
   if (window.birthYears.length === 0) return { ...result, reasons: [{ code: "no_pre_tax", data: {} }, ...result.reasons] };
   if (window.years === 0) return { ...result, reasons: [{ code: "no_window", data: { fromYear: window.fromYear, lastAge: window.lastAge } }, ...result.reasons] };
@@ -51,6 +54,8 @@ function answerOf(run: StudyRun, frozen: StudyInput): Promise<Outcome> {
       return rothStudy(run, frozen as Extract<StudyInput, { kind: "roth_conversion" }>);
     case "claiming":
       return claimingStudy(run, frozen as Extract<StudyInput, { kind: "claiming" }>);
+    case "combined":
+      return combinedStudy(run, frozen as Extract<StudyInput, { kind: "combined" }>);
     case "safe_spending":
       return solveSafeSpending(run, frozen.params.targetBp).then((answer) => ({ answer }));
     case "earliest_retirement":

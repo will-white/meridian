@@ -1,5 +1,6 @@
 import type {
   CandidateLabel,
+  CombinedPart,
   EarliestRetirementAnswer,
   PairedDifference,
   PersonId,
@@ -18,7 +19,7 @@ import type {
   StudyStage,
   StudyView,
 } from "@meridian/shared";
-import { roundDivHalfAway, SAFE_SPENDING_KEY } from "@meridian/shared";
+import { canonicalJson, COMBINED_PARTS, roundDivHalfAway, SAFE_SPENDING_KEY } from "@meridian/shared";
 import { shortDate } from "./format.js";
 import type { ChangeNames } from "./retirement.js";
 import { conversionText, orderName, type SettingNames } from "./retirementChoices.js";
@@ -43,6 +44,7 @@ export const STUDY_KINDS: ReadonlyArray<{ kind: StudyKind; question: string; abo
   { kind: "withdrawal_order", question: "Which accounts should pay first?", about: "Tries the withdrawal orders on the plan as it stands, its conversions included." },
   { kind: "roth_conversion", question: "Should I convert to Roth?", about: "Tries conversion rules and yearly amounts against converting nothing." },
   { kind: "claiming", question: "When should we claim?", about: "Tries every whole claiming age from 62 to 70 that is still ahead, for each person." },
+  { kind: "combined", question: "What works best together?", about: "Tries claiming ages, withdrawal orders and Roth conversions together against your plan as it is. The longest study: it takes minutes." },
   { kind: "safe_spending", question: "How much can I spend?", about: "Finds the highest base spending that enough simulated futures can pay." },
   { kind: "earliest_retirement", question: "How early can I retire?", about: "Finds the earliest whole age at which enough simulated futures are funded." },
   { kind: "sensitivity", question: "What if I'm wrong?", about: "Changes returns, spending and the retirement date one at a time." },
@@ -66,6 +68,8 @@ export const defaultQuestion = (kind: StudyKind): StudyQuestion => {
       return { kind, params: { objective: "after_tax_wealth" } };
     case "claiming":
       return { kind, params: { objective: "success" } };
+    case "combined":
+      return { kind, params: { objective: "after_tax_wealth" } };
     case "safe_spending":
       return { kind, params: { targetBp: 9000 } };
     case "earliest_retirement":
@@ -100,6 +104,7 @@ export function questionText(q: StudyQuestion, names: StudyNames = {}): string |
       return null;
     case "roth_conversion":
     case "claiming":
+    case "combined":
       return OBJECTIVE_LABELS[q.params.objective];
     case "safe_spending":
       return `Funded in at least ${percentText(q.params.targetBp)} of futures`;
@@ -138,8 +143,59 @@ export function choiceText(label: CandidateLabel, names: StudyNames = {}): strin
     case "claiming":
       if (label.ages.length === 0) return "Ages as they are";
       return names.people === undefined && label.ages.length === 1 ? `At ${claimAges(label.ages, names)}` : claimAges(label.ages, names);
+    case "combined":
+      return partsOf(label).map((p) => (p.type === "claiming" ? claimText(p, names) : choiceText(p, names))).join("; ");
   }
 }
+
+type Combined = Extract<CandidateLabel, { type: "combined" }>;
+
+/** The part of a combined choice, as that part's own study would name it. */
+export function partOf(label: Combined, part: CombinedPart): CandidateLabel {
+  switch (part) {
+    case "claiming":
+      return { type: "claiming", ages: label.ages };
+    case "order":
+      return { type: "order", order: label.order };
+    case "conversions":
+      return label.conversions;
+  }
+}
+
+/** Its parts in the order they are shown; nobody left to choose an age is no part. */
+const partsOf = (label: Combined): CandidateLabel[] => COMBINED_PARTS.filter((p) => p !== "claiming" || label.ages.length > 0).map((p) => partOf(label, p));
+const claimText = (label: CandidateLabel, names: StudyNames): string => (names.people === undefined ? `Claim ${choiceText(label, names).replace(/^A/, "a")}` : `Claim: ${choiceText(label, names)}`);
+
+const sameLabel = (a: CandidateLabel, b: CandidateLabel): boolean => canonicalJson(a) === canonicalJson(b);
+
+/** The parts in which a combined choice differs from the plan. */
+export function changedParts(r: Pick<StudyResult, "candidates" | "naiveKey">, label: Combined): CombinedPart[] {
+  const plan = candidateOf(r, r.naiveKey)?.label;
+  return plan?.type !== "combined" ? [...COMBINED_PARTS] : COMBINED_PARTS.filter((p) => !sameLabel(partOf(plan, p), partOf(label, p)));
+}
+
+/** A choice of a study: a combined one by what it changes, the rest by name. */
+export function choiceIn(r: Pick<StudyResult, "candidates" | "naiveKey">, label: CandidateLabel, names: StudyNames = {}): string {
+  if (label.type !== "combined") return choiceText(label, names);
+  const parts = changedParts(r, label).map((p) => partOf(label, p));
+  return parts.length === 0 ? "Your plan as it is" : parts.map((p) => (p.type === "claiming" ? claimText(p, names) : choiceText(p, names))).join("; ");
+}
+
+/** "a, b and c"; with semicolons when one of them has a comma of its own. */
+function listed(words: readonly string[]): string {
+  if (words.length < 2) return words.join("");
+  const [between, last] = words.some((w) => w.includes(",")) ? ["; ", "; and "] : [", ", " and "];
+  return `${words.slice(0, -1).join(between)}${last}${words[words.length - 1]!}`;
+}
+
+/** The same as the subject of a sentence. */
+function doingIn(r: Pick<StudyResult, "candidates" | "naiveKey">, label: CandidateLabel, names: StudyNames): string {
+  if (label.type !== "combined") return doingText(label, names);
+  const parts = changedParts(r, label);
+  return parts.length === 0 ? "keeping your plan as it is" : listed(parts.map((p) => doingText(partOf(label, p), names)));
+}
+
+const PART_SUBJECT: Record<CombinedPart, string> = { claiming: "the claiming ages", order: "the withdrawal order", conversions: "the conversions" };
 
 /** A choice as the subject of a sentence: "filling the 12% bracket with conversions". */
 export function doingText(label: CandidateLabel, names: StudyNames = {}): string {
@@ -156,6 +212,8 @@ export function doingText(label: CandidateLabel, names: StudyNames = {}): string
     }
     case "claiming":
       return `claiming at ${label.ages.map((a) => (names.people === undefined && label.ages.length === 1 ? claimAgeText(a) : `${claimAgeText(a)} (${personName(a.personId, names)})`)).join(" and ")}`;
+    case "combined":
+      return listed(partsOf(label).map((p) => doingText(p, names)));
   }
 }
 
@@ -163,6 +221,7 @@ export function doingText(label: CandidateLabel, names: StudyNames = {}): string
 function naivePhrase(result: Pick<StudyResult, "kind">): string {
   if (result.kind === "roth_conversion") return "not converting";
   if (result.kind === "claiming") return "the ages in your plan";
+  if (result.kind === "combined") return "your plan as it is";
   return "paying taxable first";
 }
 
@@ -243,6 +302,8 @@ function naiveBestHeadline(r: StudyResult): string {
       if (r.reasons.some((x) => x.code === "no_pre_tax")) return "There is no pre-tax money to convert.";
       if (r.reasons.some((x) => x.code === "no_window")) return "There is no year to convert in: the plan has none between the start of retirement and the first required withdrawal.";
       return "No conversion beat leaving the money alone.";
+    case "combined":
+      return tied > 1 ? "No other combination was clearly better than your plan as it is." : "No other combination beat your plan as it is.";
     default:
       return tied > 1 ? `${countWord(tied)} orders are equal here. Taxable first is one of them.` : "No other order beat paying taxable first.";
   }
@@ -251,13 +312,13 @@ function naiveBestHeadline(r: StudyResult): string {
 /** One reason with its numbers; null when the headline already says it. */
 function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][number], names: StudyNames): string | null {
   const other = candidateOf(r, typeof data["key"] === "string" ? data["key"] : undefined);
-  const doing = other === undefined ? "the closest choice" : doingText(other.label, names);
+  const doing = other === undefined ? "the closest choice" : doingIn(r, other.label, names);
   const unit = futures(r);
   const cents = (key: string) => String(data[key] ?? "0");
   switch (code) {
     case "no_pre_tax":
     case "no_window":
-      return r.winnerKey === r.naiveKey ? null : code === "no_pre_tax" ? "There is no pre-tax money to convert." : "There is no year between the start of retirement and the first required withdrawal.";
+      return r.kind === "roth_conversion" && r.winnerKey === r.naiveKey ? null : code === "no_pre_tax" ? "There is no pre-tax money to convert." : "There is no year between the start of retirement and the first required withdrawal.";
     case "heir_rate_below_break_even": {
       const heirs = `If your heirs pay ${percentText(Number(data["heirTaxBp"]))}, `;
       const at = Number(data["breakEvenBp"]);
@@ -275,7 +336,7 @@ function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][numbe
       if (data["fresh"] === true) return r.objective === "success" ? `${capital(wonLost(data, unit))}.` : `The average difference on fresh ${unit} was ${aboutDollars(cents("meanDiffCents"))}${data["seCents"] === undefined ? "" : `, with a margin of ${aboutDollars(marginCents(cents("seCents")))} either way`}.`;
       return r.objective === "success" ? `${capital(doing)} came out ahead, but not by more than chance (${wonLost(data, unit)}).` : `${capital(doing)} came out ahead by ${aboutDollars(cents("meanDiffCents"))} on average: too little to matter, or to tell from chance.`;
     case "already_best":
-      if (r.kind === "claiming" && r.winnerKey === r.naiveKey) return null;
+      if ((r.kind === "claiming" || r.kind === "combined") && r.winnerKey === r.naiveKey) return null;
       return r.kind === "roth_conversion" && r.winnerKey === r.naiveKey ? "Your plan does not convert, so there is nothing to change." : "Your plan already does this.";
     case "naive_leads": {
       if (r.objective === "success") return `The closest other choice, ${doing}, was no better (${wonLost(data, unit)}).`;
@@ -305,7 +366,8 @@ function comparisonVerdict(r: StudyResult, names: StudyNames): VerdictText {
   const d = decisiveFigures(r);
   const reasons = r.reasons.flatMap((x) => reasonText(r, x, names) ?? []);
   if (winner === undefined || d === undefined || r.verdict === "naive_best") return { headline: naiveBestHeadline(r), details: reasons, tone: "neutral" };
-  const doing = doingText(winner.label, names);
+  // Three choices do not fit a headline: it says what changes, and the table under it says to what.
+  const doing = winner.label.type === "combined" ? `changing ${listed(changedParts(r, winner.label).map((p) => PART_SUBJECT[p]))}` : doingText(winner.label, names);
   if (r.verdict === "beats_naive") {
     const same = r.candidates.filter((c) => c.tied && c.key !== r.winnerKey).length;
     const equal = same === 0 ? [] : [`${countWord(same)} other ${same === 1 ? "choice is" : "choices are"} the same as far as this simulation can tell; the simplest is named here.`];
@@ -333,6 +395,7 @@ const NOT_APPLICABLE: Record<string, string> = {
   already_retired: "Everyone asked about has already retired.",
   no_person: "That person is not in the household any more.",
   return_shift_limit: "The run settings already shift the returns as far as the planner allows.",
+  no_charges: "This scenario counts no charge beside federal tax.",
 };
 export const notApplicableText = (reason: string | undefined): string => (reason === undefined ? "It does not apply to this plan." : (NOT_APPLICABLE[reason] ?? reason));
 
@@ -443,6 +506,7 @@ export function answerLine(s: Pick<StudyView, "question" | "verdict" | "winner" 
     case "not_confirmed":
       return `${doing} led, but not clearly: nothing here beats ${naivePhrase(kind)} for certain.`;
     case "naive_best":
+      if (kind.kind === "combined") return "No other combination beat your plan as it is.";
       return kind.kind === "claiming" ? "No other claiming ages did better than yours." : kind.kind === "roth_conversion" ? "No conversion beat leaving the money alone." : "No other order beat paying taxable first.";
   }
 }
@@ -478,9 +542,9 @@ export interface StudyProgressView {
   canCancel: boolean;
 }
 
-export function studyProgressView(s: Pick<StudyView, "status" | "stage" | "stalled" | "cancelRequested" | "progressBp" | "pathsDone" | "pathsTotal" | "startedAt" | "createdAt">, nowMs: number, isViewer: boolean): StudyProgressView {
+export function studyProgressView(s: Pick<StudyView, "question" | "status" | "stage" | "stalled" | "cancelRequested" | "progressBp" | "pathsDone" | "pathsTotal" | "startedAt" | "createdAt">, nowMs: number, isViewer: boolean): StudyProgressView {
   const progressBp = Math.max(0, Math.min(10_000, s.progressBp));
-  const statusText = s.stalled ? "The worker stopped answering" : s.cancelRequested ? "Cancelling…" : s.status === "queued" ? "Waiting for the worker" : s.stage === null ? "Starting" : STAGE_TEXT[s.stage];
+  const statusText = s.stalled ? "The worker stopped answering" : s.cancelRequested ? "Cancelling…" : s.status === "queued" ? "Waiting for the worker" : s.stage === null ? "Starting" : s.question.kind === "combined" && s.stage === "screen" ? "Searching the combinations" : STAGE_TEXT[s.stage];
   const elapsed = Math.max(0, nowMs - Date.parse(s.startedAt ?? s.createdAt));
   const parts = [percentText(progressBp, 0), `${countText(s.pathsDone)} of ${countText(s.pathsTotal)} paths`, durationText(elapsed)];
   // The rate so far means something once a tenth is done; the total can still grow, hence "about".
@@ -511,7 +575,7 @@ export type StudyPageState =
   | { kind: "cancelled"; text: string }
   | { kind: "ready"; result: StudyResult; stale: string | null };
 
-export const STALE_TEXT = "Your plan changed since this ran";
+export const STALE_TEXT = "Your plan or the planner changed since this ran";
 
 export function studyPageState(study: StudyDetail | undefined, error: unknown): StudyPageState {
   if (study === undefined) return error ? { kind: "error", error } : { kind: "loading" };
@@ -550,7 +614,7 @@ export interface StudyCard {
   ended: { study: StudyView; text: string } | null;
 }
 
-/** The six cards of a scenario from its studies, newest first. */
+/** The seven cards of a scenario from its studies, newest first. */
 export function studyCards(studies: readonly StudyView[]): StudyCard[] {
   return STUDY_KINDS.map((k) => {
     const own = studies.filter((s) => s.question.kind === k.kind);
@@ -598,7 +662,7 @@ export function saveOptions(r: StudyResult, names: StudyNames = {}): SaveOption[
   if (r.answer?.kind === "sensitivity") return [];
   const scored = r.candidates.filter((c) => c.status === "scored" && c.key !== r.currentKey);
   const first = scored.some((c) => c.key === r.winnerKey) ? r.winnerKey : closestKey(r);
-  return [...scored.filter((c) => c.key === first), ...scored.filter((c) => c.key !== first)].map((c) => ({ key: c.key, label: choiceText(c.label, names) }));
+  return [...scored.filter((c) => c.key === first), ...scored.filter((c) => c.key !== first)].map((c) => ({ key: c.key, label: choiceIn(r, c.label, names) }));
 }
 
 const NAME_MAX = 80;
@@ -607,7 +671,7 @@ const NAME_MAX = 80;
 export function scenarioNameFor(scenario: string, choice: string, taken: readonly string[]): string {
   const used = new Set(taken.map((n) => n.toLowerCase()));
   // A choice that starts with a person's name keeps its capital.
-  const tail = /^(Fill|Convert|Conversions|No|Spend|Retire|Taxable|Pre-tax|Proportional|At)\b/.test(choice) ? choice.charAt(0).toLowerCase() + choice.slice(1) : choice;
+  const tail = /^(Claim|Fill|Convert|Conversions|No|Spend|Retire|Taxable|Pre-tax|Proportional|At)\b/.test(choice) ? choice.charAt(0).toLowerCase() + choice.slice(1) : choice;
   const whole = `${scenario}: ${tail}`;
   const stem = whole.length <= NAME_MAX ? whole : `${whole.slice(0, NAME_MAX - 1).trimEnd()}…`;
   if (!used.has(stem.toLowerCase())) return stem;

@@ -54,6 +54,13 @@ describe("what a study's choice changes", () => {
     expect(change({ type: "schedule" })).toEqual({ patch: {}, settings: { ...settings, conversions: { kind: "schedule" } } });
     expect(change({ type: "claiming", ages: [{ personId: "p2", years: 68, months: 3 }] })).toEqual({ patch: { socialSecurity: { p2: { claimAge: { years: 68, months: 3 } } } }, settings });
 
+    // All three at once: the settings of two of them and the document changes of the claiming ages and the emptied schedule.
+    const ages = [{ personId: "p2" as const, years: 68, months: 3 }];
+    const claim = { socialSecurity: { p2: { claimAge: { years: 68, months: 3 } } } };
+    const rule = { kind: "level" as const, annualCents: "700", window: {} };
+    expect(change({ type: "combined", ages, order, conversions: { type: "conversions", rule } })).toEqual({ patch: claim, settings: { ...settings, withdrawalOrder: order, conversions: rule } });
+    expect(change({ type: "combined", ages, order, conversions: { type: "no_conversions" } })).toEqual({ patch: { rothConversions: null, ...claim }, settings: { ...settings, withdrawalOrder: order, conversions: { kind: "schedule" } } });
+
     const none = change({ type: "no_conversions" });
     const resolve = createStudyResolver(source(), env);
     expect(resolve({}).input!.rothConversions).toHaveLength(1);
@@ -126,5 +133,8 @@ describe("chosenChange: what route 30 saves", () => {
     expect(choiceConflict(retiring, "a58", alone)).toEqual({ personId: "p2", reason: "no_person" });
     expect(choiceConflict(claiming, "late", claimed)).toEqual({ personId: "p2", reason: "no_claim_age" });
     expect(choiceConflict(claiming, "unknown", alone)).toBeUndefined();
+    const combined = result({ kind: "combined", candidates: [{ key: "all", label: { type: "combined", ages, order: { kind: "default", cashReserveCents: "0" }, conversions: { type: "schedule" } }, status: "scored" }] });
+    expect(choiceConflict(combined, "all", both)).toBeUndefined();
+    expect(choiceConflict(combined, "all", alone)).toEqual({ personId: "p2", reason: "no_person" });
   });
 });

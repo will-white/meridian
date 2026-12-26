@@ -55,6 +55,7 @@ const QUESTIONS: Record<StudyKind, StudyQuestion> = {
   safe_spending: { kind: "safe_spending", params: { targetBp: 9000 } },
   earliest_retirement: { kind: "earliest_retirement", params: { who: "p1", targetBp: 9000 } },
   sensitivity: { kind: "sensitivity", params: {} },
+  combined: { kind: "combined", params: { objective: "after_tax_wealth" } },
 };
 const CLAIMING = QUESTIONS.claiming;
 

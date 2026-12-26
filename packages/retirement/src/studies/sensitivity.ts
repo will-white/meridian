@@ -17,13 +17,13 @@ import { lowAndMedian, type StudyRun, type Track } from "./track.js";
 
 /** Seven fixed runs on common random numbers (optimizers.md §5.6): what one change does to the plan. */
 
-const SHIFT_BP = 100;
+export const SHIFT_BP = 100;
 const MAX_SHIFT_BP = 1000;
 
 type Row = SensitivityAnswer["rows"][number];
 type Changed = { input: SimInput } | { reason: NotApplicableReason } | { invalid: string };
 
-function shifted(input: SimInput, bp: number): Changed {
+export function shifted(input: SimInput, bp: number): Changed {
   const own = input.settings.returnShift ?? { stocksBp: 0, bondsBp: 0, billsBp: 0 };
   const returnShift: ReturnShift = { stocksBp: own.stocksBp + bp, bondsBp: own.bondsBp + bp, billsBp: own.billsBp + bp };
   if (Object.values(returnShift).some((v) => Math.abs(v) > MAX_SHIFT_BP)) return { reason: "return_shift_limit" };

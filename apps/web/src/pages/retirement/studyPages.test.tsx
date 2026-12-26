@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../App.js";
 import { exampleComparison } from "../../components/retirement/compareFixtures.js";
 import { metaKey, newestStudyKey, profileKey, scenarioKey, scenariosKey, scenarioStudiesKey, studyKey } from "../../components/retirement/queries.js";
-import { activeStudy, claimingResult, retirementResult, rothResult, sensitivityResult, spendingResult, study } from "../../components/retirement/studyFixtures.js";
+import { activeStudy, claimingResult, combinedResult, retirementResult, rothResult, sensitivityResult, spendingResult, study } from "../../components/retirement/studyFixtures.js";
 import { META, savedProfile, signedIn, text } from "../../components/retirement/testFixtures.js";
 import { localToday } from "../../lib/plan.js";
 
@@ -36,13 +36,13 @@ const page = (s: StudyDetail, role: "owner" | "viewer" = "owner") => text(open(`
 const count = (t: string, what: string) => t.split(what).length - 1;
 
 describe("the Decisions page (optimizers.md §12)", () => {
-  it("six questions without an answer: the owner can run each, the viewer sees no control", () => {
+  it("seven questions without an answer: the owner can run each, the viewer sees no control", () => {
     const owner = open("/retirement/decisions", []);
-    expect(count(text(owner), "No answer yet.")).toBe(6);
-    expect(count(owner, 'type="submit"')).toBe(6);
+    expect(count(text(owner), "No answer yet.")).toBe(7);
+    expect(count(owner, 'type="submit"')).toBe(7);
     expect(text(owner)).toContain("Futures that must be funded (%)");
     const viewer = open("/retirement/decisions", [], { role: "viewer" });
-    expect(count(text(viewer), "No answer yet.")).toBe(6);
+    expect(count(text(viewer), "No answer yet.")).toBe(7);
     expect(viewer).not.toContain("<form");
     expect(viewer).not.toContain("disabled");
   });
@@ -52,12 +52,12 @@ describe("the Decisions page (optimizers.md §12)", () => {
     expect(text(open("/retirement/decisions", [], { none: true, role: "viewer" }))).not.toContain("Set up your profile");
     const broken = open("/retirement/decisions", [], { issues: [{ code: "x", severity: "error", path: "settings.paths", message: "Too many paths" }] });
     expect(text(broken)).toContain("This plan cannot be simulated yet. Too many paths Open the run settings");
-    expect(count(text(broken), "The plan has an error to fix first")).toBe(6);
+    expect(count(text(broken), "The plan has an error to fix first")).toBe(7);
   });
 
   it("the latest answer with its date and stale mark, and one failed since", () => {
     const t = text(open("/retirement/decisions", [study(rothResult(), { id: "e0000000-0000-4000-8000-000000000009", status: "failed", errorCode: "timeout", result: null }), study(rothResult(), { current: false })]));
-    expect(t).toContain("beats not converting. 10/14/26 · Most left after tax Your plan changed since this ran. See the answer");
+    expect(t).toContain("beats not converting. 10/14/26 · Most left after tax Your plan or the planner changed since this ran. See the answer");
     expect(t).toContain("longer than its time limit");
   });
 
@@ -70,11 +70,11 @@ describe("the Decisions page (optimizers.md §12)", () => {
   it("while one runs its card shows it and the others wait, for another scenario's study too", () => {
     const html = open("/retirement/decisions", [activeStudy(rothResult())]);
     expect(text(html)).toContain("Looking at every choice Cancel");
-    expect(count(text(html), "One study at a time")).toBe(5);
+    expect(count(text(html), "One study at a time")).toBe(6);
     expect(text(open("/retirement/decisions", [activeStudy(rothResult())], { role: "viewer" }))).not.toContain("Cancel");
     const other = text(open("/retirement/decisions", [], { other: activeStudy(rothResult(), { scenarioId: "b0000000-0000-4000-8000-000000000002", scenarioName: "Convert" }) }));
     expect(other).toContain("A study of Convert is running.");
-    expect(count(other, "One study at a time")).toBe(6);
+    expect(count(other, "One study at a time")).toBe(7);
   });
 });
 
@@ -102,6 +102,22 @@ describe("a study's page", () => {
     expect(s).not.toContain("Save as a scenario");
   });
 
+  it("combined: what to change and what each part brings, the check, what it depends on, the rules it rests on", () => {
+    const t = page(study(combinedResult()));
+    for (const part of ["What works best together?", "What to change", "On its own", "Its share", "All together", "Does it hold up?", "What it depends on", "Returns 1 point lower a year", "The last round", "The search ran 344 combinations", "If your heirs pay another rate", "Social Security received", "not a forecast", "Save as a scenario"]) expect(t).toContain(part);
+    expect(t).not.toContain("This study changes one thing");
+    expect(open(`/retirement/decisions/${study(combinedResult()).id}`, [study(combinedResult())])).toContain('href="/retirement/rules"');
+    const viewer = page(study(combinedResult()), "viewer");
+    expect(viewer).toContain("What to change");
+    for (const control of ["Save as a scenario", "Delete", "Run again", "Change it in"]) expect(viewer).not.toContain(control);
+    expect(page(activeStudy(combinedResult()))).toContain("Searching the combinations");
+    // A choice the fresh futures did not confirm is not something to change.
+    expect(page(study(combinedResult({ verdict: "not_confirmed" })))).toContain("What led the search");
+    const plan = page(study(combinedResult({ winnerKey: "plan", verdict: "naive_best", confirm: undefined, combined: { combinations: 13122, tried: 344, parts: [], conditions: [] } })));
+    expect(plan).toContain("No other combination beat your plan as it is.");
+    for (const card of ["What to change", "What it depends on"]) expect(plan).not.toContain(card);
+  });
+
   it("running, stalled, failed, cancelled and out of date", () => {
     expect(page(activeStudy(rothResult()))).toContain("Bank syncs wait until this finishes.");
     expect(page(activeStudy(rothResult(), { stalled: true }))).toContain("The worker stopped answering Cancel");
@@ -109,6 +125,6 @@ describe("a study's page", () => {
     expect(page(failed)).toContain("Run again");
     expect(page(failed, "viewer")).not.toContain("Run again");
     expect(page(study(rothResult(), { status: "cancelled", result: null }))).toContain("This study was cancelled.");
-    expect(page(study(rothResult(), { current: false }))).toContain("Your plan changed since this ran.");
+    expect(page(study(rothResult(), { current: false }))).toContain("Your plan or the planner changed since this ran.");
   });
 });

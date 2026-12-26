@@ -31,6 +31,7 @@ const QUESTIONS: Record<StudyKind, StudyQuestion> = {
   safe_spending: { kind: "safe_spending", params: { targetBp: 9000 } },
   earliest_retirement: { kind: "earliest_retirement", params: { who: "p1", targetBp: 9000 } },
   sensitivity: { kind: "sensitivity", params: {} },
+  combined: { kind: "combined", params: { objective: "after_tax_wealth" } },
 };
 
 describe.skipIf(!TEST_DATABASE_URL)("retirement.study on the real engine", () => {
@@ -76,11 +77,12 @@ describe.skipIf(!TEST_DATABASE_URL)("retirement.study on the real engine", () =>
       const result = await study(kind, threaded);
       results.set(kind, result);
       expect(result.kind).toBe(kind);
-      if (["withdrawal_order", "roth_conversion", "claiming"].includes(kind)) {
+      if (["withdrawal_order", "roth_conversion", "claiming", "combined"].includes(kind)) {
         expect(result.candidates.some((c) => c.key === result.winnerKey && c.status === "scored")).toBe(true);
         expect(result.verdict).toBeDefined();
       } else expect(result.answer?.kind).toBe(kind);
-    }, 180_000);
+      // The combined study looks at a few hundred plans where the others look at a few dozen.
+    }, kind === "combined" ? 600_000 : 180_000);
   }
 
   it("inline, the same question gives the same result", async () => {

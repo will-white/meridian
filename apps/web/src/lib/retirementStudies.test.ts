@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { claimingResult, pair, retirementResult, rothResult, sensitivityResult, spendingResult, study, activeStudy } from "../components/retirement/studyFixtures.js";
-import { aboutDollars, answerLine, breakEvenText, choiceText, doingText, planErrorLink, saveOptions, scenarioNameFor, startQuestion, studyBlocked, studyCards, studyPageState, studyProgressView, verdictText, type StudyNames } from "./retirementStudies.js";
-import { ageRows, checkRows, choiceRows, claimingDisagreement, claimingGrid, claimingShortList, conversionFacts, heirRateRows, pointsText, probeRows, sensitivityRows, spendingCurve, taxesView } from "./retirementStudyViews.js";
+import { claimingResult, combinedResult, pair, retirementResult, rothResult, sensitivityResult, spendingResult, study, activeStudy } from "../components/retirement/studyFixtures.js";
+import { aboutDollars, answerLine, breakEvenText, choiceIn, choiceText, doingText, planErrorLink, saveOptions, scenarioNameFor, startQuestion, studyBlocked, studyCards, studyPageState, studyProgressView, verdictText, type StudyNames } from "./retirementStudies.js";
+import { ageRows, checkRows, choiceRows, claimingDisagreement, claimingGrid, claimingShortList, conditionRows, conversionFacts, gainHeading, heirRateRows, partRows, pointsText, probeRows, sensitivityRows, spendingCurve, taxesView } from "./retirementStudyViews.js";
 
 const RATES = [0.1, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37];
 const NAMES: StudyNames = { people: { p1: "Alex", p2: "Sam" }, setting: { rates: RATES } };
@@ -193,7 +193,7 @@ describe("states", () => {
     expect(studyPageState(study(r, { status: "failed", errorCode: "timeout", result: null }), null)).toMatchObject({ kind: "failed", text: expect.stringContaining("time limit") });
     expect(studyPageState(study(r, { status: "cancelled", result: null }), null).kind).toBe("cancelled");
     expect(studyPageState(study(r), null)).toMatchObject({ kind: "ready", stale: null });
-    expect(studyPageState(study(r, { current: false }), null)).toMatchObject({ stale: "Your plan changed since this ran" });
+    expect(studyPageState(study(r, { current: false }), null)).toMatchObject({ stale: "Your plan or the planner changed since this ran" });
   });
 
   it("progress: the time left from the rate so far, once a tenth is done; a worker that stopped", () => {
@@ -208,7 +208,7 @@ describe("states", () => {
     const older = study(rothResult(), { id: "e0000000-0000-4000-8000-000000000002" });
     const cards = studyCards([study(rothResult(), { status: "failed", errorCode: "timeout" }), study(rothResult()), older, activeStudy(claimingResult())]);
     const roth = cards.find((c) => c.kind === "roth_conversion")!;
-    expect([cards.length, roth.latest!.id, roth.earlier.length, roth.ended!.text.includes("time limit"), roth.active]).toEqual([6, study(rothResult()).id, 1, true, null]);
+    expect([cards.length, roth.latest!.id, roth.earlier.length, roth.ended!.text.includes("time limit"), roth.active]).toEqual([7, study(rothResult()).id, 1, true, null]);
     expect(cards.find((c) => c.kind === "claiming")).toMatchObject({ latest: null, active: { status: "running" } });
   });
 
@@ -279,5 +279,78 @@ describe("when the plan's own claiming ages stand", () => {
 
   it("a yearly amount has no cents", () => {
     expect(choiceText({ type: "conversions", rule: { kind: "level", annualCents: "6300000", window: {} } }, NAMES)).toBe("Convert $63,000 a year (today's dollars)");
+  });
+});
+
+describe("a combined answer (docs/improvements.md)", () => {
+  const r = combinedResult();
+
+  it("the headline says what changes and by how much on the fresh futures, against the plan as it is", () => {
+    const v = verdictText(r, NAMES);
+    expect(v.headline).toBe("Changing the claiming ages, the withdrawal order and the conversions leaves about $300,000 more after tax than your plan as it is, and it was better in 99% of futures.");
+    expect(v.details).toEqual(["It is ahead of your plan as it is whatever tax your heirs pay."]);
+    expect(gainHeading(r)).toBe("Average gain against your plan");
+    expect(verdictText(combinedResult({ winnerKey: "claiming" }), NAMES).headline).toMatch(/^Changing the claiming ages leaves about/);
+  });
+
+  it("part by part: the plan's choice, the new one, what it does alone and its share; the shares add up to the whole", () => {
+    const parts = partRows(r, NAMES)!;
+    expect(parts.rows.map((x) => [x.label, x.plan, x.choice, x.alone, x.added, x.share])).toEqual([
+      ["Claiming ages", "Alex at 66, Sam at 66", "Alex at 70, Sam at 66", "+$99,000", "+$145,000", "+$120,000"],
+      ["Withdrawal order", "Taxable first", "Pre-tax first, up to the top of the 10% bracket", "−$20,000", "+$19,000", "−$10,000"],
+      ["Roth conversions", "No conversions", "Fill the 22% bracket with conversions until 77, with no IRMAA surcharge", "+$175,000", "+$201,000", "+$190,000"],
+    ]);
+    expect(parts).toMatchObject({ whole: "+$300,000", shares: true });
+    // A part the choice leaves alone has no share.
+    const one = partRows(combinedResult({ winnerKey: "claiming", combined: { ...r.combined!, parts: r.combined!.parts.slice(0, 1) } }), NAMES)!;
+    expect(one.rows.map((x) => [x.changed, x.share])).toEqual([[true, "+$120,000"], [false, "—"], [false, "—"]]);
+    // By success the shares are futures.
+    const success = partRows(combinedResult({ objective: "success" }), NAMES)!;
+    expect([success.whole, ...success.rows.map((x) => x.share)]).toEqual(["+100", "+60", "+5", "+35"]);
+    expect(partRows(combinedResult({ winnerKey: "plan", verdict: "naive_best" }), NAMES)).toBeNull();
+  });
+
+  it("what it depends on: other returns, the charges, the heirs", () => {
+    expect(conditionRows(r).map((x) => [x.label, x.gain, x.note])).toEqual([
+      ["As your plan assumes", "+$300,000", undefined],
+      ["Returns 1 point higher a year", "+$520,000", undefined],
+      ["Returns 1 point lower a year", "+$9,000", "within chance"],
+      ["Without IRMAA, the marketplace and state tax", "—", "This scenario counts no charge beside federal tax."],
+    ]);
+    expect(heirRateRows(r).filter((x) => x.rate === "0%" || x.own).map((x) => x.gain)).toEqual(["+$300,000", "+$344,000"]);
+    expect(taxesView(r, NAMES)).toMatchObject({ winner: "The new choice", naive: "Your plan" });
+    expect(conversionFacts(r)).toHaveLength(2);
+  });
+
+  it("choices by what they change; the name of a saved one", () => {
+    expect(choiceRows(r, NAMES).map((x) => x.choice)).toEqual([
+      "Claim: Alex at 70, Sam at 66; Pre-tax first, up to the top of the 10% bracket; Fill the 22% bracket with conversions until 77, with no IRMAA surcharge",
+      "Claim: Alex at 70, Sam at 66; Fill the 22% bracket with conversions until 77, with no IRMAA surcharge",
+      "Claim: Alex at 70, Sam at 66",
+      "Your plan as it is",
+    ]);
+    expect(saveOptions(r, NAMES).map((o) => o.key)).toEqual(["all", "claiming", "two"]);
+    expect(scenarioNameFor("Base plan", saveOptions(r, NAMES)[1]!.label, [])).toBe("Base plan: claim: Alex at 70, Sam at 66");
+    const alone = r.candidates[1]!.label;
+    expect(choiceIn(r, alone.type === "combined" ? { ...alone, ages: alone.ages.slice(0, 1) } : alone)).toBe("Claim at 70");
+    expect(answerLine(study(r), NAMES)).toBe("Claiming at 70 (Alex) and 66 (Sam); paying pre-tax first, up to the top of the 10% bracket; and filling the 22% bracket with conversions until 77, with no IRMAA surcharge beats your plan as it is.");
+  });
+
+  it("nothing better: the plan stands, with the closest choice and why", () => {
+    const none = combinedResult({ winnerKey: "plan", verdict: "naive_best", breakEvenHeirBp: undefined, combined: { ...r.combined!, parts: [], conditions: [] }, reasons: [
+      { code: "no_pre_tax", data: {} },
+      { code: "success_falls", data: { key: "all", won: 2, lost: 40, fresh: false } },
+      { code: "naive_leads", data: { key: "claiming", won: 0, lost: 0, meanDiffCents: "-1234500" } },
+      { code: "already_best", data: { key: "plan" } },
+    ] });
+    const v = verdictText(none, NAMES);
+    expect(v.headline).toBe("No other combination beat your plan as it is.");
+    expect(v.details).toEqual([
+      "There is no pre-tax money to convert.",
+      "Claiming at 70 (Alex) and 66 (Sam); paying pre-tax first, up to the top of the 10% bracket; and filling the 22% bracket with conversions until 77, with no IRMAA surcharge has the highest average, but more futures fail with it (2 futures better, 40 worse), so it is not recommended.",
+      "The closest other choice, claiming at 70 (Alex) and 66 (Sam), came out $12,300 behind on average.",
+    ]);
+    expect(conditionRows(none)).toEqual([]);
+    expect(answerLine(study(none), NAMES)).toBe("No other combination beat your plan as it is.");
   });
 });

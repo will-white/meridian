@@ -30,6 +30,11 @@ export function candidateChange(label: CandidateLabel, settings: RunSettings): S
       return { patch: {}, settings: { ...settings, conversions: label.rule } };
     case "claiming":
       return { patch: { socialSecurity: Object.fromEntries(label.ages.map(({ personId, years, months }) => [personId, { claimAge: { years, months } }])) }, settings };
+    case "combined": {
+      // The three touch different places: the ages the document's benefits, the others the settings and the listed conversions.
+      const converting = candidateChange(label.conversions, { ...settings, withdrawalOrder: label.order });
+      return { patch: { ...converting.patch, ...candidateChange({ type: "claiming", ages: label.ages }, settings).patch }, settings: converting.settings };
+    }
   }
 }
 
@@ -84,7 +89,7 @@ export interface ChoiceConflict {
 /** The first person the choice `key` cannot be applied to in the plan's effective document `doc`; undefined when it fits. Ask it before `chosenChange`. */
 export function choiceConflict(result: StudyResult, key: string, doc: Pick<RetirementProfileDoc, "people" | "socialSecurity">): ChoiceConflict | undefined {
   const label = result.candidates.find((c) => c.key === key)?.label;
-  const claims = label?.type === "claiming" ? label.ages : [];
+  const claims = label?.type === "claiming" || label?.type === "combined" ? label.ages : [];
   const retires = result.answer?.kind === "earliest_retirement" ? (result.answer.options.find((o) => o.key === key)?.ages ?? []) : [];
   for (const { personId } of [...claims, ...retires]) if (doc.people[personId] === undefined) return { personId, reason: "no_person" };
   for (const { personId } of claims) if (doc.socialSecurity[personId]?.mode !== "estimate") return { personId, reason: "no_claim_age" };

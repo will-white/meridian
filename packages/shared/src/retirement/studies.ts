@@ -15,7 +15,7 @@ import { WithdrawalOrderConfig } from "./strategy.js";
  * is what the study routes answer.
  */
 
-export const StudyKind = z.enum(["withdrawal_order", "roth_conversion", "claiming", "safe_spending", "earliest_retirement", "sensitivity"]);
+export const StudyKind = z.enum(["withdrawal_order", "roth_conversion", "claiming", "safe_spending", "earliest_retirement", "sensitivity", "combined"]);
 export type StudyKind = z.infer<typeof StudyKind>;
 
 export const StudyObjective = z.enum(["after_tax_wealth", "lifetime_income", "success"]);
@@ -36,6 +36,9 @@ export const ClaimingStudyParams = z.object({ objective: StudyObjective.extract(
 export const SafeSpendingStudyParams = z.object({ targetBp: TargetBp }).strict();
 export const EarliestRetirementStudyParams = z.object({ who: z.enum(["p1", "p2", "together"]).default("together"), targetBp: TargetBp }).strict();
 
+/** The combined study may rank by any objective: each part's own study can be asked of it. */
+export const CombinedStudyParams = z.object({ objective: StudyObjective.default("after_tax_wealth") }).strict();
+
 /** A study's question: its kind and that kind's own options (bounded shapes: the body of route 25 embeds them). */
 export const StudyQuestion = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("withdrawal_order"), params: NoParams }).strict(),
@@ -44,6 +47,7 @@ export const StudyQuestion = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("safe_spending"), params: SafeSpendingStudyParams }).strict(),
   z.object({ kind: z.literal("earliest_retirement"), params: EarliestRetirementStudyParams }).strict(),
   z.object({ kind: z.literal("sensitivity"), params: NoParams }).strict(),
+  z.object({ kind: z.literal("combined"), params: CombinedStudyParams }).strict(),
 ]);
 export type StudyQuestion = z.infer<typeof StudyQuestion>;
 
@@ -94,6 +98,7 @@ export const StudyInput: z.ZodType<StudyInput, z.ZodTypeDef, unknown> = z.discri
   z.object({ ...studyInputBase, kind: z.literal("safe_spending"), params: SafeSpendingStudyParams }).strict(),
   z.object({ ...studyInputBase, kind: z.literal("earliest_retirement"), params: EarliestRetirementStudyParams }).strict(),
   z.object({ ...studyInputBase, kind: z.literal("sensitivity"), params: NoParams }).strict(),
+  z.object({ ...studyInputBase, kind: z.literal("combined"), params: CombinedStudyParams }).strict(),
 ]);
 
 // ---- The result ----
@@ -103,14 +108,25 @@ const Count = z.number().int().min(0);
 /** Wilson 95% bounds in basis points. */
 const Ci95Bp = z.tuple([z.number().int(), z.number().int()]);
 
-/** What a candidate is, in terms the page puts into words. */
-export const CandidateLabel = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("order"), order: WithdrawalOrderConfig }).strict(),
+const conversionLabels = [
   z.object({ type: z.literal("no_conversions") }).strict(),
   /** The profile's own list of conversions. */
   z.object({ type: z.literal("schedule") }).strict(),
   z.object({ type: z.literal("conversions"), rule: ConversionRule }).strict(),
-  z.object({ type: z.literal("claiming"), ages: z.array(z.object({ personId: PersonId, years: z.number().int(), months: z.number().int() }).strict()) }).strict(),
+] as const;
+export const ConversionLabel = z.discriminatedUnion("type", [...conversionLabels]);
+export type ConversionLabel = z.infer<typeof ConversionLabel>;
+
+/** The people with an estimate and the age each claims at. */
+const ClaimAges = z.array(z.object({ personId: PersonId, years: z.number().int(), months: z.number().int() }).strict());
+
+/** What a candidate is, in terms the page puts into words. */
+export const CandidateLabel = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("order"), order: WithdrawalOrderConfig }).strict(),
+  ...conversionLabels,
+  z.object({ type: z.literal("claiming"), ages: ClaimAges }).strict(),
+  /** All three choices at once. */
+  z.object({ type: z.literal("combined"), ages: ClaimAges, order: WithdrawalOrderConfig, conversions: ConversionLabel }).strict(),
 ]);
 export type CandidateLabel = z.infer<typeof CandidateLabel>;
 
@@ -207,6 +223,8 @@ export const NOT_APPLICABLE_REASONS = [
   "no_person",
   /** The settings already carry the largest return shift. */
   "return_shift_limit",
+  /** No charge beside federal tax is on. */
+  "no_charges",
 ] as const;
 export type NotApplicableReason = (typeof NOT_APPLICABLE_REASONS)[number];
 
@@ -295,6 +313,49 @@ export type SensitivityAnswer = z.infer<typeof SensitivityAnswer>;
 export const StudyAnswer = z.discriminatedUnion("kind", [SafeSpendingAnswer, EarliestRetirementAnswer, SensitivityAnswer]);
 export type StudyAnswer = z.infer<typeof StudyAnswer>;
 
+export const COMBINED_PARTS = ["claiming", "order", "conversions"] as const;
+export const CombinedPart = z.enum(COMBINED_PARTS);
+export type CombinedPart = z.infer<typeof CombinedPart>;
+
+/** What the combined choice is measured under once more, beside the plan as it is. */
+export const CombinedCondition = z.enum(["returns_up", "returns_down", "charges_off"]);
+export type CombinedCondition = z.infer<typeof CombinedCondition>;
+
+/**
+ * What only a combined study says (docs/improvements.md, "Combined retirement study"). Everything
+ * but the counts of the search is measured on the paths that decide the verdict, and is absent when
+ * the plan as it is came out best.
+ */
+export const CombinedFindings = z
+  .object({
+    /** Whole combinations of the three first lists, and how many combinations were scored, variants of a rule included. */
+    combinations: Count,
+    tried: Count,
+    /** One entry per part the choice changes. */
+    parts: z.array(
+      z
+        .object({
+          part: CombinedPart,
+          /** The plan with this part alone changed, against the plan. */
+          alone: PairedDifference,
+          /** The whole choice, against the same choice with this part left as the plan has it: what the part adds to the others. */
+          added: PairedDifference,
+          /**
+           * This part's share of the whole difference: its average effect over every order in which
+           * the changed parts could be added one by one (the Shapley value). The shares add up to the
+           * whole: `futures` to the futures won less those lost, `amount` to the mean difference.
+           */
+          futures: z.number().int(),
+          amount: Cents,
+        })
+        .strict(),
+    ),
+    /** The same choice against the plan when something else is assumed. */
+    conditions: z.array(z.object({ condition: CombinedCondition, status: z.enum(["scored", "invalid", "not_applicable"]), reason: z.string().optional(), pair: PairedDifference.optional() }).strict()),
+  })
+  .strict();
+export type CombinedFindings = z.infer<typeof CombinedFindings>;
+
 export const StudyVerdict = z.enum(["beats_naive", "mixed", "not_confirmed", "naive_best"]);
 export type StudyVerdict = z.infer<typeof StudyVerdict>;
 
@@ -346,6 +407,8 @@ export const StudyResult = z
     currentKey: z.string().optional(),
     confirm: StudyConfirm.optional(),
     answer: StudyAnswer.optional(),
+    /** Combined studies only; their `candidates` are those of the last round, all on the full count. */
+    combined: CombinedFindings.optional(),
     verdict: StudyVerdict.optional(),
     /** Each reason with the numbers it rests on (cents as strings, counts and basis points as integers). */
     reasons: z.array(z.object({ code: StudyReasonCode, data: z.record(z.union([z.string(), z.number().int(), z.boolean()])) }).strict()),

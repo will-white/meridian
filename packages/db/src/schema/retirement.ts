@@ -30,7 +30,7 @@ export const SIM_RUN_SERIES_KINDS = [
   "ending_deferred_real_cents",
 ] as const;
 /** `plan_study.kind` (shared `StudyKind`). */
-export const STUDY_KINDS = ["withdrawal_order", "roth_conversion", "claiming", "safe_spending", "earliest_retirement", "sensitivity"] as const;
+export const STUDY_KINDS = ["withdrawal_order", "roth_conversion", "claiming", "safe_spending", "earliest_retirement", "sensitivity", "combined"] as const;
 /** `sim_run_series.encoding` (shared `SeriesEncoding`): signed 64-bit or 16-bit integers, little-endian, path 0 first. */
 export const SERIES_ENCODINGS = ["i64le", "i16le"] as const;
 /** `sim_run.return_model`, a copy of `input.settings.returnModel.kind` for lists (shared `ReturnModelKind`; no database CHECK). */
@@ -319,7 +319,7 @@ export const planStudy = pgTable(
     index("plan_study_scenario_idx").on(t.scenarioId, t.kind, t.createdAt.desc()),
     index("plan_study_hash_idx").on(t.studyHash),
     uniqueIndex("plan_study_active_idx").on(sql`(true)`).where(sql`"status" IN ('queued', 'running')`),
-    check("plan_study_kind_check", sql`"kind" IN ('withdrawal_order', 'roth_conversion', 'claiming', 'safe_spending', 'earliest_retirement', 'sensitivity')`),
+    check("plan_study_kind_check", sql`"kind" IN ('withdrawal_order', 'roth_conversion', 'claiming', 'safe_spending', 'earliest_retirement', 'sensitivity', 'combined')`),
     check("plan_study_status_check", sql`"status" IN ('queued', 'running', 'done', 'failed', 'cancelled')`),
     check("plan_study_seed_check", sql`"seed" >= 0 AND "seed" <= 4294967295`),
     check("plan_study_paths_check", sql`"paths_total" >= 0 AND "paths_done" >= 0`),

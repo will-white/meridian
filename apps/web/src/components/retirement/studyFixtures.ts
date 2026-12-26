@@ -80,6 +80,46 @@ export function claimingResult(o: Partial<StudyResult> = {}): StudyResult {
   });
 }
 
+/**
+ * Claiming later, another order and conversions together leave 300,000 dollars more on fresh paths:
+ * their shares are 120,000, −10,000 and 190,000. The plan claims at 66 and 66, pays taxable first and
+ * converts nothing. The winner leaves 500,000 more free and 200,000 less deferred: 300,000 at a heirs'
+ * rate of 0, and 500,000 − 0.78 × 200,000 = 344,000 at 22%.
+ */
+export function combinedResult(o: Partial<StudyResult> = {}): StudyResult {
+  type Label = Extract<StudyCandidate["label"], { type: "combined" }>;
+  const ages = (a: number, b: number): Label["ages"] => [{ personId: "p1", years: a, months: 0 }, { personId: "p2", years: b, months: 0 }];
+  const plan: Label = { type: "combined", ages: ages(66, 66), order: { kind: "default", cashReserveCents: "0" }, conversions: { type: "no_conversions" } };
+  const rule = { type: "conversions" as const, rule: { kind: "fill" as const, bracket: 2, irmaaTier: 0, underAcaLimit: false, shareBp: 10000, window: { lastAge: 77 } } };
+  const all: Label = { type: "combined", ages: ages(70, 66), order: { kind: "bracket_fill", bracket: 0, cashReserveCents: "0" }, conversions: rule };
+  const winner = score({ successPaths: 9100, freeMean: "150000000", deferredMean: "130000000", federalTaxMean: "35000000", convertedMean: "70000000", convertingYears: 100000, taxFromPreTaxYears: 10000 });
+  return StudyResult.parse({
+    schemaVersion: 1, kind: "combined", objective: "after_tax_wealth", heirTaxBp: 2200, chargesModelled: { irmaa: true, aca: true, stateTax: true }, digest: "0123abcd",
+    candidates: [
+      candidate("plan", plan),
+      candidate("claiming", { ...plan, ages: ages(70, 66) }, { vsNaive: pair("10000000") }),
+      candidate("two", { ...all, order: plan.order }, { vsNaive: pair("28100000") }),
+      candidate("all", all, { score: winner, vsNaive: pair("31000000"), tied: true }),
+    ],
+    winnerKey: "all", naiveKey: "plan", currentKey: "plan",
+    confirm: { seed: 2147483649, paths: 10000, winner, naive: score(), pair: pair("30000000", { won: 110, lost: 10 }), others: [{ key: "claiming", score: score(), pair: pair("9900000") }] },
+    combined: {
+      combinations: 13122, tried: 344,
+      parts: [
+        { part: "claiming", alone: pair("9900000"), added: pair("14500000"), futures: 60, amount: "12000000" },
+        { part: "order", alone: pair("-2000000"), added: pair("1900000"), futures: 5, amount: "-1000000" },
+        { part: "conversions", alone: pair("17500000"), added: pair("20100000"), futures: 35, amount: "19000000" },
+      ],
+      conditions: [
+        { condition: "returns_up", status: "scored", pair: pair("52000000") },
+        { condition: "returns_down", status: "scored", pair: pair("900000", { moneyDistinct: false }) },
+        { condition: "charges_off", status: "not_applicable", reason: "no_charges" },
+      ],
+    },
+    verdict: "beats_naive", reasons: [], breakEvenHeirBp: -15000, notes: [], ...o,
+  });
+}
+
 const solver = (kind: "safe_spending" | "earliest_retirement" | "sensitivity", answer: unknown, notes: string[] = []): StudyResult =>
   StudyResult.parse({ schemaVersion: 1, kind, heirTaxBp: 2200, chargesModelled: { irmaa: true, aca: true, stateTax: true }, digest: "0123abcd", candidates: [], answer, reasons: [], notes });
 
@@ -122,7 +162,7 @@ export const sensitivityResult = (): StudyResult => {
 };
 
 export const questionOf = (r: StudyResult): StudyQuestion =>
-  StudyQuestion.parse({ kind: r.kind, params: r.kind === "roth_conversion" || r.kind === "claiming" ? { objective: r.objective } : {} });
+  StudyQuestion.parse({ kind: r.kind, params: r.kind === "roth_conversion" || r.kind === "claiming" || r.kind === "combined" ? { objective: r.objective } : {} });
 
 /** A finished study, or one in another state when `o` says so. */
 export function study(result: StudyResult, o: Partial<StudyDetail> = {}): StudyDetail {

@@ -28,7 +28,10 @@ describe("study documents (optimizers.md §6)", () => {
       safe_spending: { targetBp: 9000 },
       earliest_retirement: { who: "together", targetBp: 9000 },
       sensitivity: {},
+      combined: { objective: "after_tax_wealth" },
     });
+    // Each part's own study can rank by an objective of its own; the combined one takes them all.
+    for (const objective of ["after_tax_wealth", "lifetime_income", "success"]) expect(StudyQuestion.safeParse({ kind: "combined", params: { objective } }).success, objective).toBe(true);
     expect(StudyQuestion.safeParse({ kind: "claiming", params: { objective: "after_tax_wealth" } }).success).toBe(false);
     expect(StudyQuestion.safeParse({ kind: "sensitivity", params: { targetBp: 9000 } }).success).toBe(false);
     for (const [targetBp, valid] of [[4999, false], [5000, true], [9900, true], [9901, false]] as const) {
@@ -81,6 +84,22 @@ describe("study documents (optimizers.md §6)", () => {
     };
     expect(StudyResult.parse(result)).toEqual(result);
     expect(StudyResult.safeParse({ ...result, reasons: [{ code: "success_falls", data: { won: 1.5 } }] }).success).toBe(false);
+    // A combined choice names all three parts; what they bring and depend on stands beside it.
+    const label = { type: "combined", ages: [{ personId: "p1", years: 70, months: 0 }], order: { kind: "proportional", cashReserveCents: "0" }, conversions: { type: "no_conversions" } };
+    const combined = {
+      ...result,
+      kind: "combined",
+      candidates: [{ key: "naive", label, status: "scored", stage: "final", score, eligible: true, tied: false }],
+      combined: {
+        combinations: 13770,
+        tried: 312,
+        parts: [{ part: "order", alone: pair, added: pair, futures: -3, amount: "-5" }],
+        conditions: [{ condition: "returns_up", status: "scored", pair }, { condition: "charges_off", status: "not_applicable", reason: "no_charges" }],
+      },
+    };
+    expect(StudyResult.parse(combined)).toEqual(combined);
+    const nested = { ...label, conversions: label };
+    expect(StudyResult.safeParse({ ...combined, candidates: [{ ...combined.candidates[0], label: nested }] }).success).toBe(false);
     const solver = {
       schemaVersion: 1,
       kind: "safe_spending",

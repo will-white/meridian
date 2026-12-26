@@ -27,7 +27,8 @@ import { prepare } from "../prepare.js";
 import { invNorm } from "../rng.js";
 import { type PathScores, createPathScores, scoreChunk } from "../score.js";
 import { STATE_MODULES, loadChargeData, stateModule } from "../tax/charges/index.js";
-import { claimingCandidates, conversionWindow, orderCandidates, rothCandidates, rothVariants } from "./candidates.js";
+import { candidateKey, claimingCandidates, conversionSteps, conversionWindow, isConversion, orderCandidates, rothCandidates } from "./candidates.js";
+import { shapley, wholeShares } from "./combined.js";
 import { retirementOptions } from "./earliestRetirement.js";
 import { freshSeed, runStudy, type StudyDeps, type StudyProgress } from "./index.js";
 import { breakEvenHeirBp, pickWinner, verdictOf, type Scored } from "./selection.js";
@@ -254,6 +255,7 @@ describe("candidate lists", () => {
     expect(specs.map((s) => s.key)).toEqual([
       "none", "schedule", "fill:b0", "fill:b1", "fill:b2", "fill:b3", "fill:t0", "fill:t1", "fill:t2",
       "level:300000", "level:500000", "level:1000000", "fill:b2:t0", "fill:b3:t0", "fill:b3:t1",
+      "fill:b0:s5000", "fill:b1:s5000", "fill:b2:s5000", "fill:b3:s5000", "fill:t0:s5000", "fill:t1:s5000", "fill:t2:s5000", "fill:b2:t0:s5000", "fill:b3:t0:s5000", "fill:b3:t1:s5000",
     ]);
   });
 
@@ -264,20 +266,37 @@ describe("candidate lists", () => {
     };
     expect(keys({ settings: { charges: chargesOff() } }).filter((k) => /t\d|aca/.test(k))).toEqual([]);
     const quoted = (doc: RetirementProfileDocInput) => void (doc.spending.healthcare.marketplace = { p1: { benchmarkMonthlyCents: "90000", quotedAtAge: 51 } });
-    expect(keys({ doc: quoted }).filter((k) => k.includes("aca"))).toEqual(["fill:b1:aca", "fill:b2:aca"]);
+    expect(keys({ doc: quoted }).filter((k) => k.includes("aca"))).toEqual(["fill:b1:aca", "fill:b2:aca", "fill:b1:aca:s5000", "fill:b2:aca:s5000"]);
     // The plan's own rule is the current plan, once.
     const rule = { kind: "fill" as const, bracket: 1, underAcaLimit: false, shareBp: 10_000, window: {} };
     expect(keys({ settings: { conversions: rule } }).slice(0, 4)).toEqual(["none", "fill:b1", "fill:b0", "fill:b2"]);
   });
 
-  it("Roth variants: 75% and 50% of a fill, three quarters and five quarters of an amount, three years either way", () => {
+  it("Roth steps: a quarter of the share or amount, three years, one ceiling moved, added or left out; then a tenth and one year", () => {
     const frozen = frozenStudy({ kind: "roth_conversion" });
     const window = conversionWindow(frozen);
-    const variants = (key: string) => rothVariants(rothCandidates(frozen, window).specs.find((s) => s.key === key)!.label, window).map((s) => s.key);
-    expect(variants("fill:b2")).toEqual(["fill:b2:s7500", "fill:b2:s5000", "fill:b2:to71", "fill:b2:to77"]);
-    // 7,500 and 12,500 to the nearest thousand, halves up: 8,000 and 13,000.
-    expect(variants("level:1000000")).toEqual(["level:800000", "level:1300000", "level:1000000:to71", "level:1000000:to77"]);
-    expect([variants("none"), variants("schedule")]).toEqual([[], []]);
+    const { near, fine } = conversionSteps(frozen, window);
+    const from = (rule: object, step = near) => {
+      const label = StudyResult.shape.candidates.element.shape.label.parse({ type: "conversions", rule });
+      return isConversion(label) ? step(label).map(candidateKey) : [];
+    };
+    // The default window ends at 74, so three years less is 71 and three more 77. No marketplace quote: no such limit to add.
+    expect(from({ kind: "fill", bracket: 2 })).toEqual(["fill:b2:s7500", "fill:b2:to71", "fill:b2:to77", "fill:b1", "fill:b3", "fill:b2:t0", "fill:b2:t1", "fill:b2:t2"]);
+    // 77 − 3 is the default window again, and has its key; either of two ceilings can go.
+    expect(from({ kind: "fill", bracket: 3, irmaaTier: 0, shareBp: 7500, window: { lastAge: 77 } })).toEqual([
+      "fill:b3:t0:s5000:to77", "fill:b3:t0:to77", "fill:b3:t0:s7500", "fill:b3:t0:s7500:to80", "fill:b2:t0:s7500:to77", "fill:b3:t1:s7500:to77", "fill:t0:s7500:to77", "fill:b3:s7500:to77",
+    ]);
+    // 7,500 and 12,500 to the nearest thousand, halves up: 8,000 and 13,000. A tenth: 9,000 and 11,000.
+    const level = { kind: "level", annualCents: "1000000" };
+    expect(from(level)).toEqual(["level:800000", "level:1300000", "level:1000000:to71", "level:1000000:to77"]);
+    expect(from(level, fine)).toEqual(["level:900000", "level:1100000", "level:1000000:to73", "level:1000000:to75"]);
+    expect(from({ kind: "fill", bracket: 2 }, fine)).toEqual(["fill:b2:s9000", "fill:b2:to73", "fill:b2:to75"]);
+    // Nothing under a tenth of the room, and no window that ends before it starts: Alex is 60 in 2035.
+    expect(from({ kind: "fill", bracket: 2, shareBp: 1000, window: { lastAge: 60 } }, fine)).toEqual(["fill:b2:s2000:to60", "fill:b2:s1000:to61"]);
+    expect([near({ type: "no_conversions" }), near({ type: "schedule" })]).toEqual([[], []]);
+    const quoted = frozenStudy({ kind: "roth_conversion" }, { doc: (doc) => void (doc.spending.healthcare.marketplace = { p1: { benchmarkMonthlyCents: "90000", quotedAtAge: 51 } }) });
+    const steps = conversionSteps(quoted, conversionWindow(quoted));
+    expect(steps.near({ type: "conversions", rule: { kind: "fill", irmaaTier: 0, underAcaLimit: false, shareBp: 10_000, window: {} } }).map(candidateKey)).toContain("fill:t0:aca");
   });
 
   it("claiming: 62 to 70 for each person, own ages in months added, the plan's own first", () => {
@@ -335,31 +354,48 @@ describe("a comparison's stages", () => {
     return { free: 1_000_000 + gain(key) + (k % 7), ...(rule.kind === "schedule" ? {} : { convertedReal: 100, convertingYears: 2, taxFromPreTaxYears: key.startsWith("level") ? 2 : 0 }) };
   };
 
-  it("screen 2,000, refine the best two once, final and confirm at the full count; no path twice", async () => {
+  it("screen 2,000, refine from the best two until neither has a new neighbour, final and confirm at the full count; no path twice", async () => {
     const frozen = frozenStudy({ kind: "roth_conversion" });
     const best = "fill:2:-:7500:-";
     const deps = fakeEngine(frozen, gains((key) => (key === best ? 60_000 : key.startsWith("fill:2:-") ? 50_000 : key.startsWith("fill:1:-") ? 30_000 : key === "schedule" ? 5_000 : 0)));
     const result = StudyResult.parse(await runStudy(frozen, deps));
     expect(result).toMatchObject({ winnerKey: "fill:b2:s7500", naiveKey: "none", currentKey: "schedule", verdict: "beats_naive", objective: "after_tax_wealth", notes: [] });
-    // 15 on the first list and 4 variants of each of the best two.
-    expect(result.candidates).toHaveLength(23);
-    expect(result.candidates.filter((c) => c.stage === "refine" || c.stage === "final").length).toBeGreaterThanOrEqual(8);
+    // 25 on the first list. Round 1 steps from b2 (50,000; its half does the same in every future, so it is no second choice) and b1 (30,000):
+    // b2 has s7500, to71, to77, t1 and t2 to add, b1 s7500, to71, to77, t0, t1 and t2: 11. Round 2 from b2:s7500, now the best:
+    // to71, to77, b3:s7500 and three tiers: 6. Then nothing new leads. The small steps from it: s6500, s8500, to73 and to75: 4.
+    expect(result.candidates).toHaveLength(25 + 11 + 6 + 4);
     const at = (key: string) => result.candidates.find((c) => c.key === key)!;
     expect(at("fill:b2:s7500")).toMatchObject({ stage: "final", tied: true, eligible: true, vsNaive: { meanDiff: "6000000", seCents: "0", won: 0, lost: 0, moneyDistinct: true, betterBp: 10_000 } });
     expect(at("fill:b0")).toMatchObject({ stage: "screen", score: { paths: 2000 } });
+    expect(at("fill:b2:s8500")).toMatchObject({ stage: "refine", score: { paths: 2000 } });
+    // Variants stand in order of merit behind the first list.
+    expect(result.candidates[25]!.key).toBe("fill:b2:s7500");
     expect(result.confirm).toMatchObject({ seed: 2_147_483_649, paths: 10_000, pair: { meanDiff: "6000000" } });
     // The current plan, and the best one outside the tie set.
     expect(result.confirm!.others.map((o) => [o.key, o.pair.meanDiff])).toEqual([["schedule", "500000"], ["fill:b2", "5000000"]]);
 
     const ranges = deps.calls.map((c) => `${c.input.settings.seed}:${c.from}-${c.to}`);
-    expect(ranges.filter((r) => r === "1:0-2000")).toHaveLength(23);
-    expect(ranges.filter((r) => r === "1:2000-10000")).toHaveLength(6); // four finalists, the naive and the current plan
+    expect(ranges.filter((r) => r === "1:0-2000")).toHaveLength(46);
+    // Five different outcomes in all: 60, 50, 30, 5 and 0 thousand; the naive and the current plan are the last two.
+    expect(ranges.filter((r) => r === "1:2000-10000")).toHaveLength(5);
     expect(ranges.slice(-4)).toEqual(Array(4).fill("2147483649:0-10000"));
-    expect(ranges).toHaveLength(33);
+    expect(ranges).toHaveLength(55);
     const last = deps.progress.at(-1)!;
-    expect(last).toEqual({ donePaths: 23 * 2000 + 6 * 8000 + 4 * 10_000, totalPaths: last.donePaths, stage: "confirm" });
+    expect(last).toEqual({ donePaths: 46 * 2000 + 5 * 8000 + 4 * 10_000, totalPaths: last.donePaths, stage: "confirm" });
     expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
     expect([...new Set(deps.progress.map((p) => p.stage))]).toEqual(["screen", "refine", "final", "confirm"]);
+  });
+
+  it("a leader that fails too many futures is stepped from as well: a smaller part of it may not", async () => {
+    // Filling bracket 4 gains 50,000 and fails 1 future in 100 (20 of 2,000: 19² / 20 = 18.05 > 3.841); three quarters of it gains 40,000
+    // and fails none, half of it nothing. Nothing else gains, so only the ineligible leader has that neighbour.
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const plain = gains((key) => (key === "fill:3:-:10000:-" ? 50_000 : key === "fill:3:-:7500:-" ? 40_000 : 0));
+    const deps = fakeEngine(frozen, (input, k) => ({ ...plain(input, k), success: !(input.settings.conversions.kind === "fill" && input.settings.conversions.bracket === 3 && input.settings.conversions.shareBp === 10_000 && k % 100 === 0) }));
+    const result = await runStudy(frozen, deps);
+    expect(result).toMatchObject({ winnerKey: "fill:b3:s7500", verdict: "beats_naive" });
+    expect(result.candidates.find((c) => c.key === "fill:b3")).toMatchObject({ eligible: false });
+    expect(result.reasons).toMatchObject([{ code: "success_falls", data: { key: "fill:b3" } }]);
   });
 
   it("nothing better: the naive plan, the closest choice named, and the reasons with their numbers", async () => {
@@ -479,6 +515,153 @@ describe("a comparison's stages", () => {
     expect(result).toMatchObject({ winnerKey: "claim:p1-70-0:p2-62-0", naiveKey: "claim:p1-67-0:p2-67-0", verdict: "beats_naive", notes: ["fixed_life_expectancy"] });
     expect(result.confirm!.pair).toMatchObject({ won: 300, lost: 0, successDistinct: true });
     expect(result.candidates.filter((c) => c.tied).map((c) => c.key)).toHaveLength(9);
+  });
+});
+
+// ---- The combined study ----
+
+describe("the combined study", () => {
+  it("Shapley values by hand, and whole shares that add up", () => {
+    // Parts C, O, V alone 10, 20, 30; C adds 10 to anything; O and V together 44, six less than their sum.
+    // C: 10 in every order. O: 20 or 14 with V already there (3 of the 6 orders): 17. V: 30 or 24: 27. In sixths: 60, 102, 162.
+    const { numerators, denominator } = shapley([0n, 10n, 20n, 30n, 30n, 40n, 44n, 54n], 3);
+    expect([numerators, denominator]).toEqual([[60n, 102n, 162n], 6n]);
+    expect(shapley([0n], 0)).toEqual({ numerators: [], denominator: 1n });
+    // 5/3 each: running totals 1.67, 3.33 and 5 round to 2, 3 and 5. Below zero the same with the sign turned.
+    expect(wholeShares([5n, 5n, 5n], 3n)).toEqual([2n, 1n, 2n]);
+    expect(wholeShares([-5n, -5n, -5n], 3n)).toEqual([-2n, -1n, -2n]);
+  });
+
+  /** What the parts of a plan are worth, by the choice made in each. */
+  interface Parts {
+    p1: number;
+    p2: number;
+    order: string;
+    conversions: string;
+    input: SimInput;
+  }
+  const partsOf = (input: SimInput): Parts => {
+    const age = (id: string) => {
+      const s = input.socialSecurity.people.find((p) => p.personId === id);
+      return s?.mode === "estimate" ? s.claimAgeMonths / 12 : 0;
+    };
+    const rule = input.settings.conversions;
+    const { withdrawalOrder: order } = input.settings;
+    return {
+      p1: age("p1"),
+      p2: age("p2"),
+      order: order.kind === "bracket_fill" ? `b${order.bracket}` : order.kind,
+      conversions: rule.kind === "schedule" ? (input.rothConversions.length > 0 ? "schedule" : "none") : candidateKey({ type: "conversions", rule }),
+      input,
+    };
+  };
+  const study = async (gain: (p: Parts, k: number) => number, o: FrozenOptions & { objective?: StudyObjective; success?: (p: Parts, k: number) => boolean } = {}) => {
+    const { objective = "after_tax_wealth", success = () => true, ...options } = o;
+    const frozen = frozenStudy({ kind: "combined", params: { objective } }, options);
+    const known = new WeakMap<SimInput, Parts>();
+    const deps = fakeEngine(frozen, (input, k) => {
+      const p = known.get(input) ?? partsOf(input);
+      known.set(input, p);
+      return { free: 1_000_000 + (k % 7) + gain(p, k), success: success(p, k) };
+    });
+    return { result: StudyResult.parse(await runStudy(frozen, deps)), deps, frozen };
+  };
+  // The fixture's plan: both claim at 67, taxable first, a listed conversion.
+  const planKey = "claim:p1-67-0:p2-67-0|order:default|schedule";
+
+  it("finds the three parts, says what each brings, and what happens under other assumptions", async () => {
+    // Alex at 70 brings 10,000, proportional 20,000, filling b2 30,000, the last two together 6,000 less; every other choice loses 5,000.
+    const gain = ({ p1, p2, order, conversions, input }: Parts) => {
+      const [c, o, v] = [p1 === 70, order === "proportional", conversions === "fill:b2"];
+      const other = (p1 !== 67 && !c ? 1 : 0) + (p2 !== 67 ? 1 : 0) + (order !== "default" && !o ? 1 : 0) + (conversions !== "schedule" && !v ? 1 : 0);
+      const whole = (c ? 10_000 : 0) + (o ? 20_000 : 0) + (v ? 30_000 : 0) - (o && v ? 6_000 : 0) - 5_000 * other;
+      const { charges, returnShift } = input.settings;
+      // Double with returns a point up, nothing with a point down, half without charges.
+      return whole * (returnShift === undefined ? 1 : returnShift.stocksBp > 0 ? 2 : 0) * (charges.irmaa ? 1 : 0.5);
+    };
+    const { result, deps } = await study(gain);
+    const winner = "claim:p1-70-0:p2-67-0|order:proportional|fill:b2";
+    expect(result).toMatchObject({ kind: "combined", winnerKey: winner, naiveKey: planKey, currentKey: planKey, verdict: "beats_naive", confirm: { seed: 2_147_483_649, paths: 10_000, pair: { meanDiff: "5400000" } } });
+    expect(result.combined!.parts.map((p) => [p.part, p.alone.meanDiff, p.added.meanDiff, p.amount, p.futures])).toEqual([
+      // Added to the other two: 54 − 44, 54 − 40 and 54 − 30 thousand.
+      ["claiming", "1000000", "1000000", "1000000", 0],
+      ["order", "2000000", "1400000", "1700000", 0],
+      ["conversions", "3000000", "2400000", "2700000", 0],
+    ]);
+    expect(result.combined!.conditions.map((c) => [c.condition, c.status, c.pair?.meanDiff])).toEqual([["returns_up", "scored", "10800000"], ["returns_down", "scored", "0"], ["charges_off", "scored", "2700000"]]);
+    // 9 × 9 claiming ages, 6 orders and the 25 first rules.
+    expect(result.combined!.combinations).toBe(81 * 6 * 25);
+    expect(result.combined!.tried).toBeLessThan(700);
+    // Only the last round is kept, every one on the full count, the plan first and those that change less before those that change more.
+    expect(result.candidates[0]!.key).toBe(planKey);
+    expect(result.candidates.every((c) => c.score!.paths === 10_000 && c.stage === "final")).toBe(true);
+    const changes = result.candidates.map((c) => c.key.split("|").filter((part, i) => part !== planKey.split("|")[i]).length);
+    expect(changes).toEqual([...changes].sort((a, b) => a - b));
+    expect(result.candidates.length).toBeLessThanOrEqual(18);
+    // No path of a plan is run twice.
+    const seen = new Set(deps.calls.map((c) => `${canonicalJson(c.input as never)}:${c.from}`));
+    expect(seen.size).toBe(deps.calls.length);
+    const last = deps.progress.at(-1)!;
+    expect(last.totalPaths).toBe(last.donePaths);
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
+    expect([...new Set(deps.progress.map((p) => p.stage))]).toEqual(["screen", "refine", "final", "confirm"]);
+  });
+
+  it("two parts that only pay together are found from another start", async () => {
+    // Claiming early loses 8,000 alone and so does proportional; both at 62 with proportional gain 40,000.
+    const { result } = await study(({ p1, p2, order }) => {
+      const early = p1 === 62 && p2 === 62;
+      return early && order === "proportional" ? 40_000 : (p1 === 67 && p2 === 67 ? 0 : -8_000) + (order === "default" ? 0 : -8_000);
+    });
+    expect(result).toMatchObject({ winnerKey: "claim:p1-62-0:p2-62-0|order:proportional|schedule", verdict: "beats_naive" });
+    // Alone −8,000 each, added to the other 48,000; together 40,000: each gets (−8,000 + 48,000) / 2 = 20,000.
+    expect(result.combined!.parts.map((p) => [p.part, p.alone.meanDiff, p.added.meanDiff, p.amount])).toEqual([["claiming", "-800000", "4800000", "2000000"], ["order", "-800000", "4800000", "2000000"]]);
+  });
+
+  it("a part that is not worth it is left as the plan has it", async () => {
+    // Claiming at 70 brings 10,000. Proportional adds 500: under 0.1% of the plan's million, a practical tie.
+    const { result } = await study(({ p1, p2, order, conversions }) => (p1 === 70 ? 10_000 : 0) + (order === "proportional" ? 500 : 0) - (p2 === 67 ? 0 : 5_000) - (conversions === "schedule" ? 0 : 5_000));
+    expect(result.winnerKey).toBe("claim:p1-70-0:p2-67-0|order:default|schedule");
+    expect(result.combined!.parts.map((p) => p.part)).toEqual(["claiming"]);
+    expect(result.candidates.find((c) => c.key === "claim:p1-70-0:p2-67-0|order:proportional|schedule")).toMatchObject({ tied: true });
+  });
+
+  it("the luckiest of many does not get past the fresh futures", async () => {
+    // One combination looks 50,000 better on the search's seed and is worth nothing on the fresh one.
+    const { result } = await study(({ p1, order, input }) => (p1 === 70 && order === "b1" ? (input.settings.seed === 1 ? 50_000 : 0) : p1 === 70 ? 100 : 0));
+    expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { pair: { meanDiff: "0" } } });
+    expect(result.reasons).toMatchObject([{ code: "within_noise", data: { fresh: true } }]);
+    expect(result.combined!.parts.reduce((s, p) => s + BigInt(p.amount), 0n)).toBe(0n);
+  });
+
+  it("nothing better: the plan as it is, with the closest and with the one that fails too many futures", async () => {
+    // Bracket 1 first leaves 30,000 more and fails 1 future in 50; everything else is behind by 5,000 and more.
+    const { result } = await study(
+      ({ p1, p2, order, conversions }) => (order === "b0" ? 30_000 : order === "default" ? 0 : -5_000) - (p1 === 67 && p2 === 67 ? 0 : 5_000) - (conversions === "schedule" ? 0 : 5_000),
+      { success: ({ order }, k) => order !== "b0" || k % 50 !== 0 },
+    );
+    expect(result).toMatchObject({ winnerKey: planKey, verdict: "naive_best", combined: { parts: [], conditions: [] } });
+    expect(reasonsOf(result)).toEqual(["success_falls", "naive_leads", "already_best"]);
+    expect(result.reasons[0]!.data).toMatchObject({ key: "claim:p1-67-0:p2-67-0|order:bracket_fill:0|schedule", won: 0, lost: 200 });
+  });
+
+  it("by success: the shares count futures", async () => {
+    // The plan fails 1 in 10; Alex at 70 saves those ending in 0 and 20 of 100, proportional those ending in 40 of 100: of 10,000 paths 200 and 100.
+    const saved = ({ p1, order }: Parts, k: number) => (p1 === 70 && k % 50 === 0) || (order === "proportional" && k % 100 === 40);
+    const { result } = await study(() => 0, { objective: "success", success: (p, k) => k % 10 !== 0 || saved(p, k) });
+    expect(result).toMatchObject({ objective: "success", verdict: "beats_naive", confirm: { pair: { won: 300, lost: 0 } } });
+    expect(result.combined!.parts.map((p) => [p.part, p.alone.won, p.futures])).toEqual([["claiming", 200, 200], ["order", 100, 100]]);
+  });
+
+  it("nobody with an age to choose, nothing to convert, no charge: the rest is still searched", async () => {
+    const { result } = await study(({ order }) => (order === "proportional" ? 9_000 : 0), {
+      settings: { charges: chargesOff() },
+      doc: (doc) => {
+        for (const id of ["p1", "p2"] as const) doc.socialSecurity[id] = { mode: "receiving", monthlyCents: "200000", asOfYear: 2026, startedMonth: "2025-01" };
+      },
+    });
+    expect(result).toMatchObject({ winnerKey: "claim|order:proportional|schedule", notes: ["no_claiming_choice"] });
+    expect(result.combined!.conditions[2]).toEqual({ condition: "charges_off", status: "not_applicable", reason: "no_charges" });
   });
 });
 

@@ -13,7 +13,7 @@ import { baselineChangeLines } from "../../lib/retirementStates.js";
 import { answerLine, isActiveStudy, OBJECTIVE_LABELS, planErrorLink, questionText, STALE_TEXT, startQuestion, studyBlocked, studyCards, studyDate, type StudyCard, type StudyNames, type StudyPeople } from "../../lib/retirementStudies.js";
 import { useLocalToday } from "../../lib/useLocalToday.js";
 
-/** Six questions about one scenario, each with its latest answer (optimizers.md §12). */
+/** Seven questions about one scenario, each with its latest answer (optimizers.md §12). */
 export function DecisionsPage() {
   const isViewer = useIsViewer();
   const today = useLocalToday();
@@ -189,6 +189,19 @@ function QuestionOptions({ question: q, people, onChange, onTarget }: { question
           Look for
           <select value={q.params.objective} onChange={(e) => onChange({ kind: q.kind, params: { objective: e.target.value as typeof q.params.objective } })}>
             {(["success", "lifetime_income"] as const).map((o) => (
+              <option key={o} value={o}>
+                {OBJECTIVE_LABELS[o]}
+              </option>
+            ))}
+          </select>
+        </label>
+      );
+    case "combined":
+      return (
+        <label>
+          Look for
+          <select value={q.params.objective} onChange={(e) => onChange({ kind: q.kind, params: { objective: e.target.value as typeof q.params.objective } })}>
+            {(["after_tax_wealth", "lifetime_income", "success"] as const).map((o) => (
               <option key={o} value={o}>
                 {OBJECTIVE_LABELS[o]}
               </option>

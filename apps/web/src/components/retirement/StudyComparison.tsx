@@ -1,7 +1,8 @@
 import { Fragment, useState } from "react";
 import type { StudyResult } from "@meridian/shared";
+import { countText } from "../../lib/retirementFormat.js";
 import { studyTitle, type StudyNames } from "../../lib/retirementStudies.js";
-import { checkRows, choiceRows, claimingDisagreement, claimingGrid, claimingShortList, conversionFacts, gainHeading, heirRateRows, REST_COLUMNS, taxesView, type ChoiceRow, type ClaimingGrid, type GridCell, type GridMeasure } from "../../lib/retirementStudyViews.js";
+import { checkRows, choiceRows, conditionRows, claimingDisagreement, claimingGrid, claimingShortList, conversionFacts, gainHeading, heirRateRows, partRows, REST_COLUMNS, taxesView, type ChoiceRow, type ClaimingGrid, type GridCell, type GridMeasure } from "../../lib/retirementStudyViews.js";
 import { Badge, Card } from "../ui.js";
 import { Seg } from "./Seg.js";
 
@@ -57,6 +58,121 @@ export function FreshCheck({ result, names }: { result: StudyResult; names: Stud
   );
 }
 
+/** A combined answer: what to do, part by part, and what each part brings. */
+export function WhatToDo({ result, names }: { result: StudyResult; names: StudyNames }) {
+  const parts = partRows(result, names);
+  if (parts === null) return null;
+  const { rows, whole, shares } = parts;
+  const alone = "On its own";
+  const added = "Added to the others";
+  const share = "Its share";
+  return (
+    <Card title={result.verdict === "beats_naive" ? "What to change" : "What led the search"}>
+      <div className="scroll">
+        <table className="table small ret-table ret-stacked ret-parts">
+          <thead>
+            <tr>
+              <td />
+              <th scope="col">Your plan</th>
+              <th scope="col">The new choice</th>
+              {shares && (
+                <>
+                  <th scope="col" className="num">
+                    {alone}
+                  </th>
+                  <th scope="col" className="num">
+                    {added}
+                  </th>
+                  <th scope="col" className="num">
+                    {share}
+                  </th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.part}>
+                <th scope="row">{r.label}</th>
+                <td data-label="Your plan">{r.plan}</td>
+                <td data-label="The new choice">{r.changed ? <strong>{r.choice}</strong> : <span className="muted">No change</span>}</td>
+                {shares && (
+                  <>
+                    <td className="num" data-label={alone}>
+                      {r.alone}
+                    </td>
+                    <td className="num" data-label={added}>
+                      {r.added}
+                    </td>
+                    <td className="num" data-label={share}>
+                      {r.share}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+            {shares && (
+              <tr className="ret-row-strong">
+                <th scope="row">All together</th>
+                <td className="ret-wide" colSpan={4} />
+                <td className="num" data-label={gainHeading(result)}>
+                  {whole}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {shares && (
+        <p className="muted small">
+          {gainHeading(result)}, on the futures that decide. “On its own” changes that part alone; “added to the others” is what the whole choice would lose without it. The parts help or hinder each other, so neither column need add up. “Its share” does: what a part adds, averaged over every order of adding them.
+        </p>
+      )}
+    </Card>
+  );
+}
+
+/** What a combined answer rests on: the same choice under other returns and without the charges. The heirs' rate is in the taxes card. */
+export function DependsOn({ result }: { result: StudyResult }) {
+  const rows = conditionRows(result);
+  if (rows.length === 0) return null;
+  const heading = gainHeading(result);
+  return (
+    <Card title="What it depends on">
+      <div className="scroll">
+        <table className="table small ret-table ret-stacked">
+          <thead>
+            <tr>
+              <th scope="col">If this holds</th>
+              <th scope="col" className="num">
+                {heading}
+              </th>
+              <th scope="col" className="num">
+                Futures funded
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className={r.strong ? "ret-row-strong" : ""}>
+                <th scope="row">{r.label}</th>
+                <td className="num" data-label={heading}>
+                  {r.gain}
+                  {r.note && <div className="muted">{r.note}</div>}
+                </td>
+                <td className="num" data-label="Futures funded">
+                  {r.success}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">The same choice against your plan each time, both under that assumption. Another assumption could make another choice the best; change it in the run settings to search again. The heirs' tax rate is further down.</p>
+    </Card>
+  );
+}
+
 /** Every order or conversion tried, best first. A phone keeps three columns and opens a row for the rest. */
 export function ChoiceTable({ result, names }: { result: StudyResult; names: StudyNames }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -67,7 +183,12 @@ export function ChoiceTable({ result, names }: { result: StudyResult; names: Stu
     setOpen(next);
   };
   return (
-    <Card title="Every choice tried">
+    <Card title={result.combined === undefined ? "Every choice tried" : "The last round"}>
+      {result.combined && (
+        <p>
+          The search ran {countText(result.combined.tried)} combinations, chosen step by step from {countText(result.combined.combinations)} and more. These went on to the full number of futures, some of them only to see whether every part is worth it.
+        </p>
+      )}
       <div className="scroll">
         <table className="table small ret-table ret-choices-table">
           <thead>

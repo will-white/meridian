@@ -2,6 +2,7 @@ import {
   ageMonth,
   candidateChange,
   type CandidateLabel,
+  type ConversionLabel,
   type ConversionRule,
   type PersonId,
   type RunSettings,
@@ -39,6 +40,8 @@ export function candidateKey(label: CandidateLabel): string {
       return "schedule";
     case "claiming":
       return `claim${label.ages.map((a) => `:${a.personId}-${a.years}-${a.months}`).join("")}`;
+    case "combined":
+      return [{ type: "claiming" as const, ages: label.ages }, { type: "order" as const, order: label.order }, label.conversions].map(candidateKey).join("|");
     case "conversions": {
       const { rule } = label;
       if (rule.kind === "schedule") return "schedule";
@@ -54,7 +57,7 @@ export function candidateKey(label: CandidateLabel): string {
   }
 }
 
-function listOf(labels: readonly CandidateLabel[]): CandidateSpec[] {
+export function listOf(labels: readonly CandidateLabel[]): CandidateSpec[] {
   const byKey = new Map<string, CandidateSpec>();
   for (const label of labels) {
     const key = candidateKey(label);
@@ -112,54 +115,125 @@ export function conversionWindow({ base }: StudyInput): HouseholdWindow {
   };
 }
 
-const THOUSAND_DOLLARS = 100_000n;
-/** To the nearest 1,000 dollars. */
-const roundAmount = (cents: bigint): bigint => ((cents + THOUSAND_DOLLARS / 2n) / THOUSAND_DOLLARS) * THOUSAND_DOLLARS;
-
-const fill = (o: Partial<FillRule>): CandidateLabel => ({ type: "conversions", rule: { kind: "fill", underAcaLimit: false, shareBp: 10_000, window: {}, ...o } });
-const level = (cents: bigint, window: LevelRule["window"] = {}): CandidateLabel[] =>
-  cents > 0n ? [{ type: "conversions", rule: { kind: "level", annualCents: cents.toString(), window } }] : [];
+/** The ceilings beside a bracket that can bind in the window: the plan has the charge, and someone it concerns. */
+export interface ChargeCeilings {
+  readonly surcharges: boolean;
+  readonly marketplace: boolean;
+}
 
 /** The age from which income decides a Medicare surcharge, two years later. */
 const IRMAA_INCOME_AGE = 63;
 
-/** §5.2, the screen. */
-export function rothCandidates(frozen: StudyInput, window: HouseholdWindow): CandidateList {
-  const { base, source } = frozen;
-  const { charges, conversions } = source.settings;
-  const none: CandidateLabel = { type: "no_conversions" };
-  const current: CandidateLabel =
-    conversions.kind !== "schedule" ? { type: "conversions", rule: conversions } : base.rothConversions.length > 0 ? { type: "schedule" } : none;
-  if (window.years === 0) return withPlans(none, current, []);
+export function chargeCeilings({ base, source }: StudyInput, window: HouseholdWindow): ChargeCeilings {
+  const { charges } = source.settings;
   const lastYear = window.fromYear + window.years - 1;
-  const surcharges = charges.irmaa && base.household.people.some((p) => p.birthYear + IRMAA_INCOME_AGE <= lastYear);
-  // A month before Medicare that ends inside the window: the marketplace credit is then at stake in it.
-  const marketplace =
-    charges.aca !== "off" &&
-    base.spending.healthcare.some((h) => h.marketplace !== undefined && h.preMedicareFrom < h.medicareFrom && h.medicareFrom > `${window.fromYear}-01`);
-  const yearly = window.preTaxCents / BigInt(window.years);
-  return withPlans(none, current, [
-    ...[0, 1, 2, 3].map((bracket) => fill({ bracket })),
-    ...(surcharges ? [0, 1, 2].map((irmaaTier) => fill({ irmaaTier })) : []),
-    ...[4n, 2n, 1n].flatMap((part) => level(roundAmount(yearly / part))),
-    ...(surcharges ? [fill({ bracket: 2, irmaaTier: 0 }), fill({ bracket: 3, irmaaTier: 0 }), fill({ bracket: 3, irmaaTier: 1 })] : []),
-    ...(marketplace ? [fill({ bracket: 1, underAcaLimit: true }), fill({ bracket: 2, underAcaLimit: true })] : []),
-  ]);
+  return {
+    surcharges: charges.irmaa && base.household.people.some((p) => p.birthYear + IRMAA_INCOME_AGE <= lastYear),
+    // A month before Medicare that ends inside the window: the marketplace credit is then at stake in it.
+    marketplace:
+      charges.aca !== "off" &&
+      base.spending.healthcare.some((h) => h.marketplace !== undefined && h.preMedicareFrom < h.medicareFrom && h.medicareFrom > `${window.fromYear}-01`),
+  };
 }
 
-/** §5.2, the refinement of a good rule: half as much or three quarters, a quarter up or down, three years shorter or longer. */
-export function rothVariants(label: CandidateLabel, window: HouseholdWindow): CandidateSpec[] {
-  if (label.type !== "conversions" || label.rule.kind === "schedule") return [];
-  const { rule } = label;
-  const lastAge = rule.window.lastAge ?? window.lastAge;
-  const fromYear = rule.window.fromYear ?? window.fromYear;
-  const reaches = (age: number) => age >= 50 && age <= 90 && window.birthYears.some((year) => year + age >= fromYear);
-  const windows = [lastAge - 3, lastAge + 3].filter(reaches).map((age): CandidateLabel => ({ type: "conversions", rule: { ...rule, window: { ...rule.window, lastAge: age } } }));
-  const amounts =
-    rule.kind === "fill"
-      ? [7500, 5000].map((shareBp): CandidateLabel => ({ type: "conversions", rule: { ...rule, shareBp } }))
-      : [3n, 5n].flatMap((quarters) => level(roundAmount((BigInt(rule.annualCents) * quarters) / 4n), rule.window));
-  return listOf([...amounts, ...windows]);
+const THOUSAND_DOLLARS = 100_000n;
+/** To the nearest 1,000 dollars. */
+const roundAmount = (cents: bigint): bigint => ((cents + THOUSAND_DOLLARS / 2n) / THOUSAND_DOLLARS) * THOUSAND_DOLLARS;
+
+const fill = (o: Partial<FillRule>): ConversionLabel => ({ type: "conversions", rule: { kind: "fill", underAcaLimit: false, shareBp: 10_000, window: {}, ...o } });
+const level = (cents: bigint, window: LevelRule["window"] = {}): ConversionLabel[] =>
+  cents > 0n ? [{ type: "conversions", rule: { kind: "level", annualCents: cents.toString(), window } }] : [];
+
+/** The first rules of a conversion search: the naive choice, the plan's own, then simpler before more complex. */
+export function conversionLabels(frozen: StudyInput, window: HouseholdWindow): { none: ConversionLabel; current: ConversionLabel; rest: ConversionLabel[] } {
+  const { base, source } = frozen;
+  const { conversions } = source.settings;
+  const none: ConversionLabel = { type: "no_conversions" };
+  const current: ConversionLabel =
+    conversions.kind !== "schedule" ? { type: "conversions", rule: conversions } : base.rothConversions.length > 0 ? { type: "schedule" } : none;
+  if (window.years === 0) return { none, current, rest: [] };
+  const { surcharges, marketplace } = chargeCeilings(frozen, window);
+  const yearly = window.preTaxCents / BigInt(window.years);
+  const ceilings: Partial<FillRule>[] = [
+    ...[0, 1, 2, 3].map((bracket) => ({ bracket })),
+    ...(surcharges ? [0, 1, 2].map((irmaaTier) => ({ irmaaTier })) : []),
+  ];
+  const lower: Partial<FillRule>[] = [
+    ...(surcharges ? [{ bracket: 2, irmaaTier: 0 }, { bracket: 3, irmaaTier: 0 }, { bracket: 3, irmaaTier: 1 }] : []),
+    ...(marketplace ? [{ bracket: 1, underAcaLimit: true }, { bracket: 2, underAcaLimit: true }] : []),
+  ];
+  return {
+    none,
+    current,
+    rest: [
+      ...ceilings.map(fill),
+      ...[4n, 2n, 1n].flatMap((part) => level(roundAmount(yearly / part))),
+      ...lower.map(fill),
+      // Half of each: a rule whose whole amount fails too many futures may be right in part.
+      ...[...ceilings, ...lower].map((c) => fill({ ...c, shareBp: 5000 })),
+    ],
+  };
+}
+
+/** §5.2, the screen. */
+export function rothCandidates(frozen: StudyInput, window: HouseholdWindow): CandidateList {
+  const { none, current, rest } = conversionLabels(frozen, window);
+  return withPlans(none, current, rest);
+}
+
+export function isConversion(label: CandidateLabel): label is ConversionLabel {
+  return label.type === "conversions" || label.type === "schedule" || label.type === "no_conversions";
+}
+
+/** The conversion rules one step from a good one. */
+export interface ConversionSteps {
+  /** Another share or amount, another last year, one ceiling moved, added or left out. */
+  readonly near: (label: ConversionLabel) => ConversionLabel[];
+  /** The last, small steps: a tenth of the ceiling's room or of the amount, one year. */
+  readonly fine: (label: ConversionLabel) => ConversionLabel[];
+}
+
+const HIGHEST_BRACKET = 3;
+const HIGHEST_TIER = 2;
+
+export function conversionSteps(frozen: StudyInput, window: HouseholdWindow): ConversionSteps {
+  const { surcharges, marketplace } = chargeCeilings(frozen, window);
+  const steps = (label: ConversionLabel, years: number, share: number, amounts: readonly [bigint, bigint, bigint]): { rule: FillRule | LevelRule; out: ConversionLabel[] } | undefined => {
+    if (window.years === 0 || label.type !== "conversions" || label.rule.kind === "schedule") return undefined;
+    const { rule } = label;
+    const { lastAge = window.lastAge, ...rest } = rule.window;
+    const fromYear = rule.window.fromYear ?? window.fromYear;
+    const reaches = (age: number) => age >= 50 && age <= 90 && window.birthYears.some((year) => year + age >= fromYear);
+    // The default window is said by leaving the age out, so that it has one key.
+    const windows = [lastAge - years, lastAge + years]
+      .filter(reaches)
+      .map((age): ConversionLabel => ({ type: "conversions", rule: { ...rule, window: age === window.lastAge ? rest : { ...rest, lastAge: age } } }));
+    const [less, more, of] = amounts;
+    const sizes =
+      rule.kind === "fill"
+        ? [rule.shareBp - share, rule.shareBp + share].filter((shareBp) => shareBp >= 1000 && shareBp <= 10_000).map((shareBp) => fill({ ...rule, shareBp }))
+        : [less, more].flatMap((part) => level(roundAmount((BigInt(rule.annualCents) * part) / of), rule.window));
+    return { rule, out: [...sizes, ...windows] };
+  };
+  return {
+    near: (label) => {
+      const step = steps(label, 3, 2500, [3n, 5n, 4n]);
+      if (step === undefined) return [];
+      const { rule, out } = step;
+      if (rule.kind === "level") return out;
+      const { bracket, irmaaTier, ...others } = rule;
+      const to = (value: number | undefined, highest: number) =>
+        Array.from({ length: highest + 1 }, (_, i) => i).filter((i) => value === undefined || Math.abs(i - value) === 1);
+      return [
+        ...out,
+        ...to(bracket, HIGHEST_BRACKET).map((b) => fill({ ...rule, bracket: b })),
+        ...(surcharges ? to(irmaaTier, HIGHEST_TIER).map((t) => fill({ ...rule, irmaaTier: t })) : []),
+        ...(bracket !== undefined && irmaaTier !== undefined ? [fill({ ...others, irmaaTier }), fill({ ...others, bracket })] : []),
+        ...(marketplace ? [fill({ ...rule, underAcaLimit: !rule.underAcaLimit })] : []),
+      ];
+    },
+    fine: (label) => steps(label, 1, 1000, [9n, 11n, 10n])?.out ?? [],
+  };
 }
 
 /** §5.3: whole ages 62 to 70 that are not past, for each person with an estimate, and the plan's own ages. */

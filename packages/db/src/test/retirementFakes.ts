@@ -154,6 +154,7 @@ export const FAKE_STUDY_CHOICE: Readonly<Record<Exclude<StudyKind, "sensitivity"
   withdrawal_order: "fill-1",
   roth_conversion: "convert-1",
   claiming: "late",
+  combined: "together",
   safe_spending: "answer",
   earliest_retirement: "a58",
 };
@@ -180,6 +181,13 @@ export function fakeStudyResult(kind: StudyKind): StudyResult {
       return compared({ type: "no_conversions" }, FAKE_STUDY_CHOICE[kind], { type: "conversions", rule: { kind: "fill", bracket: 1, underAcaLimit: false, shareBp: 10000, window: {} } });
     case "claiming":
       return compared({ type: "claiming", ages: [{ personId: "p1", years: 67, months: 0 }] }, FAKE_STUDY_CHOICE[kind], { type: "claiming", ages: [{ personId: "p1", years: 70, months: 0 }] });
+    case "combined": {
+      const plan = { type: "combined" as const, ages: [{ personId: "p1" as const, years: 67, months: 0 }], order: { kind: "default" as const, cashReserveCents: "0" }, conversions: { type: "schedule" as const } };
+      return {
+        ...compared(plan, FAKE_STUDY_CHOICE[kind], { ...plan, ages: [{ personId: "p1", years: 70, months: 0 }], order: { kind: "bracket_fill", bracket: 1, cashReserveCents: "0" }, conversions: { type: "no_conversions" } }),
+        combined: { combinations: 100, tried: 40, parts: [], conditions: [] },
+      };
+    }
     case "safe_spending":
       return {
         ...shared,

@@ -153,7 +153,7 @@ export function explain<T extends Scored>(run: StudyRun, e: Explained<T>): Reaso
     }
   }
   // The recommended conversions, or the best ones when none is recommended.
-  const converting = run.frozen.kind !== "roth_conversion" ? undefined : [winner, ...others].find((c) => c.track.years("convertingYears") > 0);
+  const converting = run.frozen.kind !== "roth_conversion" && run.frozen.kind !== "combined" ? undefined : [winner, ...others].find((c) => c.track.years("convertingYears") > 0);
   if (converting !== undefined) {
     const years = converting.track.years("convertingYears");
     const fromPreTax = converting.track.years("taxFromPreTaxYears");

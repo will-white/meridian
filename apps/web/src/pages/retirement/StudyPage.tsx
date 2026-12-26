@@ -5,7 +5,7 @@ import { useIsViewer } from "../../components/investments/queries.js";
 import { forgetStudy, useNewestStudy, useRequestStudy, useScenario, useStudy } from "../../components/retirement/queries.js";
 import { useRefreshWhenDone } from "../../components/retirement/runActions.js";
 import { RetirementAnswer, SensitivityResult, SpendingAnswer } from "../../components/retirement/StudyAnswers.js";
-import { ChoiceTable, ClaimingChoices, FreshCheck, TaxesCard } from "../../components/retirement/StudyComparison.js";
+import { ChoiceTable, ClaimingChoices, DependsOn, FreshCheck, TaxesCard, WhatToDo } from "../../components/retirement/StudyComparison.js";
 import { SaveAsScenario, StudyProgress, useStudyNames } from "../../components/retirement/studyActions.js";
 import { ErrorText } from "../../components/ui.js";
 import { api } from "../../lib/api.js";
@@ -96,8 +96,10 @@ function Answer({ result, names }: { result: StudyResult; names: StudyNames }) {
       </section>
       {answer === undefined && (
         <>
+          {result.kind === "combined" && <WhatToDo result={result} names={names} />}
           <FreshCheck result={result} names={names} />
           {result.kind === "claiming" ? <ClaimingChoices result={result} names={names} /> : <ChoiceTable result={result} names={names} />}
+          {result.kind === "combined" && <DependsOn result={result} />}
           <TaxesCard result={result} names={names} />
         </>
       )}
@@ -151,7 +153,7 @@ function StudyAssumptions({ study, result, isViewer }: { study: StudyDetail; res
     ]);
   const notes = [
     ...noteTexts(result.notes),
-    ...(result.kind === "earliest_retirement" ? [] : result.answer === undefined ? ["This study changes one thing and holds the rest of the plan as it is. To combine answers, save this one and study the next question from there."] : []),
+    ...(result.kind === "combined" ? ["This study changes the claiming ages, the withdrawal order and the conversions, and holds the rest of the plan as it is: spending, retirement dates and investments."] : result.answer === undefined ? ["This study changes one thing and holds the rest of the plan as it is. To combine answers, save this one and study the next question from there."] : []),
   ];
   return (
     <section className="card" aria-label="Assumptions">
@@ -171,6 +173,11 @@ function StudyAssumptions({ study, result, isViewer }: { study: StudyDetail; res
           {n}
         </p>
       ))}
+      {result.kind === "combined" && (
+        <p className="small">
+          It is a simulation of the plan and the rules as entered, not a forecast. <Link to="/retirement/rules">The rules and what they leave out</Link>
+        </p>
+      )}
       {result.kind === "earliest_retirement" && (
         <p className="small">
           <Link to={`/retirement/decisions?scenario=${study.scenarioId}#claiming`}>When should we claim?</Link> studies the claiming ages.

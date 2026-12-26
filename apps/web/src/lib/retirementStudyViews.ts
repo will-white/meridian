@@ -1,8 +1,8 @@
-import type { CandidateLabel, EarliestRetirementAnswer, PairedDifference, SafeSpendingAnswer, SensitivityAnswer, StudyCandidate, StudyResult, StudyScore } from "@meridian/shared";
+import type { CandidateLabel, CombinedCondition, CombinedPart, EarliestRetirementAnswer, PairedDifference, SafeSpendingAnswer, SensitivityAnswer, StudyCandidate, StudyResult, StudyScore } from "@meridian/shared";
 import { roundDivHalfAway } from "@meridian/shared";
 import type { SolverPoint } from "../components/charts/retirementOptions.js";
 import { compactMoney, countText, percentText, wholeDollars } from "./retirementFormat.js";
-import { agesText, candidateOf, choiceText, claimAgeText, closestKey, decisiveFigures, isNegative, marginCents, notApplicableText, sensitivityLabel, successOf, type StudyNames } from "./retirementStudies.js";
+import { agesText, candidateOf, changedParts, choiceIn, choiceText, claimAgeText, closestKey, decisiveFigures, isNegative, marginCents, notApplicableText, partOf, sensitivityLabel, successOf, type StudyNames } from "./retirementStudies.js";
 
 /**
  * The tables, the claiming grid and the chart data of a study's page (optimizers.md §12), from
@@ -31,7 +31,7 @@ export interface ChoiceRow {
 }
 
 export const gainHeading = (r: Pick<StudyResult, "objective" | "kind">): string => {
-  const against = r.kind === "roth_conversion" ? "not converting" : r.kind === "claiming" ? "your plan" : "taxable first";
+  const against = r.kind === "roth_conversion" ? "not converting" : r.kind === "claiming" || r.kind === "combined" ? "your plan" : "taxable first";
   return r.objective === "success" ? `Futures against ${against}` : `Average gain against ${against}`;
 };
 
@@ -86,7 +86,7 @@ const gainOf = (r: Pick<StudyResult, "objective">, p: PairedDifference): { gain:
 
 export function choiceRows(r: StudyResult, names: StudyNames = {}): ChoiceRow[] {
   return byGain(r).map((c) => {
-    const base = { key: c.key, choice: choiceText(c.label, names), badges: badgesOf(r, c) };
+    const base = { key: c.key, choice: choiceIn(r, c.label, names), badges: badgesOf(r, c) };
     if (c.score === undefined) return { ...base, success: "—", gain: "—", rest: [], issue: c.issue?.message ?? notApplicableText(undefined) };
     const row: ChoiceRow = { ...base, success: successOf(c.score, exactOf(r)), gain: "—", rest: restOf(r, c.score) };
     if (c.vsNaive !== undefined) {
@@ -127,7 +127,7 @@ export function checkRows(r: StudyResult, names: StudyNames = {}): CheckRow[] {
   return [
     row("On the futures it was chosen on", winner.score.paths, winner.vsNaive),
     { ...row("On fresh futures", confirm.paths, confirm.pair), strong: true },
-    ...confirm.others.map((o) => row(`${o.key === r.currentKey ? "Your plan" : (candidateOf(r, o.key) && choiceText(candidateOf(r, o.key)!.label, names)) || "The next best"}, fresh futures`, confirm.paths, o.pair)),
+    ...confirm.others.map((o) => row(`${o.key === r.currentKey ? "Your plan" : (candidateOf(r, o.key) && choiceIn(r, candidateOf(r, o.key)!.label, names)) || "The next best"}, fresh futures`, confirm.paths, o.pair)),
   ];
 }
 
@@ -163,23 +163,25 @@ export function taxesView(r: StudyResult, names: StudyNames = {}): SideBySide | 
   };
   const charge = (name: string, key: Charge): SideRow => (r.chargesModelled[key] ? row(name, CHARGE_OF[key]) : { label: name, winner: NOT_MODELLED, naive: NOT_MODELLED, difference: "—" });
   return {
-    winner: choiceText(label, names),
-    naive: r.kind === "claiming" ? "Your plan" : choiceText(naive.label, names),
+    winner: label.type === "combined" && r.winnerKey !== r.naiveKey ? "The new choice" : choiceIn(r, label, names),
+    naive: r.kind === "claiming" || r.kind === "combined" ? "Your plan" : choiceText(naive.label, names),
     rows: [
       row("Federal tax", (s) => s.federalTaxMean),
       charge("Medicare surcharges (IRMAA)", "irmaa"),
       charge("Marketplace premium after credit", "aca"),
       charge("State tax", "stateTax"),
       row("All of them", (s) => (BigInt(s.federalTaxMean) + BigInt(s.chargesMean)).toString()),
-      ...(r.kind === "claiming" ? [row("Social Security received", (s) => s.socialSecurityMean)] : []),
+      ...(r.kind === "claiming" || r.kind === "combined" ? [row("Social Security received", (s) => s.socialSecurityMean)] : []),
     ],
   };
 }
 
+const searchesConversions = (r: Pick<StudyResult, "kind">) => r.kind === "roth_conversion" || r.kind === "combined";
+
 /** How much the winning conversions move; null when nothing converts. */
 export function conversionFacts(r: StudyResult): string[] {
   const s = decisiveFigures(r)?.winner;
-  if (r.kind !== "roth_conversion" || s?.convertedMean === undefined || !s.convertingYears) return [];
+  if (!searchesConversions(r) || s?.convertedMean === undefined || !s.convertingYears) return [];
   const total = BigInt(s.convertedMean);
   const yearly = roundDivHalfAway(total * BigInt(s.paths), BigInt(s.convertingYears));
   const out = [`It converts ${wholeDollars(yearly)} in an average converting year and ${wholeDollars(total)} over a lifetime, in today's dollars.`];
@@ -192,12 +194,83 @@ const HEIR_RATES = [0, 1200, 2200, 3200];
 /** The winner's average gain at other heirs' rates: ending money splits into a free and a deferred part, so no new run is needed (§2.1). */
 export function heirRateRows(r: StudyResult): Array<{ rate: string; gain: string; own: boolean }> {
   const d = decisiveFigures(r);
-  if (r.kind !== "roth_conversion" || d === undefined) return [];
+  if (!searchesConversions(r) || d === undefined) return [];
   const free = BigInt(d.winner.freeMean) - BigInt(d.naive.freeMean);
   const deferred = BigInt(d.winner.deferredMean) - BigInt(d.naive.deferredMean);
   return [...new Set([...HEIR_RATES, r.heirTaxBp])]
     .sort((a, b) => a - b)
     .map((bp) => ({ rate: percentText(bp), gain: signed((free + roundDivHalfAway(deferred * BigInt(10_000 - bp), 10_000n)).toString()), own: bp === r.heirTaxBp }));
+}
+
+// ---- The combined study ----
+
+export interface PartRow {
+  part: CombinedPart;
+  label: string;
+  /** As the plan has it, and what the choice does; the same text when it keeps the plan's. */
+  plan: string;
+  choice: string;
+  changed: boolean;
+  alone: string;
+  added: string;
+  share: string;
+}
+
+const PART_LABELS: Record<CombinedPart, string> = { claiming: "Claiming ages", order: "Withdrawal order", conversions: "Roth conversions" };
+
+/** What to do, part by part, with what each does alone, what it adds to the others and its share of the whole; the last row is the whole. Null when the plan stands. */
+export function partRows(r: StudyResult, names: StudyNames = {}): { rows: PartRow[]; whole: string; shares: boolean } | null {
+  const plan = candidateOf(r, r.naiveKey)?.label;
+  const choice = candidateOf(r, r.winnerKey)?.label;
+  const d = decisiveFigures(r);
+  if (plan?.type !== "combined" || choice?.type !== "combined" || d === undefined) return null;
+  const changed = new Set(changedParts(r, choice));
+  const rows = (["claiming", "order", "conversions"] as const)
+    .filter((part) => part !== "claiming" || plan.ages.length > 0)
+    .map((part): PartRow => {
+      const measured = r.combined?.parts.find((p) => p.part === part);
+      const share = measured === undefined ? "—" : r.objective === "success" ? signedCount(measured.futures) : signed(measured.amount);
+      return {
+        part,
+        label: PART_LABELS[part],
+        plan: choiceText(partOf(plan, part), names),
+        choice: choiceText(partOf(choice, part), names),
+        changed: changed.has(part),
+        alone: measured === undefined ? "—" : gainOf(r, measured.alone).gain,
+        added: measured === undefined ? "—" : gainOf(r, measured.added).gain,
+        share,
+      };
+    });
+  return { rows, whole: gainOf(r, d.pair).gain, shares: (r.combined?.parts.length ?? 0) > 0 };
+}
+
+export interface ConditionRow {
+  key: string;
+  label: string;
+  gain: string;
+  success: string;
+  strong?: boolean;
+  note?: string;
+}
+
+const CONDITION_LABELS: Record<CombinedCondition, string> = {
+  returns_up: "Returns 1 point higher a year",
+  returns_down: "Returns 1 point lower a year",
+  charges_off: "Without IRMAA, the marketplace and state tax",
+};
+
+/** The same choice against the plan when something else holds, after the figures it was judged on. */
+export function conditionRows(r: StudyResult): ConditionRow[] {
+  const d = decisiveFigures(r);
+  if (d === undefined || r.combined === undefined || r.combined.conditions.length === 0) return [];
+  const row = (key: string, label: string, p: PairedDifference): ConditionRow => {
+    const { gain, distinct } = gainOf(r, p);
+    return { key, label, gain, success: `${countText(p.won)} better, ${countText(p.lost)} worse`, ...(distinct ? {} : { note: "within chance" }) };
+  };
+  return [
+    { ...row("assumed", "As your plan assumes", d.pair), strong: true },
+    ...r.combined.conditions.map((c): ConditionRow => (c.pair === undefined ? { key: c.condition, label: CONDITION_LABELS[c.condition], gain: "—", success: "—", note: notApplicableText(c.reason) } : row(c.condition, CONDITION_LABELS[c.condition], c.pair))),
+  ];
 }
 
 // ---- The claiming grid ----

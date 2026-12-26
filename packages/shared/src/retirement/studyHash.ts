@@ -12,7 +12,15 @@ const RESOLVES_AGAIN: Readonly<Record<StudyKind, boolean>> = {
   claiming: true,
   earliest_retirement: true,
   sensitivity: true,
+  combined: true,
 };
+
+/**
+ * The version of a kind's search, where it has changed since the first: a stored answer of an
+ * earlier search is no longer the one the same question gets, while the engine, and with it every
+ * run, is the same. Version 2 of the Roth search follows good rules further (docs/improvements.md).
+ */
+const SEARCH_VERSION: Partial<Readonly<Record<StudyKind, number>>> = { roth_conversion: 2 };
 
 /**
  * What the resolver reads besides the settings: the scenario's effective document (its overrides
@@ -32,5 +40,6 @@ function hashableSource({ doc, overrides, baseline }: StudySource): unknown {
 /** `plan_study.study_hash`: SHA-256 of the question and everything its answer rests on, lower-case hex. */
 export function studyHash(input: StudyInput): Promise<string> {
   const { kind, params, base, source } = input;
-  return sha256Hex(canonicalJson({ kind, params, base: hashableInput(base), ...(RESOLVES_AGAIN[kind] ? { source: hashableSource(source) } : {}) }));
+  const search = SEARCH_VERSION[kind];
+  return sha256Hex(canonicalJson({ kind, params, base: hashableInput(base), ...(search === undefined ? {} : { search }), ...(RESOLVES_AGAIN[kind] ? { source: hashableSource(source) } : {}) }));
 }
