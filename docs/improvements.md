@@ -124,7 +124,7 @@ Not covered: a real phone or browser that trusts the new certificate authority, 
 
 ### 1. "What works best together?"
 
-A seventh question on Retirement > Decisions. It searches claiming ages, withdrawal order and Roth conversions at once, against the plan as it is (`packages/retirement/src/studies/combined.ts`, migration `0018_combined_study`). The answer page says what to change, what each part does, and what the gain becomes under other assumptions.
+A seventh question on Retirement > Decisions. It searches claiming ages, withdrawal order and Roth conversions at once, against the plan as it is (`packages/retirement/src/studies/combined.ts`, migration `0019_combined_study`). The answer page says what to change, what each part does, and what the gain becomes under other assumptions.
 
 How it searches. All pairs of ages, orders and conversion rules come to 1,296 to 14,580 combinations on the test households, before any refinement. The study ran 347 to 668 combinations there:
 

@@ -127,13 +127,6 @@
       "when": 1798240439735,
       "tag": "0017_import_journal",
       "breakpoints": true
-    },
-    {
-      "idx": 18,
-      "version": "7",
-      "when": 1798249144857,
-      "tag": "0018_combined_study",
-      "breakpoints": true
     }
   ]
 }
