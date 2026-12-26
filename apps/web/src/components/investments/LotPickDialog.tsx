@@ -8,6 +8,7 @@ import { changeTone, formatQuantity, signedMoney } from "../../lib/investments.j
 import { estimatedLotGain, parseLotPicks, pickableLots } from "../../lib/investmentForms.js";
 import { Badge, ErrorText } from "../ui.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS } from "./queries.js";
+import { useFocusReturn, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 /**
  * Specific identification for a sale or a transfer out (plan decision 5,
@@ -31,6 +32,9 @@ export function LotPickDialog({ txn, today, onClose }: { txn: InvestmentTxnView;
   });
   const candidates = useMemo(() => (lots.data && txn.securityId ? pickableLots(lots.data.lots, txn.securityId, txn.date) : []), [lots.data, txn.securityId, txn.date]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [typed, setTyped] = useState(false);
+  const mayClose = useUnsavedGuard(typed && [...new Set([...Object.keys(drafts), ...txn.lotPicks.map((p) => p.lotId)])].some((id) => (drafts[id] ?? "").trim() !== (txn.lotPicks.find((p) => p.lotId === id)?.quantity ?? "")), "holdings:lots");
+  useFocusReturn("holdings:lots");
   const [clientError, setClientError] = useState<string | null>(null);
   const [saved, setSaved] = useState<SetLotPicksResponse | null>(null);
 
@@ -42,6 +46,7 @@ export function LotPickDialog({ txn, today, onClose }: { txn: InvestmentTxnView;
   const save = useMutation({
     mutationFn: (picks: Array<{ lotId: string; quantity: string }>) => api<SetLotPicksResponse>(`/investments/txns/${txn.id}/lot-picks`, { method: "PUT", body: { picks, today } }),
     onSuccess: (r) => {
+      setTyped(false);
       setSaved(r);
       invalidateInvestments(qc);
       void qc.invalidateQueries({ queryKey: ["investment-transactions"] });
@@ -110,6 +115,7 @@ export function LotPickDialog({ txn, today, onClose }: { txn: InvestmentTxnView;
                         value={drafts[lot.id] ?? ""}
                         onChange={(e) => {
                           setDrafts((d) => ({ ...d, [lot.id]: e.target.value }));
+                          setTyped(true);
                           setClientError(null);
                           setSaved(null);
                         }}
@@ -133,7 +139,7 @@ export function LotPickDialog({ txn, today, onClose }: { txn: InvestmentTxnView;
         <button type="submit" disabled={save.isPending || !parsed.ok || candidates.length === 0}>
           {save.isPending ? "Saving…" : parsed.ok && parsed.picks.length === 0 ? "Clear picks (FIFO)" : "Save picks"}
         </button>
-        <button type="button" className="secondary" onClick={onClose} disabled={save.isPending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={save.isPending}>
           Close
         </button>
         {saved && <span className="notice small">Saved: {saved.picks.length === 0 ? "FIFO" : `${saved.picks.length} pick${saved.picks.length === 1 ? "" : "s"}`}.</span>}

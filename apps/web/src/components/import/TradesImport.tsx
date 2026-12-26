@@ -33,6 +33,7 @@ import { nextFileKey, PREVIEW_KEY } from "./previewQuery.js";
 import { SecurityChoiceCell } from "./SecurityChoiceCell.js";
 import { TradesMappingEditor } from "./TradesMappingEditor.js";
 import { useCsvPreview } from "./useCsvPreview.js";
+import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 /**
  * Trade-history import (imports design §3.8–§3.9, §5): file, investment
@@ -98,6 +99,7 @@ function TradesImportEditor({ accounts, connections }: { accounts: readonly Acco
     bodyFor: requestFor,
   });
 
+  useUnsavedGuard(csvText !== "" && !commit.isSuccess, "import");
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     // Read first, then change everything in one render: the old file is never previewed under the new file's key.

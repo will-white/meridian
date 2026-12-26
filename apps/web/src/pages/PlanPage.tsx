@@ -29,6 +29,7 @@ import {
 import { recategorizePrompt, ruleSavedNotice, type RulePromptTarget } from "../lib/recategorize.js";
 import { useLocalToday } from "../lib/useLocalToday.js";
 import "./PlanPage.css";
+import { confirmDiscard } from "../lib/unsavedGuard.js";
 
 interface SetPlanCellsResponse {
   changed: number;
@@ -244,7 +245,7 @@ export function PlanPage() {
             History
           </button>
           {!viewer && (
-            <button type="button" className="secondary" onClick={() => setManage((m) => !m)}>
+            <button type="button" className="secondary" onClick={() => confirmDiscard("categories") && setManage((m) => !m)}>
               {manage ? "Hide manager" : "Manage categories"}
             </button>
           )}

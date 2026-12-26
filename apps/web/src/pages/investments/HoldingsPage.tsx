@@ -36,6 +36,7 @@ import { SecurityAllocationEditor } from "../../components/investments/SecurityA
 import { INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
 import "./investments.css";
 import "./HoldingsPage.css";
+import { confirmDiscard, hasUnsaved } from "../../lib/unsavedGuard.js";
 
 /**
  * Holdings (plan decision 16): one row per security across the classified
@@ -96,7 +97,14 @@ export function HoldingsPage() {
         <div className="row wrap">
           <label className="inline">
             Account
-            <select value={accountId} onChange={(e) => selectAccount(e.target.value)} aria-label="Account filter">
+            <select value={accountId} onChange={(e) => {
+                // The filter may take the row away that the form is open under.
+                if (hasUnsaved("security-class")) {
+                  if (!confirmDiscard("security-class")) return;
+                  setEditing(null);
+                }
+                selectAccount(e.target.value);
+              }} aria-label="Account filter">
               <option value="">All accounts</option>
               {investmentAccounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -286,7 +294,7 @@ function HoldingRows({
             {open ? "hide" : holdingAccountsToggleText(r.accounts)}
           </button>
           {editor && (
-            <button type="button" className="link small" onClick={() => editor.onEdit(!editing)}>
+            <button type="button" className="link small" onClick={() => confirmDiscard("security-class") && editor.onEdit(!editing)}>
               {editing ? "cancel" : "class"}
             </button>
           )}

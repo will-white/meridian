@@ -5,6 +5,7 @@ import { ChargesPanel } from "./ChargesPanel.js";
 import { RecurringForm } from "./RecurringForm.js";
 import { absCents, confidenceLabel, confidenceTone, dueLabel, expectedLabel, scheduleSummary } from "./recurringFormat.js";
 import type { RecurringMutations } from "./useRecurringMutations.js";
+import { confirmDiscard } from "../../lib/unsavedGuard.js";
 
 export type Panel = "confirm" | "edit" | "charges";
 
@@ -25,7 +26,7 @@ interface Props {
 export function SuggestionCard({ item, today, panel, onPanel, categories, accounts, mutations, viewer, focused }: Props) {
   const busy = mutations.update.isPending;
   const inflow = !item.expectedCents.startsWith("-");
-  const toggle = (p: Panel) => onPanel(panel === p ? null : p);
+  const toggle = (p: Panel) => confirmDiscard("recurring:item") && onPanel(panel === p ? null : p);
   return (
     <li id={`rec-${item.id}`} className={`rec-suggestion${focused ? " rec-focus" : ""}`}>
       <div className="rec-suggestion-head">
@@ -43,7 +44,7 @@ export function SuggestionCard({ item, today, panel, onPanel, categories, accoun
             <button className="secondary" onClick={() => toggle("edit")} disabled={busy} aria-pressed={panel === "edit"}>
               Edit
             </button>
-            <button className="secondary" onClick={() => mutations.update.mutate({ id: item.id, status: "dismissed" })} disabled={busy} title="Hide this series. It stays hidden while its charges keep arriving.">
+            <button className="secondary" onClick={() => (panel === null || confirmDiscard("recurring:item")) && mutations.update.mutate({ id: item.id, status: "dismissed" })} disabled={busy} title="Hide this series. It stays hidden while its charges keep arriving.">
               Dismiss
             </button>
           </div>

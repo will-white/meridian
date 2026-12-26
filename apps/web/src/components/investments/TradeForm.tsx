@@ -40,7 +40,7 @@ export function TradeForm({
   const qc = useQueryClient();
   const [form, setForm] = useState<TradeFormState>(() => ({ ...emptyTradeForm(today, initialType), counterpartyAccountId, direction: counterpartyAccountId ? "out" : "in" }));
   const [clientError, setClientError] = useState<string | null>(null);
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, counterpartyAccountId ? "holdings:move" : "holdings:trade");
   const others = accounts.filter((a) => a.id !== accountId && isInvestmentAccountType(a.type) && !a.closed);
   const tradable = securities.filter((s) => !s.archived && s.type !== "cash");
 
@@ -219,7 +219,7 @@ export function TradeForm({
         <button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Record"}
         </button>
-        <button type="button" className="secondary" onClick={onClose} disabled={save.isPending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={save.isPending}>
           Cancel
         </button>
       </div>

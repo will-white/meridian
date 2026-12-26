@@ -437,7 +437,7 @@ async function offsite(server) {
     const here = readdirIn(server, "/backups/daily");
     same(here, run(`docker exec ${dav} ls /srv/daily`).stdout.trim().split("\n").sort(), "every daily backup reached the other server");
     check(health().code === 0, "the backup container is healthy");
-    run(`docker rm -f ${dav}`);
+    run(`docker rm -f -v ${dav}`);
     const failed = server.compose("exec -T backup /backup.sh", { fails: true });
     same(3, failed.code, "with the other server gone the backup is made and the copy reported as failed");
     check(health().code !== 0 && health().out.includes("the off-site copy is failing"), "its healthcheck says the off-site copy is failing");
@@ -452,7 +452,7 @@ async function offsite(server) {
     await server.healthy();
     check(health().out.includes("no off-site copy is made"), "with the setting removed it says that no copy is made");
   } finally {
-    run(`docker rm -f ${dav}`, { fails: true });
+    run(`docker rm -f -v ${dav}`, { fails: true });
   }
 }
 const readdirIn = (server, dir) => server.compose(`exec -T backup ls ${dir}`).stdout.trim().split("\n").filter((f) => f.endsWith(".enc")).sort();
@@ -557,6 +557,14 @@ async function main() {
   const drop = /^\[restore\] {3}(docker compose .*--drop-kept \S+)$/m.exec(restored)?.[1];
   check(drop && (await b.terminal(drop, [])).code === 0, "the printed command drops the empty database");
   for (const command of readmeCommands(HEADING, 1)) await succeeds(b, command);
+  await b.healthy();
+
+  section("A new BACKUP_PASSPHRASE: README, \"If a key or the passphrase is lost\"");
+  const [old] = readdirIn(b, "/backups/daily");
+  b.set({ BACKUP_PASSPHRASE: hex(32) });
+  for (const command of readmeCommands("**`BACKUP_PASSPHRASE`.**")) await succeeds(b, command);
+  const stale = b.compose(`exec -T backup /restore.sh --check /backups/daily/${old}`, { fails: true });
+  check(stale.code !== 0 && stale.out.includes("wrong BACKUP_PASSPHRASE"), "a file made before does not open with the new one", stale.out);
   await b.healthy();
 
   section("A lost SECRETS_KEY: README, \"The encryption key\"");

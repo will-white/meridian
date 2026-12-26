@@ -13,7 +13,7 @@ import { ReconcileForm } from "../../components/investments/ReconcileForm.js";
 import { invalidateReconcile, ReconcileHistory } from "../../components/investments/ReconcileHistory.js";
 import { ReconcilePreview } from "../../components/investments/ReconcilePreview.js";
 import { INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
-import { useUnsavedGuard } from "../../lib/unsavedGuard.js";
+import { confirmDiscard, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./ReconcilePage.css";
 
@@ -51,7 +51,7 @@ export function ReconcilePage() {
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   /** The statement was typed into since it was opened, prefilled or recorded. Checking it saves nothing, so a viewer has nothing to lose. */
   const [typed, setTyped] = useState(false);
-  useUnsavedGuard(typed && !viewer);
+  useUnsavedGuard(typed && !viewer, "statement");
 
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => api<AccountView[]>("/accounts"), staleTime: INVESTMENTS_STALE_MS });
   const securities = useQuery({ queryKey: ["securities", "all"], queryFn: () => api<SecurityView[]>("/investments/securities"), staleTime: INVESTMENTS_STALE_MS });
@@ -121,7 +121,7 @@ export function ReconcilePage() {
     commit.mutate(b);
   };
   const prefill = () => {
-    if (!p) return;
+    if (!p || !confirmDiscard("statement")) return;
     setRows(rowsFromLines(p.app.lines));
     setStatementTotal("");
   };
@@ -133,7 +133,7 @@ export function ReconcilePage() {
         <div className="row wrap">
           <label className="inline">
             Account
-            <select value={accountId} onChange={(e) => setParam("accountId", e.target.value)} aria-label="Account">
+            <select value={accountId} onChange={(e) => confirmDiscard("statement") && setParam("accountId", e.target.value)} aria-label="Account">
               <option value="">— choose —</option>
               {investmentAccounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -145,7 +145,7 @@ export function ReconcilePage() {
           </label>
           <label className="inline">
             Statement date
-            <input type="date" value={date} max={today} onChange={(e) => setParam("date", e.target.value && e.target.value <= today ? e.target.value : null)} />
+            <input type="date" value={date} max={today} onChange={(e) => confirmDiscard("statement") && setParam("date", e.target.value && e.target.value <= today ? e.target.value : null)} />
           </label>
         </div>
       </div>

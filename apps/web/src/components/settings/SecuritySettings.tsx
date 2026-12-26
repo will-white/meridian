@@ -8,6 +8,7 @@ import { relativeTime } from "../../lib/format.js";
 import { describeDevice, failedSignInWarning, isFailedSignIn, MIN_PASSWORD_LENGTH, newMemberProblem, newPasswordProblem, passwordChangeProblem, signInEventLabel } from "../../lib/security.js";
 import { Badge, Card, Empty, ErrorText } from "../ui.js";
 import "./SecuritySettings.css";
+import { useReopenFocus, useUnsavedForm, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 const SESSIONS_KEY = ["auth", "sessions"] as const;
 const ACTIVITY_KEY = ["auth", "activity"] as const;
@@ -41,6 +42,7 @@ export function SecuritySettings() {
 function PasswordCard() {
   const qc = useQueryClient();
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+  useUnsavedForm(form);
   const [problem, setProblem] = useState<string | null>(null);
   const change = useMutation({
     mutationFn: () => api<RevokeSessionsResponse>("/auth/password", { method: "POST", body: { currentPassword: form.current, newPassword: form.next } }),
@@ -94,6 +96,8 @@ function AuthenticatorCard() {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const mayClose = useUnsavedGuard(password !== "" || code !== "");
+  useReopenFocus(open, "authenticator");
   const start = useMutation({ mutationFn: () => api<TotpSetupResponse>("/auth/totp/replace", { method: "POST", body: { password } }), onSuccess: () => setPassword("") });
   const confirm = useMutation({
     mutationFn: () => api<RevokeSessionsResponse>("/auth/totp/replace/confirm", { method: "POST", body: { code } }),
@@ -105,6 +109,7 @@ function AuthenticatorCard() {
     },
   });
   const cancel = () => {
+    if (!mayClose()) return;
     setOpen(false);
     setPassword("");
     setCode("");
@@ -123,6 +128,7 @@ function AuthenticatorCard() {
             <button
               type="button"
               className="secondary"
+              data-opens="authenticator"
               onClick={() => {
                 confirm.reset();
                 setOpen(true);
@@ -171,7 +177,7 @@ function AuthenticatorCard() {
             </details>
             <label>
               Code from the new authenticator
-              <input inputMode="numeric" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" className="settings-short" required />
+              <input inputMode="numeric" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" className="settings-short" autoFocus required />
             </label>
             <ErrorText error={confirm.error} />
             <div className="row wrap">
@@ -200,6 +206,8 @@ function PasskeysCard() {
   const passkeys = useQuery({ queryKey: PASSKEYS_KEY, queryFn: () => api<PasskeyView[]>("/auth/passkeys") });
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", password: "" });
+  const mayClose = useUnsavedForm(form);
+  useReopenFocus(open, "passkey");
   const [problem, setProblem] = useState<string | null>(null);
   const add = useMutation({
     mutationFn: () => addPasskey(form),
@@ -220,6 +228,7 @@ function PasskeysCard() {
     if (!p) add.mutate();
   };
   const cancel = () => {
+    if (!mayClose()) return;
     setOpen(false);
     setForm({ name: "", password: "" });
     setProblem(null);
@@ -268,6 +277,7 @@ function PasskeysCard() {
             <button
               type="button"
               className="secondary"
+              data-opens="passkey"
               onClick={() => {
                 add.reset();
                 setOpen(true);
@@ -385,6 +395,9 @@ function MembersCard() {
   const [problem, setProblem] = useState<string | null>(null);
   /** The viewer whose password is being set, and the two fields for it. */
   const [setting, setSetting] = useState<{ id: string; password: string; confirm: string } | null>(null);
+  useUnsavedForm(form);
+  const mayClose = useUnsavedGuard(setting !== null && (setting.password !== "" || setting.confirm !== ""));
+  useReopenFocus(setting !== null, `member-password:${setting?.id ?? ""}`);
   const [notice, setNotice] = useState<string | null>(null);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: USERS_KEY });
@@ -464,7 +477,7 @@ function MembersCard() {
                   <td>
                     {u.role === "viewer" && (
                       <span className="row wrap">
-                        <button type="button" className="link small" onClick={() => setSetting(setting?.id === u.id ? null : { id: u.id, password: "", confirm: "" })}>
+                        <button type="button" className="link small" data-opens={`member-password:${u.id}`} onClick={() => mayClose() && setSetting(setting?.id === u.id ? null : { id: u.id, password: "", confirm: "" })}>
                           Set password
                         </button>
                         <button
@@ -518,7 +531,7 @@ function MembersCard() {
             <button type="submit" disabled={settingProblem !== null || setPassword.isPending}>
               Set password and sign them out
             </button>
-            <button type="button" className="secondary" onClick={() => setSetting(null)}>
+            <button type="button" className="secondary" onClick={() => mayClose() && setSetting(null)}>
               Cancel
             </button>
           </div>

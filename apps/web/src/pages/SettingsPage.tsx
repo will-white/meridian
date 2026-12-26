@@ -134,7 +134,8 @@ export function SettingsPage() {
   const [clientError, setClientError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const zones = useMemo(zoneList, []);
-  useUnsavedGuard(dirty);
+  // Typed and put back is not a change.
+  useUnsavedGuard(dirty && settings.data !== undefined && JSON.stringify(form) !== JSON.stringify(fromView(settings.data)));
 
   useEffect(() => {
     if (settings.data && !dirty) setForm(fromView(settings.data));

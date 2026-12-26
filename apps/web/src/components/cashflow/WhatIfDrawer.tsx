@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Badge, Card, ErrorText } from "../ui.js";
 import { describeWhatIf, oneTimeFromForm, type NameLookup, type OneTimeForm, type WhatIf, type WhatIfOutcome } from "./whatIfs.js";
+import { useUnsavedForm } from "../../lib/unsavedGuard.js";
 
 interface Props {
   whatIfs: readonly WhatIf[];
@@ -24,6 +25,8 @@ const MAX_WHAT_IFS = 50;
  */
 export function WhatIfDrawer({ whatIfs, outcomes, names, accounts, today, onRemove, onClear, onAdd, onClose }: Props) {
   const [form, setForm] = useState<OneTimeForm>({ date: today, accountId: accounts[0]?.id ?? "", amount: "", direction: "expense", label: "" });
+  // Added or not, a what-if is never stored; the question is about an amount still in the form.
+  const mayClose = useUnsavedForm([form.amount, form.label], "what-if:one-time");
   const [error, setError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -44,7 +47,7 @@ export function WhatIfDrawer({ whatIfs, outcomes, names, accounts, today, onRemo
               Clear all
             </button>
           )}
-          <button className="link small" onClick={onClose}>
+          <button className="link small" onClick={() => mayClose() && onClose()}>
             Close
           </button>
         </>

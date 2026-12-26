@@ -18,7 +18,7 @@ import { RowActions } from "../components/transactions/RowActions.js";
 import { RulePrompt } from "../components/transactions/RulePrompt.js";
 import { SplitEditor } from "../components/transactions/SplitEditor.js";
 import { Badge, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
-import { useUnsavedForm } from "../lib/unsavedGuard.js";
+import { confirmDiscard, hasUnsaved, useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./TransactionsPage.css";
 
 type Transfers = "include" | "exclude" | "only";
@@ -93,7 +93,16 @@ export function TransactionsPage() {
   /** The payee chosen under "More filters", whose name no listed row may carry. */
   const [pickedPayee, setPickedPayee] = useState<{ id: string; name: string } | null>(null);
 
+  /** Another filter or search loads the rows anew, and a form open under one of them goes with it. */
+  const leaveRows = (): boolean => {
+    if (!hasUnsaved("transaction:row")) return true;
+    if (!confirmDiscard("transaction:row")) return false;
+    setSplitting(null);
+    setCorrecting(null);
+    return true;
+  };
   const setFilter = (patch: Partial<RegisterFilters>) =>
+    leaveRows() &&
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -232,7 +241,7 @@ export function TransactionsPage() {
       <div className="row space wrap">
         <h1>Transactions</h1>
         {!viewer && (
-          <button type="button" className="secondary" onClick={() => setAdding(!adding)} aria-expanded={adding}>
+          <button type="button" className="secondary" onClick={() => confirmDiscard("transaction:new") && setAdding(!adding)} aria-expanded={adding}>
             {adding ? "Close" : "Add transaction"}
           </button>
         )}
@@ -241,7 +250,7 @@ export function TransactionsPage() {
         <AddTransaction accounts={(accounts.data ?? []).filter((a) => !a.closed)} categories={(categories.data ?? []).filter((c) => !c.hidden)} pending={addTransaction.isPending} error={addTransaction.error} onSave={(body) => addTransaction.mutate({ ...body })} />
       )}
       <div className="row wrap filters">
-        <input placeholder="Search payee, description, notes…" aria-label="Search transactions" value={q} onChange={(e) => setQ(e.target.value)} className="grow" maxLength={SEARCH_MAX_LENGTH} />
+        <input placeholder="Search payee, description, notes…" aria-label="Search transactions" value={q} onChange={(e) => leaveRows() && setQ(e.target.value)} className="grow" maxLength={SEARCH_MAX_LENGTH} />
         <select value={f.accountId} onChange={(e) => setFilter({ accountId: e.target.value, accountIds: "" })} aria-label="Account">
           <option value="">{f.accountIds !== "" ? "Several accounts" : "All accounts"}</option>
           {(accounts.data ?? []).map((a) => (
@@ -429,7 +438,7 @@ export function TransactionsPage() {
                         </div>
                       ))}
                       {!viewer && (
-                        <button className="link small" onClick={() => setSplitting(splitting === t.id ? null : t.id)}>
+                        <button className="link small" onClick={() => confirmDiscard("transaction:row:split") && setSplitting(splitting === t.id ? null : t.id)}>
                           edit split
                         </button>
                       )}
@@ -455,7 +464,7 @@ export function TransactionsPage() {
                           ))}
                         <CurrentOption value={t.categoryId ?? ""} options={categories.data ?? []} label={t.categoryName ?? "(its category)"} />
                       </select>
-                      <button className="link small" onClick={() => setSplitting(splitting === t.id ? null : t.id)} title="Split this transaction across categories">
+                      <button className="link small" onClick={() => confirmDiscard("transaction:row:split") && setSplitting(splitting === t.id ? null : t.id)} title="Split this transaction across categories">
                         split
                       </button>
                     </>
@@ -463,6 +472,7 @@ export function TransactionsPage() {
                   <button
                     className="link small"
                     onClick={() => {
+                      if (!confirmDiscard("transaction:row:fields")) return;
                       correct.reset();
                       edit.reset();
                       setCorrecting(correcting === t.id ? null : t.id);
@@ -559,7 +569,7 @@ function AddTransaction({ accounts, categories, pending, error, onSave }: { acco
   const today = useLocalToday();
   const [form, setForm] = useState<ManualTransactionForm>(() => ({ ...EMPTY_FORM, date: today }));
   const [problem, setProblem] = useState<string | null>(null);
-  useUnsavedForm(form);
+  useUnsavedForm(form, "transaction:new");
   const set = (patch: Partial<ManualTransactionForm>) => setForm({ ...form, ...patch });
   const submit = (e: FormEvent) => {
     e.preventDefault();

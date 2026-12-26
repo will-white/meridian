@@ -32,6 +32,8 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
 
+In the container: `docker stop` during a study and a detection run ended the worker after 3.4 s with exit code 0. The detection had finished, the study was queued again with no attempt counted, and it ran to its end after `docker start`.
+
 ### 2. Several subscriptions of one payee
 
 Recurring detection fitted one schedule to all charges of a payee, so 10.99 on the 5th and 12.99 on the 20th read as one item of 12.99 twice a month. It now takes a payee's outflows apart (`packages/shared/src/recurringDetect.ts`):
@@ -63,6 +65,60 @@ Old and new detection compared:
 | A subscription among up to 12 other purchases | one differs: a purchase that had made it "twice a month" is left out |
 
 The ten-year ledger's detection takes about 10% longer in the engine.
+
+### 3. Unsaved edits, on the page itself
+
+Leaving a page with unsaved edits asked already: a link, Back and Forward, closing the tab, Sign out. A form that opens and closes on its own page now asks too (`apps/web/src/lib/unsavedGuard.ts`): **"Discard your changes? They are not saved."**
+
+- *What asks.* The form's Cancel or Close; the button that opened it, pressed again; the button of another row that would take its place; a tab, a filter, a search or a sort that takes the row away it is open under; Escape in a dialog and in the plan cell's menu. The forms: rules, goals, accounts (balance and cash flow), adding a transaction, a row's payee, notes and tags, splits, recurring items, payee names, plan categories and groups (adding and renaming), a cell's rollover, securities with their aliases and merges, positions, trades, lot picks, the asset class of a security, allocation targets, a manual price, the statement to reconcile, what-ifs, passwords, authenticator and passkey, the setup token, the scenario dialogs and the note on a run.
+- *Import.* A chosen file asks until it is imported: on leaving the page and on switching the kind of file. In an OFX file with several statements, picking another statement asks when something was chosen for the one on screen. Choosing another file does not ask: that is the replacement itself.
+- *What does not.* A form in which nothing was changed, or changed and put back. Searches, report ranges and the options of a study: nothing is lost by them. A plan amount and a provider symbol: Escape puts the old value back, as in a spreadsheet, and anything else saves. A choice next to an empty name (the bucket of a new category).
+- *Refusing* leaves the form, its text and the focus as they were. Pressing Escape twice in a row asks twice; the browser would close a dialog on the second.
+- *Focus.* When a form closes, saved or not, the focus goes back to the button that opened it; it used to fall to the top of the page. Where that button makes way for the form, the page marks it with `data-opens`.
+- *Checked* in Chromium at 1280 and 390 px, form by form: opened and closed untouched (no question), half filled and refused, half filled and accepted, by each of its closers, and a link away; the four kinds of import before and after importing. That found the rename form of the category manager wider than a phone; it wraps now.
+- *Lost quietly before, now kept*: a name being typed on the Payees page when a default category was saved, and an open security form when another security was archived.
+
+## Operations lane
+
+### 1. Checks on GitHub
+
+`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in nine parallel jobs, the deploy scripts and the retirement reference check among them; and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate (`GATE=full`) weekly, by hand, and when that file changes.
+
+Decisions:
+
+- *Read-only, no secrets.* `contents: read`; the stack job makes its own keys. Actions are named by full commit id, and only GitHub's own are used (checkout, setup-node, cache). `deployStack.test.ts` holds the workflows to this.
+- *One place for each version.* Node comes from `.node-version`, pnpm from `packageManager`, Postgres is the release the stack runs; a test compares them with the images.
+- *The deploy suites skip themselves without their tools*; their job first proves that `pg_dump`, `psql`, `openssl` and Compose are there.
+- *No layer cache for the images.* A build from nothing takes about a minute and is what a new server does.
+- *GitHub starts the weekly and manual runs only once the workflow is on `main`.*
+
+### 2. Recovery on a new server
+
+`node scripts/recovery-rehearsal.mjs` plays it with two Compose projects, separate volumes and a copy of the checkout each. It takes its commands out of `README.md`, so a README that is wrong fails the checks. Server A gets an owner and a viewer with authenticators, six accounts, CSV, OFX, trades and positions, lots, a rule, a plan, a goal, a bank feed from a fake SimpleFIN server over https, and a retirement run. It is backed up and destroyed. Server B has the backup file, the two keys and new passwords for the rest. Every table must come back row for row, the answers behind the main pages must be equal, both members sign in with their old authenticators, and the fake bank must accept the decrypted access URL.
+
+It also checks `docker stop` and `start` of each service, the users the containers run as, a processor limit, the off-site copy to a WebDAV server over HTTP (working, gone, and back), a wrong passphrase, a changed one, a lost `SECRETS_KEY`, and a backup four migrations old.
+
+What it and a rehearsal by hand found, now fixed:
+
+| Found | Now |
+| --- | --- |
+| The README had no steps for a new server, and nothing on a lost passphrase | "Moving to a new server, or starting again after a loss" and "If a key or the passphrase is lost" |
+| The steps for a lost `SECRETS_KEY` were one sentence, without the passkeys | The commands in full, and the list of what is done again |
+| A wrong passphrase and a damaged file gave the same message, its parts in either order | `restore.sh` tells them apart: only the right passphrase gives gzip's first two bytes |
+| A backup made by a `pg_dump` older than its 16.16 server stopped on a 16.15 server (`unrecognized parameter "pg_attver"`) | `restore.sh` leaves out that server-internal mark; no row is touched. The README says to rebuild the backup container with `POSTGRES_IMAGE` |
+| The database could count as healthy during its very first start, just before Postgres restarts | The healthcheck asks over TCP |
+| Under cgroup v2 Node already rounds a processor limit down, so 1.5 processors gave one simulation thread and not two | The limit is counted once (`machineParallelism`) |
+| No rule kept `.env`, the backups or a checkout's own `node_modules` out of an image build (the Dockerfiles copy named folders, so no secret was in an image) | `.dockerignore`, and one for `deploy/` |
+
+By hand (2026-12-25): a server built from the code of 14 November, 13 migrations, filled in Chromium, with a passkey. Its backup restored under the current code, which applied the four newer migrations; the same passkey signed in on the new server, and 35 pages opened without a console error.
+
+Decisions:
+
+- *Restore before the app starts.* An empty Meridian lets whoever opens it first create the owner, so the README starts only the database and the backup container until the restore is done.
+- *Two days are never compared.* Pages say "today", so a run that comes near midnight waits for it to pass.
+- *Caddy stays on `caddy:2-alpine`.* The checks now start the stack behind the newest one.
+
+Not covered: a real phone or browser that trusts the new certificate authority, a real SimpleFIN Bridge, and a passkey in the automated run.
 
 ## Import lane
 
