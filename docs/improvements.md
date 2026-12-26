@@ -383,7 +383,7 @@ The first version was right only while the bank had every row of the history. It
 
 Here the file rows listed are not all doubles any more: where the bank lacks 3%, 45 of 487 were purchases of their own. The simulation imports those; a household that does not look at the list loses them.
 
-On the review's own random households (1,200, with 143,880 purchases; a question or a listed row is not counted as a mistake), the first version lost 281 purchases without a notice and had 114 twice without one; now 9 and 9. In 20 more cases a file's row that was a new purchase was listed as probably there, and so is missing unless it is ticked.
+On the review's own random households (1,200, with 143,880 purchases; a question or a listed row is not counted as a mistake), the first version lost 281 purchases without a notice and had 114 twice without one; now 9 and 9. In 20 more cases a file's row that was a new purchase was listed as probably there, and so is missing unless it is ticked. Before any question was asked, the same households ended with 2,960 purchases there twice and 18 missing. So the doubles are all but gone, and the price is 11 more missing (29), all where the bank lacks rows of the history or gives fewer days than asked for.
 
 The simulation is invented, so the shares are not a forecast for a real bank.
 
