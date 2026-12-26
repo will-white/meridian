@@ -57,6 +57,13 @@ export function candidateKey(label: CandidateLabel): string {
   }
 }
 
+/** Choices whose conversion rules differ only in their years or in the amount of a level one: they gain, and fail, for the same reason. */
+export function ruleFamily(label: CandidateLabel): string {
+  if (label.type === "combined") return ruleFamily(label.conversions);
+  if (label.type !== "conversions" || label.rule.kind === "schedule") return candidateKey(label);
+  return label.rule.kind === "level" ? "level" : candidateKey({ ...label, rule: { ...label.rule, window: {} } });
+}
+
 export function listOf(labels: readonly CandidateLabel[]): CandidateSpec[] {
   const byKey = new Map<string, CandidateSpec>();
   for (const label of labels) {
@@ -195,7 +202,8 @@ export interface ConversionSteps {
   readonly fine: (label: ConversionLabel) => ConversionLabel[];
 }
 
-const HIGHEST_BRACKET = 3;
+/** The steps reach one bracket above the first lists: the top of the 32% bracket under current law. */
+const HIGHEST_BRACKET = 4;
 const HIGHEST_TIER = 2;
 
 export function conversionSteps(frozen: StudyInput, window: HouseholdWindow): ConversionSteps {

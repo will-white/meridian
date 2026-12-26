@@ -122,6 +122,25 @@ export const G4: Household = {
   doc: { people: { p1: retired("One", 1965, { mode: "fixed", age: 92 }) }, socialSecurity: { p1: benefit(2_500, 67) }, spending: spending(45_000) },
 };
 
+/**
+ * "At work": a couple of 42 and 40 with fifteen years to save and grow. Their plan funds nearly every future, so a
+ * few lost ones refuse a rule, and the rules that gain most all lose the same few (docs/improvements.md, "Fix round").
+ */
+export const G5: Household = {
+  accounts: [
+    { id: id(51), name: "IRA", type: "ira", dollars: 800_000, owner: "p1" },
+    { id: id(52), name: "Roth", type: "roth", dollars: 60_000, owner: "p1", basis: 60_000 },
+    { id: id(53), name: "Brokerage", type: "brokerage", dollars: 200_000, basis: 200_000 },
+    { id: id(54), name: "Savings", type: "savings", dollars: 30_000 },
+  ],
+  doc: {
+    people: { p1: { ...retired("One", 1985, { mode: "fixed", age: 92 }), retirementAge: 58 }, p2: { ...retired("Two", 1987, { mode: "fixed", age: 92 }), retirementAge: 60 } },
+    incomes: { pay: { kind: "salary", personId: "p1", annualGrossCents: dollars(140_000) } },
+    socialSecurity: { p1: benefit(3_000, 67), p2: benefit(1_500, 67) },
+    spending: spending(80_000, 50_000),
+  },
+};
+
 export function profileDoc({ accounts, doc }: Household): RetirementProfileDocInput {
   const settings = accounts.map((a) => [
     a.id,
@@ -158,14 +177,15 @@ export const figures: Record<string, unknown> = {};
  * it only to itself. A new ENGINE_VERSION or DATA_VERSION may move them: then read the new figures,
  * say in docs/phase-5-gate.md what moved and why, and write them here. Under the same versions a
  * changed digest is a defect, or a search changed on purpose: the Roth answers moved, each to a larger
- * gain, when that study's search went deeper (docs/phase-5-gate.md, "The deeper Roth search").
+ * gain, when that study's search went deeper (docs/phase-5-gate.md, "The deeper Roth search"), and again,
+ * with the combined ones, when the steps reached one bracket higher (docs/improvements.md, "Fix round").
  */
 export const PINNED_UNDER = { engine: "2.0.2", data: "2026.12.0" };
 export const PINNED: Record<string, [digest: string, choice: string]> = {
-  "G1 roth": ["774d4cca", "fill:b3:t1:s5000:to83"],
-  "G1 roth, seed 12345": ["aab84144", "fill:b3:t1:s5000:to82"],
+  "G1 roth": ["7256dbe2", "fill:b4:t1:s5000:to83"],
+  "G1 roth, seed 12345": ["b32a44b4", "fill:b4:t1:s5000:to82"],
   "G1 order": ["ece9f8f3", "order:proportional"],
-  "G1m roth": ["701b908a", "fill:t0:aca:to79"],
+  "G1m roth": ["54f443e0", "fill:t0:aca:to79"],
   "G2 order": ["e85469f8", "order:bracket_fill:1"],
   "G3 claiming": ["d2dff9a5", "claim:p1-69-0:p2-62-0"],
   "G3 claiming, seed 12345": ["8bf9d464", "claim:p1-70-0:p2-62-0"],
@@ -175,12 +195,14 @@ export const PINNED: Record<string, [digest: string, choice: string]> = {
   "G3 safe spending, seed 12345": ["eb02a215", "7710000"],
   "G3w earliest retirement": ["d0637f67", "p1-63:p2-61"],
   "G4 roth": ["5d74eff9", "fill:b0:s8500:to66"],
-  "G1 combined": ["7feafbe7", "claim:p1-70-0:p2-69-0|order:default|fill:b3:t1:s5000:to83"],
-  "G1m combined": ["43018604", "claim:p1-69-0:p2-69-0|order:default|fill:t0:aca:to78"],
-  "G2 combined": ["c5c9d717", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
-  "G2 combined, seed 12345": ["957e3804", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
+  "G5 roth": ["63ec6f57", "fill:b1:s7500:to89"],
+  "G1 combined": ["48cf1215", "claim:p1-69-0:p2-69-0|order:default|fill:b4:t1:s5000:to82"],
+  "G1m combined": ["8d297abb", "claim:p1-69-0:p2-69-0|order:default|fill:t0:aca:to78"],
+  "G2 combined": ["1fe6a322", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
+  "G2 combined, seed 12345": ["862248ee", "claim:p1-69-0|order:bracket_fill:0|fill:b3:t0:to68"],
   "G3 combined": ["be5488a1", "claim:p1-68-0:p2-62-0|order:bracket_fill:0|fill:b1:s5000:to66"],
   "G4 combined": ["44298fd8", "claim:p1-66-0|order:default|fill:b0:s7500:to67"],
+  "G5 combined": ["4a5f5e7c", "claim:p1-69-0:p2-66-0|order:default|fill:b1:s7500:to89"],
 };
 export function expectPinned(name: string, r: StudyResult): void {
   const choice = r.answer === undefined ? r.winnerKey : r.answer.kind === "safe_spending" ? r.answer.annualCents : r.answer.kind === "earliest_retirement" ? (r.answer.answerKey ?? "none") : "";
@@ -226,7 +248,8 @@ export class Gate {
     expect(new Map(input.accounts.map((a) => [a.id, [a.bucket, a.balanceCents]]))).toEqual(new Map(household.accounts.map((a) => [a.id, [bucket[a.type], dollars(a.dollars)]])));
     for (const a of input.accounts) if (a.bucket !== "cash") expect(a.allocation, a.name).toEqual(SIXTY_FORTY);
     expect(input.plan).toMatchObject({ startMonth: "2027-01", firstYearMonths: 12 });
-    expect(input.household.people.every((p) => p.retirementMonth === "2027-01")).toBe(true);
+    const typed = household.doc.people;
+    expect(input.household.people.map((p) => p.retirementMonth)).toEqual([typed.p1, typed.p2].flatMap((p) => (p == null ? [] : [`${p.birthYear + p.retirementAge!}-01`])));
     expect(input.settings).toMatchObject({ seed: 1, paths: FULL, returnModel: { kind: "bootstrap", meanBlockYears: 10 }, charges: { irmaa: true, aca: "current_law", stateTax: true }, conversions: { kind: "schedule" }, withdrawalOrder: { kind: "default" } });
     expect(input.rothConversions).toEqual([]);
     return gate;

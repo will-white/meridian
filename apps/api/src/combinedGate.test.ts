@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import type { SimOutput } from "@meridian/retirement/node";
 import { candidateChange, chargesOff, createStudyResolver, type CandidateLabel, type CombinedPart, type RunSettingsInput, type SimInput, type StudyQuestion } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, Gate, type Household, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPair, failsMore, figures, G1, G2, G3, G4, G5, Gate, type Household, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The gate of the combined study (docs/improvements.md, "Combined retirement study") on the
@@ -102,6 +102,7 @@ const HOUSEHOLDS: { name: string; household: Household; settings?: Partial<RunSe
   { name: "G1m", household: G1, quoted: true },
   { name: "G2", household: G2 },
   { name: "G3", household: G3 },
+  { name: "G5", household: G5 },
 ];
 
 for (const { name, household, quoted } of HOUSEHOLDS) {

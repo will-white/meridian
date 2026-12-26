@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import { type SimOutput } from "@meridian/retirement/node";
 import { createStudyResolver, inputHash, retirementPatch, SAFE_SPENDING_KEY, type RetirementProfileDocInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, Gate, id, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, G5, Gate, id, LONG, ROTH, simulate, Z } from "./test/plannerGate.js";
 
 /**
  * The Phase 5 gate (docs/phase-5-plan.md §5; docs/design/phase-5/optimizers.md §13): "optimizer
@@ -203,6 +203,22 @@ describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)("Phase 5 gate, G3: a couple w
     for (const o of before) expect(counts.get(o.key), o.key).toBeLessThan(9_000);
     const run = await gate.run((await gate.save(answer, found.answerKey!)).scenarioId);
     expect(run.successPaths).toBe(counts.get(found.answerKey!));
+  }, LONG);
+});
+
+// Not in the design's table: found by the review of the improvements.
+describe.skipIf(!TEST_DATABASE_URL || !WHOLE_GATE)("Phase 5 gate, G5: a couple at work whose best rules all lose the same few futures", () => {
+  let gate: Gate;
+  beforeAll(async () => {
+    gate = await Gate.open(G5);
+  }, 120_000);
+  afterAll(() => gate?.close());
+
+  it("Roth conversions: the same twice; what gains most is refused, and a smaller part of it is found", async () => {
+    const answer = await gate.askTwice("G5 roth", gate.planId, ROTH);
+    expect(await checkComparison(gate, "G5 roth", answer)).toBe("beats_naive");
+    expect(answer.result.reasons.map((x) => x.code)).toContain("success_falls");
+    expect(answer.result.candidates.find((c) => c.key === "fill:b1:to90")).toMatchObject({ eligible: false, stage: "final" });
   }, LONG);
 });
 

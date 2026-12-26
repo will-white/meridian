@@ -127,11 +127,11 @@ Not covered: a real phone or browser that trusts the new certificate authority, 
 
 A seventh question on Retirement > Decisions. It searches claiming ages, withdrawal order and Roth conversions at once, against the plan as it is (`packages/retirement/src/studies/combined.ts`, migration `0019_combined_study`). The answer page says what to change, what each part does, and what the gain becomes under other assumptions.
 
-How it searches. All pairs of ages, orders and conversion rules come to 1,296 to 14,580 combinations on the test households, before any refinement. The study ran 347 to 668 combinations there:
+How it searches. All pairs of ages, orders and conversion rules come to 1,296 to 14,580 combinations on the test households, before any refinement. The study ran 350 to 655 combinations there:
 
 1. On 1,000 futures: one part at a time from the plan, then from three other pairs of ages (all early, all late, one of each); every pair of order and conversion rule at the best ages; the Roth study's own steps from rule to rule, at the plan's ages and order and at the best; then steps to the neighbours of the best three until nothing gains.
 2. On 2,000 futures: the best 20 again, the same steps from there, then finer ones.
-3. On the full count: the best eight, the plan, and the simpler versions of the leader, those that change fewer parts.
+3. On the full count: the best eight, the best that loses no future on fewer, and the plan. While a combination that did not run there is ahead of the best that is still allowed, up to four more go, one of each other conversion rule first, at most six times. Then the simpler versions of the leader, those that change fewer parts.
 4. The winner and the plan again on 10,000 futures the search has not used. Only these give the verdict and the figures.
 
 Compared with running every combination of the first lists (after-tax wealth; the loss is on fresh futures, against the best choice that any method found):
@@ -159,35 +159,37 @@ Decisions:
 - *Three goals:* most left after tax (the default), most income over a lifetime, most futures funded.
 - *Claiming ages are whole years*, and a conversion rule is one rule for the whole window. A plan that changes its rule from year to year is not searched.
 
-The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 (11 of 11, 33 minutes on a shared 4-processor machine): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
+The gate, `apps/api/src/combinedGate.test.ts`, on the households of `docs/phase-5-gate.md`, passed on 2026-12-26 with the search of the fix round (13 of 13, 42 minutes on a shared 4-processor machine): the same document on three threads and on none, the saved scenario's own run with the study's figures, every figure of the page recomputed from plain simulations. Gains over the plan on fresh futures, ± one standard error:
 
 | Household | Choice | Gain | Funded, plan and choice | From ages, order, conversions | Seconds, 3 threads and none |
 | --- | --- | --- | --- | --- | --- |
-| G1 | 70 and 69; 50% of the room under the 24% bracket, below the second IRMAA tier, to 83 | $1,336,649 ± 10,485 | 10,000 and 10,000 | $4,749, none, $1,331,901 | 154, 254 |
-| G1m | 69 and 69; the room below the first IRMAA tier within the marketplace limit, to 78 | $1,055,034 ± 9,014 | 10,000 and 10,000 | $13,418, none, $1,041,616 | 173, 289 |
-| G2 | 69; fill the 10% bracket from pre-tax first; the room under the 24% bracket below the first IRMAA tier, to 68 | $147,890 ± 1,199 | 9,948 and 9,970 | $14,998, −$60,319, $193,211 | 80, 141 |
-| G3 | 68 and 62; fill the 10% bracket first; 50% of the room under the 12% bracket, to 66 | $222,879 ± 3,255 | 8,568 and 9,073 | $16,753, $3,792, $202,333 | 98, 193 |
-| G4 | 66; 75% of the room under the 10% bracket, to 67 | $53,051 ± 865 | 6,973 and 6,991 (chance) | $3,640, none, $49,410 | 51, 99 |
+| G1 | 69 and 69; 50% of the room under the 32% bracket, below the second IRMAA tier, to 82 | $1,344,389 ± 11,148 | 10,000 and 10,000 | $13,338, none, $1,331,051 | 132, 273 |
+| G1m | 69 and 69; the room below the first IRMAA tier within the marketplace limit, to 78 | $1,055,034 ± 9,014 | 10,000 and 10,000 | $13,418, none, $1,041,616 | 141, 289 |
+| G2 | 69; fill the 10% bracket from pre-tax first; the room under the 24% bracket below the first IRMAA tier, to 68 | $147,890 ± 1,199 | 9,948 and 9,970 | $14,998, −$60,319, $193,211 | 68, 144 |
+| G3 | 68 and 62; fill the 10% bracket first; 50% of the room under the 12% bracket, to 66 | $222,879 ± 3,255 | 8,568 and 9,073 | $16,753, $3,792, $202,333 | 91, 190 |
+| G4 | 66; 75% of the room under the 10% bracket, to 67 | $53,051 ± 865 | 6,973 and 6,991 (chance) | $3,640, none, $49,410 | 50, 102 |
+| G5 | 69 and 66; 75% of the room under the 12% bracket, to 89 | $1,274,469 ± 11,385 | 9,732 and 9,738 (chance) | $21,167, none, $1,253,302 | 161, 354 |
 
 G2's order costs money alone and earns it beside the conversions; its share averages the two, and the page shows all three figures.
 
-Against the choice of each single study on a third set of futures (seed 777), it is ahead of all fifteen by more than chance. The closest is the Roth study's:
+Against the choice of each single study on a third set of futures (seed 777), it is ahead of all eighteen by more than chance. The closest is the Roth study's:
 
 | Household | Combined, less the Roth study's choice |
 | --- | --- |
-| G1 | $12,743 ± 438 |
+| G1 | $14,401 ± 264 |
 | G1m | $14,535 ± 271 |
-| G2 | $42,842 ± 791 |
+| G2 | $42,848 ± 779 |
 | G3 | $36,046 ± 2,178 |
 | G4 | $4,605 ± 325 |
+| G5 | $23,019 ± 643 |
 
 G2 under seed 12345 gives the same choice. Asked again of G2's saved choice, the study says that nothing beats it.
 
-Limits: the search is not proved to find the best combination; it was compared with full lists on three households only. "Not fewer futures funded" is judged against your plan, not against the other choices: on G4 the combined choice leaves more money but funds 6,991 futures, the Roth study's choice alone 7,064. Look for "Most futures funded" when that matters more. It took 51 to 173 seconds on three threads against the 15-minute limit; without threads 99 to 289.
+Limits: the search is not proved to find the best combination; it was compared with full lists on three households only. "Not fewer futures funded" is judged against your plan, not against the other choices: on G4 the combined choice leaves more money but funds 6,991 futures, the Roth study's choice alone 7,064. Look for "Most futures funded" when that matters more. It took 50 to 161 seconds on three threads against the 15-minute limit; without threads 102 to 354.
 
 ### 2. The deeper Roth search
 
-The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. With marketplace cover the first list also holds the room below the first IRMAA tier within the credit's limit. Six finalists instead of four.
+The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. With marketplace cover the first list also holds the room below the first IRMAA tier within the credit's limit. Six finalists instead of four, and more when those are refused ("Fix round").
 
 Gain over converting nothing, fresh futures of seed 1, and the two choices against each other on a third set (seed 777):
 
@@ -285,3 +287,46 @@ Import > **Another app** (`/import?kind=app`) takes one CSV with every account. 
 The undo took 20 s at first (with 40,827 rows): each created payee asked the whole journal whether another import needs it. It is asked once now.
 
 **Tests.** `historyCsv.test.ts` (layouts, splits, ids), `historyImport.test.ts` in `packages/db` (matching both ways with the feed, a bank CSV and OFX, linking a feed account, undo compared table by table, plan start, and hand-worked figures of the reports, recurring detection, subscriptions and the retirement baseline), one suite each in the API, the worker and the web app. In Chromium at 1280 and 390 px: preview, changed choices, import, the same file again, the mapper by hand, undo; no sideways scroll, no console errors.
+
+## Fix round
+
+What the review of the four lanes found, and what became of it. Each finding was reproduced first; each fix has a test that fails without it.
+
+### 1. History import
+
+- *Two purchases joined as one split* are told apart by the bank's rows and by later exports, part by part; the covered days are kept with the import; an earlier-named row at the edge of an export is listed as probable; the import of a stopped or dead worker is taken up again; the preview counts transfers inside a split; income tax is no income when a file's sign is guessed. The rules are under "The history of another budgeting app".
+- *How it was tried:* 600 random households, with look-alike purchases, exports in two parts, a bank feed and undo in between, gave no doubled or lost row. An earlier version, which kept a joined row whole when one part was only probably there, doubled rows in 2 of 300.
+- *Not covered:* a joined row left out as a transfer has no lines, so nothing of it is told apart; nor is a true split whose parts another app exports as unrelated rows.
+
+### 2. A corrected cash transfer
+
+A brokerage file that corrects the amount of a cash transfer also corrects the transfer's own register row. That row kept its pair although the amounts no longer matched. The pair is now released, as when a bank corrects an amount, and pairing looks for the leg that fits. Editing the amount by hand does the same.
+
+### 3. Conversions that all lose the same few futures
+
+A couple at work (G5: born 1985 and 1987, retiring at 58 and 60, IRA $800,000) was told that no conversion beats doing nothing, while one leaves $1.25 million more. Their plan funds 97% of futures. Every rule near the best one loses the same 21 of 10,000, too many to be allowed; the search's 1,000 or 2,000 futures cannot show it, and all finalists were such rules.
+
+- Both searches now go on after the full count, as described above. A rule refused in three forms and allowed in none is not tried in another.
+- `naive_leads` is given only when the closest choice is really behind. The refused best is named with the futures it fails.
+- A plan that runs out of money in every future says so, and says what to ask instead: there is nothing left to rank by.
+- The steps may reach the top of the 32% bracket; they stopped at the 24% one, which was written nowhere. Above it nothing is tried.
+- Stored Roth and combined answers are marked out of date (`SEARCH_VERSION`).
+
+The Roth study's answers that moved, on fresh futures of seed 1, and the two choices against each other on a third set (seed 777):
+
+| Household | Before | Now | Now less before, third set |
+| --- | --- | --- | --- |
+| G1 | 24% bracket, $1,323,624 | 32% bracket, else the same, $1,330,014 | $6,377 ± 551 |
+| G5 | nothing | 75% of the room under the 12% bracket, to 89: $1,253,405; 9,732 futures funded before, 9,727 after (chance) | $1,248,476 ± 11,795 |
+
+G1m, G3 and G4 keep their choices. Of the combined answers G1's moved as well ($1,336,649 before), and G5 gets one.
+
+*What it costs:* nothing where a finalist stands and leads. For G5 the Roth study took about twice as long.
+
+### 4. Operations
+
+Backups are copied through Docker (Operations lane, 2). `.env.example` says that a run goes beside a sync. The one test that needs root and the one that needs a browser now run on GitHub, where both used to be skipped; the job fails if they are.
+
+### 5. Rejected
+
+*The focus after renaming a payee whose row moves.* In Chromium, with 40 payees, a payee renamed so that it moved to the end or the start of the list kept the focus on its own "rename" button. It is lost only when the row sorts past the payees loaded so far, where no button is left to take it.

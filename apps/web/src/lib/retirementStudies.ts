@@ -292,6 +292,22 @@ function gainSentence(r: StudyResult, d: Decisive, doing: string): string {
   return `${capital(doing)} ${what} than ${naive}, and it was better in ${percentText(d.pair.betterBp, 0)} of ${futures(r)}.`;
 }
 
+/**
+ * No future is funded and none leaves anything: every choice leaves the same nothing, so the goal cannot tell
+ * them apart. Null when the plan is not such a one.
+ */
+function nothingLeftVerdict(r: StudyResult): VerdictText | null {
+  const plan = candidateOf(r, r.naiveKey)?.score;
+  if (r.verdict !== "naive_best" || r.objective !== "after_tax_wealth" || plan === undefined || plan.successPaths > 0 || plan.afterTaxReal.mean !== "0") return null;
+  // The combined study alone can rank conversions and orders by it.
+  const ask = r.kind === "combined" ? "ask again" : `ask "${studyTitle("combined")}"`;
+  return {
+    headline: `This plan runs out of money in every one of ${countText(plan.paths)} ${futures(r)}, so there is nothing left to compare.`,
+    details: [`Look first at spending, the retirement date and income: "How much can I spend?" and "How early can I retire?" search for what holds. To see which choice pays more on the way there, ${ask} with the goal "${OBJECTIVE_LABELS.lifetime_income}".`],
+    tone: "warn",
+  };
+}
+
 function naiveBestHeadline(r: StudyResult): string {
   const tied = r.candidates.filter((c) => c.tied).length;
   switch (r.kind) {
@@ -341,7 +357,8 @@ function reasonText(r: StudyResult, { code, data }: StudyResult["reasons"][numbe
     case "naive_leads": {
       if (r.objective === "success") return `The closest other choice, ${doing}, was no better (${wonLost(data, unit)}).`;
       if (cents("meanDiffCents") === "0") return `The closest other choice, ${doing}, came out the same on average.`;
-      return `The closest other choice, ${doing}, came out ${aboutDollars(magnitude(cents("meanDiffCents")))} behind on average.`;
+      // Studies stored before the search went on past refused choices can name one that leads.
+      return `The closest other choice, ${doing}, came out ${aboutDollars(magnitude(cents("meanDiffCents")))} ${isNegative(cents("meanDiffCents")) ? "behind on average" : "ahead on average, but was not checked on every future"}.`;
     }
     case "median_not_ahead":
       return isNegative(cents("medianDiffCents"))
@@ -364,6 +381,8 @@ export function breakEvenText(r: StudyResult): string | null {
 function comparisonVerdict(r: StudyResult, names: StudyNames): VerdictText {
   const winner = candidateOf(r, r.winnerKey);
   const d = decisiveFigures(r);
+  const nothing = nothingLeftVerdict(r);
+  if (nothing !== null) return nothing;
   const reasons = r.reasons.flatMap((x) => reasonText(r, x, names) ?? []);
   if (winner === undefined || d === undefined || r.verdict === "naive_best") return { headline: naiveBestHeadline(r), details: reasons, tone: "neutral" };
   // Three choices do not fit a headline: it says what changes, and the table under it says to what.

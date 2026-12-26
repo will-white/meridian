@@ -124,9 +124,12 @@ export function explain<T extends Scored>(run: StudyRun, e: Explained<T>): Reaso
   const others = ranked(run, naive, e.list.filter((c) => c !== naive), objective);
   const best = others[0];
 
-  if (best !== undefined && !eligible.has(best.key) && against(best).amounts.mean > 0) {
-    const { counts } = against(best);
-    out.push({ code: "success_falls", data: { key: best.key, won: counts.won, lost: counts.lost, fresh: false } });
+  // The best that was refused, when it is ahead of the choice made: a choice few futures were run for says less than one on the full count.
+  const full = others.filter((c) => c.track.paths === naive.track.paths);
+  const refused = (best !== undefined && !eligible.has(best.key) ? [best] : full).find((c) => !eligible.has(c.key));
+  if (refused !== undefined && against(refused).amounts.mean > Math.max(0, winner === naive ? 0 : run.pair(naive.track, winner.track, amount).amounts.mean)) {
+    const { counts } = against(refused);
+    out.push({ code: "success_falls", data: { key: refused.key, won: counts.won, lost: counts.lost, fresh: false } });
   }
   if (winner !== naive && e.fresh !== undefined && verdict !== "beats_naive") {
     const data = { key: winner.key, ...numbers(e.fresh), fresh: true };
@@ -138,9 +141,11 @@ export function explain<T extends Scored>(run: StudyRun, e: Explained<T>): Reaso
   }
   if (leader !== naive && tied.has(naive.key)) out.push({ code: "within_noise", data: { key: leader.key, ...numbers(against(leader)), fresh: false } });
 
-  const closest = others.find((c) => eligible.has(c.key));
+  const allowed = (c: T) => eligible.has(c.key);
+  const closest = full.find(allowed) ?? others.find(allowed);
   if (closest !== undefined && winner === naive) {
-    if (leader === naive) out.push({ code: "naive_leads", data: { key: closest.key, ...numbers(against(closest)) } });
+    // Never of one that is ahead: it was refused on the full count, or not run on it.
+    if (leader === naive && (objective === "success" || against(closest).amounts.mean <= 0)) out.push({ code: "naive_leads", data: { key: closest.key, ...numbers(against(closest)) } });
     const paths = Math.min(naive.track.paths, closest.track.paths);
     const rate = breakEvenHeirBp(naive.track, closest.track);
     if (objective === "after_tax_wealth" && rate !== undefined && closest.track.mean("deferred", paths) < naive.track.mean("deferred", paths) && run.heirTaxBp < rate) {

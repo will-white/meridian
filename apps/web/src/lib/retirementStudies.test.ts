@@ -24,11 +24,24 @@ describe("the verdict of a comparison (optimizers.md §12)", () => {
     expect(v.headline).toBe("No conversion beat leaving the money alone.");
     const level = verdictText({ ...r, reasons: [{ code: "naive_leads", data: { key: "fill:b1", won: 0, lost: 0, meanDiffCents: "0" } }] }, NAMES);
     expect(level.details).toEqual(["The closest other choice, filling the 12% bracket with conversions, came out the same on average."]);
+    const ahead = verdictText({ ...r, reasons: [{ code: "naive_leads", data: { key: "fill:b1", won: 0, lost: 3, meanDiffCents: "135905430" } }] }, NAMES);
+    expect(ahead.details).toEqual(["The closest other choice, filling the 12% bracket with conversions, came out $1,360,000 ahead on average, but was not checked on every future."]);
     expect(v.details).toEqual([
       "The closest other choice, filling the 12% bracket with conversions, came out $12,300 behind on average.",
       "If your heirs pay 12%, filling the 12% bracket with conversions does not pay off; it would above 19%.",
       "Your plan does not convert, so there is nothing to change.",
     ]);
+  });
+
+  it("a plan that runs out in every future has nothing to compare, and the answer says what to ask instead", () => {
+    const empty = { ...rothResult().candidates[0]!.score!, successPaths: 0, afterTaxReal: { p10: "0", p50: "0", mean: "0" }, freeMean: "0", deferredMean: "0" };
+    const candidates = rothResult().candidates.map((c) => ({ ...c, score: empty, tied: true }));
+    const r = rothResult({ winnerKey: "none", verdict: "naive_best", breakEvenHeirBp: undefined, candidates, reasons: [{ code: "naive_leads", data: { key: "fill:b1", won: 0, lost: 0, meanDiffCents: "0" } }] });
+    const v = verdictText(r, NAMES);
+    expect(v).toMatchObject({ headline: "This plan runs out of money in every one of 10,000 futures, so there is nothing left to compare.", tone: "warn" });
+    expect(v.details).toEqual(['Look first at spending, the retirement date and income: "How much can I spend?" and "How early can I retire?" search for what holds. To see which choice pays more on the way there, ask "What works best together?" with the goal "Most income over a lifetime".']);
+    // One funded future, or something left in one, is something to compare.
+    expect(verdictText({ ...r, candidates: candidates.map((c) => ({ ...c, score: { ...empty, successPaths: 1 } })) }, NAMES).headline).toBe("No conversion beat leaving the money alone.");
   });
 
   it("claiming: equal choices, or one that funds more futures", () => {

@@ -1,9 +1,9 @@
 import type { PlanIssue, ResolveResult, SimInput, StudyCandidate, StudyConfirm, StudyObjective, StudyResult, StudyStage } from "@meridian/shared";
 import { Z95, TIE_Z } from "@meridian/shared";
 import { EngineInputError } from "../errors.js";
-import { type CandidateList, type CandidateSpec, changeOf } from "./candidates.js";
+import { type CandidateList, type CandidateSpec, changeOf, ruleFamily } from "./candidates.js";
 import { amountOf, breakEvenHeirBp, eligibleKeys, explain, pickWinner, ranked, verdictOf, type Scored } from "./selection.js";
-import { pairView, type StudyRun, type Track } from "./track.js";
+import { type Pair, pairView, type StudyRun, type Track } from "./track.js";
 
 /** The stages of a comparison (optimizers.md §4): screen, refine, final, confirm. */
 
@@ -92,6 +92,15 @@ export class Field {
     return ranked(this.run, naive, of.filter((e) => eligible.has(e.key)), this.objective).slice(0, count);
   }
 
+  /**
+   * The best that fund no fewer futures than the naive plan on the paths they have. A choice that lost
+   * a few of 1,000 futures and won none is still allowed there, and too often refused on the full count.
+   */
+  safest(count: number, of: readonly ScoredEntry[] = this.scored()): ScoredEntry[] {
+    const naive = this.must(this.naiveKey).track;
+    return this.leading(count, of.filter((e) => !losesFutures(this.run.pair(naive, e.track, amountOf(this.objective)))));
+  }
+
   /** The best by the objective whether or not they may be recommended. */
   leading(count: number, of: readonly ScoredEntry[] = this.scored()): ScoredEntry[] {
     return ranked(this.run, this.must(this.naiveKey), of, this.objective).slice(0, count);
@@ -106,6 +115,52 @@ export function distinct(list: readonly ScoredEntry[], count: number): ScoredEnt
     if (!out.some((o) => sameFutures(o.track, e.track))) out.push(e);
   }
   return out;
+}
+
+const losesFutures = ({ counts }: Pair): boolean => counts.lost > counts.won;
+
+/** How many more go on to the full count at a time, and how often. */
+const MORE = 4;
+const MAX_ROUNDS = 6;
+/** A rule refused in this many forms, and allowed in none, is not tried in another. */
+const GIVEN_UP = 3;
+
+/**
+ * Good rules often share one ceiling, and what refuses one of them on the full count, a few futures
+ * funded less, refuses them all: the first look has too few futures to see it. So while one of `known`
+ * that was not run there is ahead of the best that stands (or of the naive plan, when none does), the
+ * next go: one of each other rule first, and always the best that loses no future.
+ * `after` is what the study still expects to run then.
+ */
+export async function holdOnFull(field: Field, known: readonly ScoredEntry[], after: number): Promise<void> {
+  const { run, objective } = field;
+  // More futures funded is that goal itself: nothing is refused.
+  if (objective === "success") return;
+  const { full } = run;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const there = field.scored().filter((e) => e.track.paths >= full);
+    const stands = field.best(Infinity, there);
+    const best = stands[0]!;
+    const tried = new Map<string, number>();
+    for (const e of there) tried.set(ruleFamily(e.label), (tried.get(ruleFamily(e.label)) ?? 0) + 1);
+    const allowed = new Set(stands.map((e) => ruleFamily(e.label)));
+    const givenUp = (family: string) => !allowed.has(family) && (tried.get(family) ?? 0) >= GIVEN_UP;
+    const ahead = known.filter((e) => e.track.paths < full && !givenUp(ruleFamily(e.label)) && run.pair(best.track, e.track, amountOf(objective)).amounts.mean > 0);
+    const waiting = distinct([...there, ...field.best(Infinity, ahead)], Infinity).filter((e) => e.track.paths < full);
+    const next = new Set(field.safest(1, waiting));
+    for (const others of [true, false]) {
+      for (const e of waiting) {
+        if (next.size >= MORE) break;
+        const family = ruleFamily(e.label);
+        if (others ? tried.has(family) : givenUp(family)) continue;
+        tried.set(family, (tried.get(family) ?? 0) + 1);
+        next.add(e);
+      }
+    }
+    if (next.size === 0) return;
+    run.begin("final", [...next].reduce((n, e) => n + full - e.track.paths, 0) + after);
+    await field.score([...next], "final", full);
+  }
 }
 
 function sameFutures(a: Track, b: Track): boolean {
@@ -196,11 +251,13 @@ export async function compareCandidates(run: StudyRun, plan: ComparisonPlan): Pr
       await climb(field, { ...around, steps: refine.fine, beam: 1, beyond: 0 });
       field.rankAfter(first.length);
     }
-    const best = refine === undefined ? field.best(finalists) : distinct(field.best(Infinity), finalists);
+    const known = field.scored();
+    const best = [...(refine === undefined ? field.best(finalists) : distinct(field.best(Infinity), finalists)), ...(objective === "success" ? [] : field.safest(1))];
     const chosen = new Set<Entry>([field.must(list.naiveKey), field.must(list.currentKey), ...best]);
     const going = field.entries.filter((e) => chosen.has(e));
     run.begin("final", going.length * (full - n1) + confirmBudget);
     await field.score(going, "final", full);
+    await holdOnFull(field, known, confirmBudget);
   }
   return (await conclude(field, list.currentKey)).result;
 }

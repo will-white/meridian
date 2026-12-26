@@ -23,13 +23,14 @@ describe("studyHash (optimizers.md §6)", () => {
     expect(await studyHash(study(ORDER, (i) => void (i.source.doc.people.p1.retirementAge = 40)))).toBe(await studyHash(input));
   });
 
-  it("a Roth answer of the first search is not the answer to the same question now", async () => {
+  it("a Roth answer of an earlier search is not the answer to the same question now", async () => {
     const input = study({ kind: "roth_conversion", params: { objective: "after_tax_wealth" } });
     const { doc, baseline } = input.source;
     const { asOf: _asOf, today: _today, computedAt: _computedAt, accounts, ...rest } = baseline;
     const source = { doc, baseline: { ...rest, accounts: accounts.map(({ valuationDate: _date, valuationBasis: _basis, stale: _stale, ...account }) => account) } };
     const parts = { kind: "roth_conversion", params: input.params, base: hashableInput(input.base), source };
-    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 2 })));
+    expect(await studyHash(input)).toBe(await sha256Hex(canonicalJson({ ...parts, search: 3 })));
+    expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson({ ...parts, search: 2 })));
     expect(await studyHash(input)).not.toBe(await sha256Hex(canonicalJson(parts)));
   });
 

@@ -25,7 +25,7 @@ import {
   listOf,
   orderCandidates,
 } from "./candidates.js";
-import { climb, conclude, distinct, Field, resolvedPlan, type ComparisonResult, type Entry, type ScoredEntry } from "./driver.js";
+import { climb, conclude, distinct, Field, holdOnFull, resolvedPlan, type ComparisonResult, type Entry, type ScoredEntry } from "./driver.js";
 import { amountOf, ranked } from "./selection.js";
 import { shifted, SHIFT_BP } from "./sensitivity.js";
 import { pairView, type StudyRun, type Track } from "./track.js";
@@ -118,7 +118,7 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
   const field = new Field(run, objective, candidateKey(plan));
   // The last round (its finalists, the plan and the simpler versions), the confirmation, the parts and the conditions.
   const confirmBudget = (run.sampled ? 10 : 6) * full;
-  const lastBudget = (FINALISTS + 6) * full + confirmBudget;
+  const lastBudget = (FINALISTS + 7) * full + confirmBudget;
   const narrowBudget = NARROWED * (n2 - n1) + EXPECTED_NARROW * n2;
   const score = async (labels: readonly Combined[]): Promise<ScoredEntry[]> => {
     const specs = labels.map(specOf);
@@ -177,9 +177,11 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
   // ---- The full count ----
 
   const known = field.scored().filter((e) => e.track.paths >= n2);
-  const finalists = [...new Set<Entry>([field.must(field.naiveKey), ...distinct(field.best(Infinity, known), FINALISTS), ...field.leading(1, known)])];
+  const finalists = [...new Set<Entry>([field.must(field.naiveKey), ...distinct(field.best(Infinity, known), FINALISTS), ...(objective === "success" ? [] : field.safest(1, known)), ...field.leading(1, known)])];
   run.begin("final", lastBudget);
   await field.score(finalists, "final", full);
+  // From the broad search too: the last steps stay near one rule, which is what fails here.
+  await holdOnFull(field, field.scored(), 6 * full + confirmBudget);
   // Whatever leads must be worth each of its parts: its simpler versions stand beside it, and the simplest of a tie wins.
   const atFull = () => field.scored().filter((e) => e.track.paths === full);
   const leader = labelOf(lead(field, atFull()));

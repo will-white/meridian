@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   phase-5:
-    name: Phase 5 gate, all four households, ${{ matrix.suite }}
+    name: Phase 5 gate, every household, ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:

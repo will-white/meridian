@@ -26,15 +26,16 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 
 ## The deeper Roth search
 
-*After the hand-over, 2026-12-26.* The Roth study searches further than when the tables below were made (`docs/improvements.md`, "Combined retirement study"). Its answers moved on every household, each to a larger gain; no other study's answer or digest changed, and the engine is the same. The current answers, held by the same suite:
+*After the hand-over, 2026-12-26.* The Roth study searches further than when the tables below were made (`docs/improvements.md`, "Combined retirement study"). Its answers moved on every household, each to a larger gain; no other study's answer or digest changed, and the engine is the same. The search reached one bracket higher after the review (`docs/improvements.md`, "Fix round"), which moved G1 again, and G5, a couple at work, was added. The current answers, held by the same suite:
 
 | Study | Study's choice now | Gain on fresh futures | Before | Funded, naive and choice, fresh |
 | --- | --- | --- | --- | --- |
-| G1 | 50% of the room under the 24% bracket, below the second IRMAA tier, to age 83 | $1,323,624 ± 10,787; median 1,043,355 | $1,316,198 | 10,000 and 10,000 |
-| G1, seed 12345 | the same, to age 82 | $1,313,712 ± 10,721; median 1,037,408 | $1,307,338 | 9,999 and 10,000 |
+| G1 | 50% of the room under the 32% bracket, below the second IRMAA tier, to age 83 | $1,330,014 ± 11,165; median 1,039,640 | $1,316,198 | 10,000 and 10,000 |
+| G1, seed 12345 | the same, to age 82 | $1,320,928 ± 11,109; median 1,026,172 | $1,307,338 | 9,999 and 9,999 |
 | G1m | all the room below the first IRMAA tier and within the marketplace credit's limit, to age 79 | $1,040,521 ± 9,014; median 812,693 | $955,851 | 10,000 and 10,000 |
 | G3 | 60% of the room under the 12% bracket, to age 69 | $185,174 ± 3,540; median 90,352 | $154,474 | 8,568 and 8,581 (48 won, 35 lost: chance) |
 | G4 | 85% of the room under the 10% bracket, to age 66 | $48,798 ± 679; median 24,876 | $43,463 | 6,973 and 7,064 (93 won, 2 lost) |
+| G5 | 75% of the room under the 12% bracket, to age 89 | $1,253,405 ± 11,690; median 972,316 | not asked | 9,732 and 9,727 (3 won, 8 lost: chance) |
 
 The rows and notes on Roth conversions below are those of 2026-12-24.
 
@@ -52,6 +53,7 @@ The study that searches claiming ages, order and conversions together has a suit
 | G3 | Couple born 1965 and 1967, random lifetimes. IRA $700,000, Roth $100,000 and $10,000, taxable $300,000, cash $30,000. Spends $80,000, claims Social Security at 62 and 62 |
 | G3w | G3 still at work, see [deviations](#where-the-gate-differs-from-the-design) |
 | G4 | Single, born 1965, living to 92. IRA $250,000, Roth $10,000, taxable $150,000, cash $20,000. Spends $45,000 |
+| G5 | Added after the review, 2026-12-26: a couple born 1985 and 1987 who retire at 58 and 60 and live to 92; IRA $800,000, Roth $60,000, brokerage $200,000, savings $30,000; salary $140,000; benefits $3,000 and $1,500 at 67; spending $80,000, $50,000 of it essential |
 
 No household, threshold or number of futures was changed after a result was seen.
 

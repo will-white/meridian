@@ -284,7 +284,7 @@ describe("candidate lists", () => {
     expect(from({ kind: "fill", bracket: 2 })).toEqual(["fill:b2:s7500", "fill:b2:to71", "fill:b2:to77", "fill:b1", "fill:b3", "fill:b2:t0", "fill:b2:t1", "fill:b2:t2"]);
     // 77 − 3 is the default window again, and has its key; either of two ceilings can go.
     expect(from({ kind: "fill", bracket: 3, irmaaTier: 0, shareBp: 7500, window: { lastAge: 77 } })).toEqual([
-      "fill:b3:t0:s5000:to77", "fill:b3:t0:to77", "fill:b3:t0:s7500", "fill:b3:t0:s7500:to80", "fill:b2:t0:s7500:to77", "fill:b3:t1:s7500:to77", "fill:t0:s7500:to77", "fill:b3:s7500:to77",
+      "fill:b3:t0:s5000:to77", "fill:b3:t0:to77", "fill:b3:t0:s7500", "fill:b3:t0:s7500:to80", "fill:b2:t0:s7500:to77", "fill:b4:t0:s7500:to77", "fill:b3:t1:s7500:to77", "fill:t0:s7500:to77", "fill:b3:s7500:to77",
     ]);
     // 7,500 and 12,500 to the nearest thousand, halves up: 8,000 and 13,000. A tenth: 9,000 and 11,000.
     const level = { kind: "level", annualCents: "1000000" };
@@ -396,6 +396,37 @@ describe("a comparison's stages", () => {
     expect(result).toMatchObject({ winnerKey: "fill:b3:s7500", verdict: "beats_naive" });
     expect(result.candidates.find((c) => c.key === "fill:b3")).toMatchObject({ eligible: false });
     expect(result.reasons).toMatchObject([{ code: "success_falls", data: { key: "fill:b3" } }]);
+  });
+
+  /**
+   * Filling bracket 1 gains 50,000 times the share, and a little for the last age, so that its variants lead
+   * and differ. With more than `safe` of the room one future in 476 fails: numbers 1, 477, 953, 1429 and 1905 of the first
+   * 2,000 ((5 − 1)² / 5 = 3.2 < 3.841: allowed), and 22 of 10,000 (21² / 22 = 20.0: refused).
+   */
+  const failing = (safe: number) => (input: SimInput, k: number) => {
+    const rule = input.settings.conversions;
+    if (rule.kind !== "fill" || rule.bracket !== 1) return { free: 1_000_000 + (k % 7) };
+    return { free: 1_000_000 + (k % 7) + (50_000 * rule.shareBp) / 10_000 + 10 * (rule.window.lastAge ?? 74), success: rule.shareBp <= safe || k % 476 !== 1 };
+  };
+
+  it("when the finalists all fail on the full count, others go there: the best of what is left wins", async () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const deps = fakeEngine(frozen, failing(7_500));
+    const result = StudyResult.parse(await runStudy(frozen, deps));
+    // Three quarters: 37,500 and ten times the last age. The refused ones are not in the headline, so the reason names the best of them.
+    expect(result).toMatchObject({ verdict: "beats_naive" });
+    expect(result.winnerKey).toMatch(/^fill:b1:.*s7500/);
+    expect(result.candidates.filter((c) => c.score?.paths === 10_000 && !c.eligible).length).toBeGreaterThanOrEqual(6);
+    expect(result.reasons).toMatchObject([{ code: "success_falls", data: { won: 0, lost: 22, fresh: false } }]);
+    expect(deps.progress.every((p) => p.totalPaths >= p.donePaths)).toBe(true);
+  });
+
+  it("when nothing that gains holds on the full count, the reason is the futures it fails, not a lead of the plan", async () => {
+    const frozen = frozenStudy({ kind: "roth_conversion" });
+    const result = StudyResult.parse(await runStudy(frozen, fakeEngine(frozen, failing(0))));
+    expect(result).toMatchObject({ winnerKey: "none", verdict: "naive_best" });
+    expect(result.reasons[0]).toMatchObject({ code: "success_falls", data: { won: 0, lost: 22 } });
+    for (const { code, data } of result.reasons) if (code === "naive_leads") expect(Number(data["meanDiffCents"])).toBeLessThanOrEqual(0);
   });
 
   it("nothing better: the naive plan, the closest choice named, and the reasons with their numbers", async () => {
@@ -632,6 +663,16 @@ describe("the combined study", () => {
     expect(result).toMatchObject({ verdict: "not_confirmed", confirm: { pair: { meanDiff: "0" } } });
     expect(result.reasons).toMatchObject([{ code: "within_noise", data: { fresh: true } }]);
     expect(result.combined!.parts.reduce((s, p) => s + BigInt(p.amount), 0n)).toBe(0n);
+  });
+
+  it("when its finalists all fail on the full count, the combined study goes on with other rules of the broad search", async () => {
+    // As in the Roth study, with claiming at 70 worth 20,000 more: 5 of 2,000 futures lost pass there, 22 of 10,000 do not.
+    const share = ({ input }: Parts) => (input.settings.conversions.kind === "fill" && input.settings.conversions.bracket === 1 ? input.settings.conversions.shareBp : 0);
+    const last = ({ input }: Parts) => (input.settings.conversions.kind === "fill" ? (input.settings.conversions.window.lastAge ?? 74) : 0);
+    const { result } = await study((p) => 5 * share(p) + (share(p) > 0 ? 10 * last(p) : 0) + (p.p1 === 70 ? 20_000 : 0), { success: (p, k) => share(p) <= 7_500 || k % 476 !== 1 });
+    expect(result).toMatchObject({ verdict: "beats_naive" });
+    expect(result.winnerKey).toMatch(/^claim:p1-70-0:.*\|fill:b1:.*s7500/);
+    expect(result.reasons[0]).toMatchObject({ code: "success_falls", data: { won: 0, lost: 22 } });
   });
 
   it("nothing better: the plan as it is, with the closest and with the one that fails too many futures", async () => {
