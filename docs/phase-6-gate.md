@@ -50,9 +50,9 @@ A 4-processor virtual machine with no other builder at work, Node 22, Postgres 1
 | Grid, longest task while scrolling | 50 ms | 45 ms | met, narrowly |
 | Grid, edit to new totals | 600 ms | at most 334 ms | met |
 | Simulation, one thread, per path-year | 5 µs | 2.58 to 4.49 µs | met |
-| Simulation, three threads | 2 s | 1.11 to 1.49 s | met |
+| Simulation, three threads | 2 s | 1.07 to 1.63 s | met |
 
-**The simulation.** The two rows are from the last eight of 24 `PERF=1` runs in a row on the final code (commit `55c3763`, load average 0.8 to 3.3). Every check passed in all 24. The figures of the first 16 were not kept, only that they passed: the test runner hides the output of passing tests.
+**The simulation.** The two rows give the range over every run whose figures are below. The first table is the last eight of 24 `PERF=1` runs in a row on the code of that day (commit `55c3763`, load average 0.8 to 3.3). Every check passed in all 24. The figures of the first 16 were not kept, only that they passed: the test runner hides the output of passing tests.
 
 | Run | Parametric, µs | Parametric, 3 threads | Bootstrap, µs | Bootstrap, 3 threads | Load average before |
 | --- | --- | --- | --- | --- | --- |
@@ -83,7 +83,16 @@ After the improvements that followed the hand-over it ran eight times more (2026
 | 7 | 3.14 | 1,185 ms | 2.88 | 1,121 ms |
 | 8 | 3.18 | 1,188 ms | 2.90 | 1,068 ms |
 
-The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 36 did.
+After the two last fixes (2026-12-26, nothing else going, load average 0.9 to 1.8) it ran four times more, 9 of 9 each time; the figures of the first two were hidden:
+
+| Run | Parametric, µs | Parametric, 3 threads | Bootstrap, µs | Bootstrap, 3 threads |
+| --- | --- | --- | --- | --- |
+| 3 | 3.50 | 1,625 ms | 3.09 | 1,580 ms |
+| 4 | 3.43 | 1,513 ms | 4.11 | 1,504 ms |
+
+The fixes do not touch the engine; the host's speed varies by as much.
+
+The time on three threads has room to spare. The time on one thread has less: this host slows down to about half its speed for seconds at a time, which a fixed calculation beside the engine shows too. A run that fell wholly into such a spell would take an estimated 5 to 6 µs and miss. None of the 40 did.
 
 Before this work the same checks gave 4.05 to 6.63 µs and 2.07 to 2.96 s, and four of nine failed in the last run. What changed is in `docs/phase-6-plan.md`, "Condition 6".
 

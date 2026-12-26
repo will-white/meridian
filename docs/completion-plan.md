@@ -13,7 +13,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 4 Retirement planner v1 | Done (2026-12-24). The gate suites pass on synthetic households (`docs/phase-4-gate.md`), after two independent reviews whose 13 findings are fixed (`docs/phase-4-plan.md`). The outside-calculator comparison and the Social Security figures are the owner's to check. |
 | 5 Retirement planner v2 | Done (2026-12-24). The gate passes on synthetic households (`docs/phase-5-gate.md`), after two independent reviews whose 9 findings are fixed (`docs/phase-5-plan.md` §7). The figures the gate document marks as not primary are the owner's to confirm. |
 | 6 Polish | Built, reviewed and fixed (2026-12-24): two independent reviews, whose 13 findings are fixed (`docs/phase-6-plan.md` §7). The gate suite passes on synthetic data. The gate is passed (`docs/phase-6-gate.md`): the simulation's speed, the last condition open, meets its budget on the build machine since the engine was made faster (`docs/phase-6-plan.md` §9). |
-| Improvements after the hand-over | Done (2026-12-26): syncs during a study, subscriptions told apart, warnings before unsaved edits are lost, checks on GitHub, recovery on a new server, complete undo, more bank CSV layouts, the history of another app, the combined retirement study and a deeper Roth search. Reviewed, fixed and checked again: `docs/improvements.md`. |
+| Improvements after the hand-over | Done (2026-12-26): syncs during a study, subscriptions told apart, warnings before unsaved edits are lost, checks on GitHub, recovery on a new server, complete undo, more bank CSV layouts, the history of another app, the combined retirement study and a deeper Roth search. Reviewed, fixed and checked again. The two faults that check left open, a Roth study without an answer and a purchase added twice at the end of an imported history, are fixed, reviewed and verified as well: `docs/improvements.md`. |
 
 ## Work, in order
 
@@ -46,7 +46,7 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 ## Open
 
 - **The weekly long gate** starts once the workflow file is on `main`.
-- What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan.
+- What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan; the limits of the two last fixes are in `docs/improvements.md`, "Combined retirement study", 3, and import lane, 4.
 
 ## Working rules for every builder
 

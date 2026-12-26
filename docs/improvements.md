@@ -381,7 +381,9 @@ The first version was right only while the bank had every row of the history. It
 | The bank's list begins 6 days later than asked for | 129 / 66 | 13 / 9 |
 | The history begins 12 days before the bank's list | 0 / 87 | 2 / 14 |
 
-On the review's own random households (1,200, with 143,880 purchases; a question or a listed row is not counted as a mistake), the first version lost 281 purchases without a notice and had 114 twice without one; now 9 and 9.
+Here the file rows listed are not all doubles any more: where the bank lacks 3%, 45 of 487 were purchases of their own. The simulation imports those; a household that does not look at the list loses them.
+
+On the review's own random households (1,200, with 143,880 purchases; a question or a listed row is not counted as a mistake), the first version lost 281 purchases without a notice and had 114 twice without one; now 9 and 9. In 20 more cases a file's row that was a new purchase was listed as probably there, and so is missing unless it is ticked.
 
 The simulation is invented, so the shares are not a forecast for a real bank.
 
@@ -393,7 +395,7 @@ The simulation is invented, so the shares are not a forecast for a real bank.
 - The listed rows of a file are imported all or none. If one of several is another purchase, import them and delete the doubles, or add that one by hand.
 - "Same purchase" has no undo; add the other by hand if it was wrong.
 
-*Tests.* `alignPurchases.test.ts`, `purchaseQuestions.test.ts` (each way in, both answers, pending rows, a vanished hold, a tip, a daily coffee, one paid in cash, a short list, two shops of one price, a row entered by hand, splits, transfers, undo before and after an answer) and `purchaseQuestions.property.test.ts` (12 households, and the same 12 made harder; `HISTORY_WORLDS=600` prints the counts above, with `HISTORY_CASH=0.03`, `HISTORY_SHORT=6` or `HISTORY_EARLIER=12` those of the second table), one case in the API and one suite in the web app. In Chromium at 1280 and 390 px, as owner and viewer: the dashboard's link, both rows, both answers, gone after a reload; no sideways scroll, no console errors.
+*Tests.* `alignPurchases.test.ts`, `purchaseQuestions.test.ts` (each way in, both answers, pending rows, a vanished hold, a tip, a daily coffee, one paid in cash, a short list, two shops of one price, a row entered by hand, splits, transfers, undo before and after an answer) and `purchaseQuestions.property.test.ts` (12 households, and the same 12 made harder; `HISTORY_WORLDS=600` prints the counts above, and fails on the 7 households of the first table; with `HISTORY_CASH=0.03`, `HISTORY_SHORT=6` or `HISTORY_EARLIER=12` those of the second table), one case in the API and one suite in the web app. In Chromium at 1280 and 390 px, as owner and viewer: the dashboard's link, both rows, both answers, gone after a reload; no sideways scroll, no console errors.
 
 ## Fix round
 
@@ -468,3 +470,10 @@ Backups are copied through Docker (Operations lane, 2). `.env.example` says that
 | "Same purchase" on a hold that vanished lost the purchase, or its category and notes; "two purchases" on one was asked again | Only posted rows are asked about |
 | A row entered by hand took the bank's row, and the history's was left over | It needs a text in common |
 | "Same purchase" could put a category or split lines on a transfer | It does not |
+
+**The final verification.** 2026-12-26, by an agent who wrote none of it, on commit `e3114ed`:
+
+- *The two faults.* Before the fixes, G6's Roth study ended "not confirmed", and a sync, a bank CSV, an OFX statement and a linked account each left two rows for one purchase without a word. Now the study recommends $566,532; the two files list the row and leave it out, the sync and the link ask.
+- *The eight findings.* Their reproductions were run again: seven are gone, and the recommended reserve that loses 3 futures in 10,000 is as described under the known limits. The counts of the random households came out the same: the 1,200 of the review, the 600 ordinary ones, and the 600 whose bank lacks 3%.
+- *The suites.* All packages, types, lint and build passed; `plannerV2Gate` 15 of 15 in 21 minutes and `combinedGate` 17 of 17 in 69, both with every household and the same answers as before; the Phase 6 gate with its check in Chromium; `PERF=1` four times. The checks on GitHub were green, the stack and its recovery among them.
+- *In Chromium* at 1280 and 390 px: the file preview, and the questions as owner and viewer, with a stale tab and a reload: no sideways scroll, no console error but the 404 the stale tab is meant to get.
