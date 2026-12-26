@@ -45,7 +45,8 @@ function leaves(e: MouseEvent): boolean {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
   const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
   if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || link.origin !== window.location.origin) return false;
-  return link.pathname !== window.location.pathname;
+  // The kinds of import are pages of their own under one path.
+  return link.pathname !== window.location.pathname || (hasUnsaved("import") && link.search !== window.location.search);
 }
 
 const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();

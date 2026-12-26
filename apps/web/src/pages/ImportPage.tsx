@@ -32,6 +32,7 @@ import { nextFileKey, PREVIEW_KEY } from "../components/import/previewQuery.js";
 import { useCsvPreview } from "../components/import/useCsvPreview.js";
 import "./investments/investments.css";
 import "../components/import/import.css";
+import { confirmDiscard, useUnsavedGuard } from "../lib/unsavedGuard.js";
 
 type Mapping = CsvMappingInput;
 type BankCommitBody = { accountId: string; csvText: string; mapping: Mapping; importSuspects: boolean; saveProfile?: { id?: string; name: string } };
@@ -71,7 +72,7 @@ export function ImportPage() {
         <h1>{titles[kind]}</h1>
         <div className="inv-seg imp-kinds" role="group" aria-label="File kind">
           {FILE_KINDS.map(([k, label]) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => k !== kind && confirmDiscard("import") && setKind(k)}>
               {label}
             </button>
           ))}
@@ -134,6 +135,8 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
       void qc.invalidateQueries({ queryKey: PREVIEW_KEY });
     },
   });
+
+  useUnsavedGuard(csvText !== "" && !commit.isSuccess, "import");
 
   // Audit a5-ingest-transfers-09: the import just committed can be taken back out; an earlier one from the history below.
   const undo = useImportUndo();
