@@ -63,3 +63,13 @@ Old and new detection compared:
 | A subscription among up to 12 other purchases | one differs: a purchase that had made it "twice a month" is left out |
 
 The ten-year ledger's detection takes about 10% longer in the engine.
+
+### 3. Unsaved edits, on the page itself
+
+Leaving a page with unsaved edits asked already: a link, Back and Forward, closing the tab, Sign out. A form that opens and closes on its own page now asks too (`apps/web/src/lib/unsavedGuard.ts`): **"Discard your changes? They are not saved."**
+
+- *What asks.* The form's Cancel or Close; the button that opened it, pressed again; the button of another row that would take its place; a tab, a filter, a search or a sort that takes the row away it is open under; Escape in a dialog and in the plan cell's menu. The forms: rules, goals, accounts (balance and cash flow), adding a transaction, a row's payee, notes and tags, splits, recurring items, payee names, plan categories and groups (adding and renaming), a cell's rollover, securities with their aliases and merges, positions, trades, lot picks, the asset class of a security, allocation targets, a manual price, the statement to reconcile, what-ifs, passwords, authenticator and passkey, the setup token, the scenario dialogs and the note on a run.
+- *What does not.* A form in which nothing was changed, or changed and put back. Searches, report ranges and the options of a study: nothing is lost by them. A plan amount and a provider symbol: Escape puts the old value back, as in a spreadsheet, and anything else saves. A choice next to an empty name (the bucket of a new category).
+- *Refusing* leaves the form, its text and the focus as they were. Pressing Escape twice in a row asks twice; the browser would close a dialog on the second.
+- *Focus.* When a form closes, saved or not, the focus goes back to the button that opened it; it used to fall to the top of the page. Where that button makes way for the form, the page marks it with `data-opens`.
+- *Lost quietly before, now kept*: a name being typed on the Payees page when a default category was saved, and an open security form when another security was archived.

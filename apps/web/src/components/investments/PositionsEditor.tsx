@@ -25,7 +25,7 @@ export function PositionsEditor({ accountId, initial, defaultDate, today, onClos
   const [statementTotal, setStatementTotal] = useState("");
   const [clientError, setClientError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
-  useUnsavedForm([rows, asOfDate, statementTotal]);
+  const mayClose = useUnsavedForm([rows, asOfDate, statementTotal], initial ? "holdings:positions:edit" : "holdings:positions:new");
 
   const save = useMutation({
     mutationFn: (body: ManualPositionsBody) => api<HoldingSnapshotView>(`/investments/accounts/${accountId}/positions`, { method: "PUT", body }),
@@ -134,7 +134,7 @@ export function PositionsEditor({ accountId, initial, defaultDate, today, onClos
         <button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : `Save positions as of ${asOfDate || "…"}`}
         </button>
-        <button type="button" className="secondary" onClick={onClose} disabled={save.isPending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={save.isPending}>
           Cancel
         </button>
       </div>

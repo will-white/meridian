@@ -19,7 +19,7 @@ export function SecurityAllocationEditor({ security, onClose }: { security: Secu
   const [primary, setPrimary] = useState<AssetClass>(security.assetClass);
   const [rows, setRows] = useState<SplitRowForm[]>(() => splitRows(security.splits));
   const [clientError, setClientError] = useState<string | null>(null);
-  useUnsavedForm([primary, rows]);
+  const mayClose = useUnsavedForm([primary, rows], "security-class");
   const isCash = security.type === "cash";
 
   const save = useMutation({
@@ -87,7 +87,7 @@ export function SecurityAllocationEditor({ security, onClose }: { security: Secu
         <button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save"}
         </button>
-        <button type="button" className="secondary" onClick={onClose} disabled={save.isPending}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={save.isPending}>
           Cancel
         </button>
       </div>

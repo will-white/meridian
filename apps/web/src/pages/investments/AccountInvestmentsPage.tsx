@@ -16,7 +16,7 @@ import { LotPickDialog } from "../../components/investments/LotPickDialog.js";
 import { PositionsEditor } from "../../components/investments/PositionsEditor.js";
 import { TradeForm } from "../../components/investments/TradeForm.js";
 import { invalidateInvestments, INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
-import { useUnsavedForm } from "../../lib/unsavedGuard.js";
+import { confirmDiscard, useUnsavedForm } from "../../lib/unsavedGuard.js";
 import "./investments.css";
 import "./AccountInvestmentsPage.css";
 
@@ -179,7 +179,7 @@ export function AccountInvestmentsPage() {
 
       <div className="inv-seg acct-inv-tabs" role="tablist" aria-label="Account views">
         {(["positions", "trades"] as const).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} aria-pressed={tab === t} onClick={() => setParam("tab", t === "positions" ? null : t)}>
+          <button key={t} type="button" role="tab" aria-selected={tab === t} aria-pressed={tab === t} onClick={() => t !== tab && confirmDiscard("holdings") && setParam("tab", t === "positions" ? null : t)}>
             {t === "positions" ? "Positions" : "Trades"}
           </button>
         ))}
@@ -226,7 +226,7 @@ function PositionsTab({ accountId, dateParam, onDate, today, viewer }: { account
         actions={
           <div className="row wrap">
             {list.length > 1 && (
-              <select value={date ?? ""} onChange={(e) => onDate(e.target.value || null)} aria-label="Snapshot date">
+              <select value={date ?? ""} onChange={(e) => confirmDiscard("holdings") && onDate(e.target.value || null)} aria-label="Snapshot date">
                 {list.map((sn) => (
                   <option key={sn.date} value={sn.date}>
                     {shortDate(sn.date)} · {sn.source} · {sn.positions} position{sn.positions === 1 ? "" : "s"} · {money(sn.totalValueCents)}
@@ -237,11 +237,11 @@ function PositionsTab({ accountId, dateParam, onDate, today, viewer }: { account
             {!viewer && editor === "closed" && (
               <>
                 {s && (
-                  <button type="button" className="secondary" onClick={() => setEditor("edit")}>
+                  <button type="button" className="secondary" onClick={() => setEditor("edit")} data-opens="holdings:positions:edit">
                     Edit positions
                   </button>
                 )}
-                <button type="button" className="secondary" onClick={() => setEditor("new")}>
+                <button type="button" className="secondary" onClick={() => setEditor("new")} data-opens="holdings:positions:new">
                   {s ? "New snapshot" : "Enter positions"}
                 </button>
               </>
@@ -409,11 +409,11 @@ function TradesTab({ account, accounts, securities, today, viewer }: { account: 
         <div className="row wrap">
           {!viewer && form === "closed" && (
             <>
-              <button type="button" className="secondary" onClick={() => setForm("trade")}>
+              <button type="button" className="secondary" onClick={() => setForm("trade")} data-opens="holdings:trade">
                 Record trade
               </button>
               {others.length > 0 && (
-                <button type="button" className="secondary" onClick={() => setForm("move")}>
+                <button type="button" className="secondary" onClick={() => setForm("move")} data-opens="holdings:move">
                   Move to another account
                 </button>
               )}
@@ -485,7 +485,7 @@ function TradesTab({ account, accounts, securities, today, viewer }: { account: 
                         <>
                           <span className="small">{lotPickLabel(t)}</span>
                           {!viewer && (
-                            <button type="button" className="link small" onClick={() => setPicking(picking === t.id ? null : t.id)} aria-expanded={picking === t.id}>
+                            <button type="button" className="link small" onClick={() => confirmDiscard("holdings:lots") && setPicking(picking === t.id ? null : t.id)} aria-expanded={picking === t.id}>
                               {picking === t.id ? "close" : "lots"}
                             </button>
                           )}
@@ -508,7 +508,7 @@ function TradesTab({ account, accounts, securities, today, viewer }: { account: 
                     <td className="actions">
                       {!viewer && (
                         <>
-                          <button type="button" className="link small" onClick={() => setEditing(editing === t.id ? null : t.id)} aria-expanded={editing === t.id}>
+                          <button type="button" className="link small" onClick={() => confirmDiscard("holdings:edit") && setEditing(editing === t.id ? null : t.id)} aria-expanded={editing === t.id}>
                             {editing === t.id ? "close" : "edit"}
                           </button>
                           <button
@@ -566,7 +566,7 @@ function TxnEditForm({ txn, today, pending, error, onSave, onClose }: { txn: Inv
   const [amount, setAmount] = useState(formatCents(BigInt(txn.amountCents)));
   const [fee, setFee] = useState(formatCents(BigInt(txn.feeCents)));
   const [memo, setMemo] = useState(txn.memo ?? "");
-  useUnsavedForm([date, quantity, price, amount, fee, memo]);
+  const mayClose = useUnsavedForm([date, quantity, price, amount, fee, memo], "holdings:edit");
   const [clientError, setClientError] = useState<string | null>(null);
   const hasShares = txn.type === "buy" || txn.type === "sell" || txn.type === "reinvest" || (txn.type === "transfer" && txn.securityId !== null);
   const submit = (e: FormEvent) => {
@@ -631,7 +631,7 @@ function TxnEditForm({ txn, today, pending, error, onSave, onClose }: { txn: Inv
       <button type="submit" disabled={pending}>
         {pending ? "Saving…" : "Save"}
       </button>
-      <button type="button" className="secondary" onClick={onClose} disabled={pending}>
+      <button type="button" className="secondary" onClick={() => mayClose() && onClose()} disabled={pending}>
         Cancel
       </button>
       {txn.source !== "manual" && !txn.userEdited && <span className="muted small">Editing an imported row keeps it: re-imports will no longer refresh it.</span>}

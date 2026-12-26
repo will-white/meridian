@@ -6,6 +6,7 @@ import { splitTransferQuestion, type TransactionEditBody } from "../../lib/regis
 import { transferCandidatesKey } from "../../lib/registerMutations.js";
 import { ErrorText } from "../ui.js";
 import { TransactionEditor } from "./TransactionEditor.js";
+import { confirmDiscard } from "../../lib/unsavedGuard.js";
 
 /**
  * The register's corrections for one row (audit a5-ingest-transfers-09 and -12): pair it with
@@ -38,10 +39,12 @@ export function RowActions({
   editError: unknown;
   onClose: () => void;
 }) {
+  /** Pairing and marking close this panel, with the payee, notes and tags typed in it. */
+  const mayClose = () => confirmDiscard("transaction:row:fields");
   // A split row loses its lines as a transfer (audit a8-ledger-ui-10): asked first.
   const confirmed = (action: "mark" | "pair") => {
     const question = splitTransferQuestion(t, action);
-    return question === null || window.confirm(question);
+    return (question === null || window.confirm(question)) && mayClose();
   };
   const candidates = useQuery({
     queryKey: transferCandidatesKey(t.id),
@@ -90,7 +93,7 @@ export function RowActions({
         </div>
       )}
       <ErrorText error={error} />
-      <button className="link small" onClick={onClose}>
+      <button className="link small" onClick={() => mayClose() && onClose()}>
         close
       </button>
     </div>

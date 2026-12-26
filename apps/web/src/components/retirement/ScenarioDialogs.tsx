@@ -45,6 +45,7 @@ export function NewScenarioDialog({ items, copyFrom, onClose, onCreated }: { ite
       pending={create.isPending}
       disabled={name.trim() === ""}
       error={create.error}
+      value={[name, notes, from]}
       onClose={onClose}
       onSubmit={() => create.mutate({ name: name.trim(), ...(notes.trim() === "" ? {} : { notes: notes.trim() }), ...(from === "" ? {} : { copyFromId: from }) })}
     >
@@ -85,6 +86,7 @@ export function RenameScenarioDialog({ scenario, revision, onClose, onSaved }: {
       pending={save.isPending}
       disabled={name.trim() === ""}
       error={save.error}
+      value={[name, notes]}
       onClose={onClose}
       onSubmit={() => save.mutate({ expectedRevision: revision, name: name.trim(), notes: notes.trim() === "" ? null : notes.trim() })}
     >

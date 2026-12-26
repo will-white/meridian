@@ -20,7 +20,7 @@ import {
   type GoalCategoryOption,
   type GoalFormState,
 } from "../lib/planGoalForm.js";
-import { useUnsavedForm } from "../lib/unsavedGuard.js";
+import { confirmDiscard, useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./GoalsPage.css";
 
 interface GoalFormProps {
@@ -40,7 +40,7 @@ function GoalForm({ goal, categories, accounts, goals, currentMonth, pending, er
   const accountOptions = linkedAccountOptions(accounts, goals, goal?.id ?? null);
   const [f, setF] = useState<GoalFormState>(() => initialGoalForm(goal, currentMonth));
   const [formError, setFormError] = useState<string | null>(null);
-  useUnsavedForm(f);
+  const mayClose = useUnsavedForm(f, goal === null ? "goal:new" : `goal:${goal.id}`);
   const set = <K extends keyof GoalFormState>(key: K, value: GoalFormState[K]) => setF((prev) => ({ ...prev, [key]: value }));
   const editing = goal !== null;
 
@@ -134,7 +134,7 @@ function GoalForm({ goal, categories, accounts, goals, currentMonth, pending, er
         <button type="submit" disabled={pending}>
           {editing ? "Save changes" : "Create goal"}
         </button>
-        <button type="button" className="secondary" onClick={onCancel}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onCancel()}>
           Cancel
         </button>
       </div>
@@ -166,7 +166,7 @@ function GoalCard({ goal, onEdit, onDelete, deleting }: { goal: GoalView; onEdit
             transactions
           </Link>
           {onEdit && (
-            <button type="button" className="link" onClick={onEdit}>
+            <button type="button" className="link" onClick={onEdit} data-opens={`goal:${goal.id}`}>
               Edit
             </button>
           )}
@@ -266,6 +266,15 @@ export function GoalsPage() {
   /** Visible savings categories without a goal, plus the edited goal's own (hidden or not). */
   const freeCategories = (keep: string | null) => goalCategoryOptions(categories.data ?? [], all, keep);
   const openAccounts = (accounts.data ?? []).filter((a) => !a.closed);
+  /** Hiding the completed and archived goals takes a form open on one of them away. */
+  const listInactive = (on: boolean) => {
+    const edited = all.find((g) => g.id === editingId);
+    if (!on && edited && edited.status !== "active") {
+      if (!confirmDiscard(`goal:${edited.id}`)) return;
+      setEditingId(null);
+    }
+    setShowInactive(on);
+  };
   const totalSaved = visible.reduce((acc, g) => acc + BigInt(g.progress.savedCents), 0n).toString();
   const totalTarget = visible.reduce((acc, g) => acc + BigInt(g.targetCents), 0n).toString();
 
@@ -280,10 +289,10 @@ export function GoalsPage() {
             </span>
           )}
           <label className="inline">
-            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> show completed and archived
+            <input type="checkbox" checked={showInactive} onChange={(e) => listInactive(e.target.checked)} /> show completed and archived
           </label>
           {!viewer && (
-            <button type="button" onClick={() => setCreating(true)} disabled={creating}>
+            <button type="button" onClick={() => setCreating(true)} disabled={creating} data-opens="goal:new">
               New goal
             </button>
           )}
@@ -339,6 +348,7 @@ export function GoalsPage() {
               viewer
                 ? null
                 : () => {
+                    if (!confirmDiscard("goal")) return;
                     setCreating(false);
                     setEditingId(g.id);
                   }

@@ -235,6 +235,7 @@
 .manage-order { display: inline-flex; gap: 0; }
 .manage-order button { padding: 0 0.2rem; }
 .manage-name { display: inline-flex; align-items: center; gap: 0.3rem; flex: 1 1 160px; min-width: 0; }
+.manage-name form { min-width: 0; }
 .manage-category select { max-width: 200px; }
 
 @media (max-width: 800px) {

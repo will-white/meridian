@@ -29,6 +29,7 @@ import {
   type WhatIf,
 } from "../components/cashflow/whatIfs.js";
 import "./CashFlowPage.css";
+import { confirmDiscard } from "../lib/unsavedGuard.js";
 
 const COMBINED = "__combined__";
 
@@ -147,7 +148,7 @@ export function CashFlowPage() {
               </button>
             ))}
           </div>
-          <button className="secondary" onClick={() => setDrawerOpen((v) => !v)} aria-pressed={drawerOpen}>
+          <button className="secondary" onClick={() => confirmDiscard("what-if:one-time") && setDrawerOpen((v) => !v)} aria-pressed={drawerOpen}>
             What-ifs{whatIfs.length > 0 ? ` (${whatIfs.length})` : ""}
           </button>
         </div>

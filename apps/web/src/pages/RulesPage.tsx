@@ -18,7 +18,7 @@ import {
 } from "../lib/rulesForm.js";
 import { Badge, Card, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
-import { useUnsavedForm } from "../lib/unsavedGuard.js";
+import { confirmDiscard, useUnsavedForm } from "../lib/unsavedGuard.js";
 import "./RulesPage.css";
 
 /** The names of accounts and categories are undefined until their lists have loaded: nothing is called removed before (audit b8-web-layout-13). */
@@ -85,7 +85,7 @@ function RuleEditor({
   const [form, setForm] = useState<RuleForm>(initial);
   const [applyTo, setApplyTo] = useState<"none" | "uncategorized" | "all">("uncategorized");
   const [clientError, setClientError] = useState<string | null>(null);
-  useUnsavedForm(form);
+  const mayClose = useUnsavedForm(form, "rule");
   const set = (patch: Partial<RuleForm>) => setForm({ ...form, ...patch });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -177,7 +177,7 @@ function RuleEditor({
         <button type="submit" disabled={pending}>
           {creating ? "Create rule" : "Save rule"}
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={() => mayClose() && onClose()}>
           Cancel
         </button>
       </span>
@@ -274,7 +274,7 @@ export function RulesPage() {
         <h1>Rules</h1>
         <div className="row wrap">
           {!viewer && (
-            <button onClick={() => setEditing(editing === "new" ? null : "new")} aria-expanded={editing === "new"}>
+            <button onClick={() => confirmDiscard("rule") && setEditing(editing === "new" ? null : "new")} aria-expanded={editing === "new"}>
               New rule
             </button>
           )}
@@ -347,7 +347,7 @@ export function RulesPage() {
                             <button className="link" onClick={() => move(i, 1)} disabled={i === list.length - 1} aria-label={`Move ${r.name || "rule"} down`}>
                               ↓
                             </button>
-                            <button className="link" onClick={() => setEditing(editing === r.id ? null : r.id)} aria-expanded={editing === r.id}>
+                            <button className="link" onClick={() => confirmDiscard("rule") && setEditing(editing === r.id ? null : r.id)} aria-expanded={editing === r.id}>
                               edit
                             </button>
                             <button className="link" onClick={() => toggle.mutate({ id: r.id, enabled: !r.enabled })} disabled={toggle.isPending}>

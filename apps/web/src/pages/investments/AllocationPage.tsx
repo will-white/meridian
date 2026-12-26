@@ -16,6 +16,7 @@ import { RebalanceTable } from "../../components/investments/RebalanceTable.js";
 import { INVESTMENTS_STALE_MS, useIsViewer } from "../../components/investments/queries.js";
 import "./investments.css";
 import "./AllocationPage.css";
+import { confirmDiscard } from "../../lib/unsavedGuard.js";
 
 /**
  * Allocation (plan decision 16): the classified value by asset class against
@@ -135,7 +136,7 @@ export function AllocationPage() {
 
           <UnclassifiedCard a={a} />
 
-          <Card title="Targets and rebalancing" actions={!viewer && a.targetsSet ? <button type="button" className="secondary" onClick={() => setEditing(!editorOpen)}>{editorOpen ? "Close editor" : "Edit targets"}</button> : undefined}>
+          <Card title="Targets and rebalancing" actions={!viewer && a.targetsSet ? <button type="button" className="secondary" onClick={() => confirmDiscard("targets") && setEditing(!editorOpen)}>{editorOpen ? "Close editor" : "Edit targets"}</button> : undefined}>
             {viewer ? (
               <p className="muted small">
                 {a.targetsSet ? `Targets are set; a class is flagged beyond ${bandPp} pp of drift.` : "No targets set. An owner can set them here."}

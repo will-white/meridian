@@ -135,7 +135,7 @@ function RunNoteDialog({ run, onClose }: { run: SimRunView; onClose: () => void 
     },
   });
   return (
-    <FormDialog id="ret-run-note" title="Pin and note" submit="Save" pending={save.isPending} error={save.error} onClose={onClose} onSubmit={() => save.mutate({ pinned, note: note.trim() === "" ? null : note.trim() })}>
+    <FormDialog id="ret-run-note" title="Pin and note" submit="Save" pending={save.isPending} error={save.error} value={[pinned, note]} onClose={onClose} onSubmit={() => save.mutate({ pinned, note: note.trim() === "" ? null : note.trim() })}>
       <label className="inline ret-check">
         <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} /> Keep this run
       </label>

@@ -7,6 +7,7 @@ import { relativeTime } from "../lib/format.js";
 import { csvKindLabel } from "../lib/importMapping.js";
 import { Badge, Card, Empty, ErrorText } from "../components/ui.js";
 import { useIsViewer } from "../components/investments/queries.js";
+import { useUnsavedForm } from "../lib/unsavedGuard.js";
 
 const STATUS_TONE: Record<ConnectionView["status"], "ok" | "warn" | "bad" | "info" | "neutral"> = {
   ok: "ok",
@@ -79,6 +80,7 @@ export function ConnectionsPage() {
   });
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
+  useUnsavedForm([name, token]);
   const [openLog, setOpenLog] = useState<string | null>(null);
 
   const simplefin = connections.data?.filter((c) => c.type === "simplefin") ?? [];

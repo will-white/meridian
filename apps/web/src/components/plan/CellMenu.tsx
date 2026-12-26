@@ -3,6 +3,7 @@ import type { PlanCellView, RolloverMode } from "@meridian/shared";
 import { RolloverMode as RolloverModeEnum } from "@meridian/shared";
 import { money } from "../../lib/format.js";
 import { ROLLOVER_LABELS, monthLabel, rolloverChangeNote, type PlanCategoryRow } from "../../lib/plan.js";
+import { confirmDiscard, useUnsavedGuard } from "../../lib/unsavedGuard.js";
 
 export type MenuSection = "average" | "rollover";
 
@@ -41,12 +42,14 @@ export function CellMenu(props: CellMenuProps) {
   const [mode, setMode] = useState<RolloverMode>(row.rolloverMode);
   const [fromMonth, setFromMonth] = useState<string>(row.rolloverFromMonth ?? currentMonth);
 
+  useUnsavedGuard(section === "rollover" && (mode !== row.rolloverMode || (mode !== "none" && fromMonth !== (row.rolloverFromMonth ?? currentMonth))), "cell-menu");
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose(true);
+      if (e.key === "Escape" && confirmDiscard("cell-menu")) onClose(true);
     };
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose(false);
+      if (ref.current && !ref.current.contains(e.target as Node) && confirmDiscard("cell-menu")) onClose(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
@@ -58,7 +61,7 @@ export function CellMenu(props: CellMenuProps) {
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>("button, select, input")?.focus();
-  }, []);
+  }, [section]); // a section takes the place of the button that opened it
 
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - MENU_WIDTH - 8));
   const top = anchor.bottom + 4 + 320 > window.innerHeight ? Math.max(8, anchor.top - 4 - 320) : anchor.bottom + 4;

@@ -30,7 +30,7 @@ export function AllocationTargetsEditor({
   const qc = useQueryClient();
   const [form, setForm] = useState<TargetsForm>(() => targetsForm(classes, targetsSet));
   const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty);
+  useUnsavedGuard(dirty && JSON.stringify(form) !== JSON.stringify(targetsForm(classes, targetsSet)), "targets");
   const [clientError, setClientError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -118,7 +118,7 @@ function RebalanceSettings({ settings }: { settings: HouseholdSettingView }) {
   const [band, setBand] = useState(() => bpToPpInput(settings.rebalanceBandBp));
   const [minTrade, setMinTrade] = useState(() => money(settings.rebalanceMinTradeCents).replace(/^\$/, ""));
   const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty);
+  useUnsavedGuard(dirty && (band !== bpToPpInput(settings.rebalanceBandBp) || minTrade !== money(settings.rebalanceMinTradeCents).replace(/^\$/, "")), "targets");
   const [clientError, setClientError] = useState<string | null>(null);
 
   useEffect(() => {

@@ -8,6 +8,7 @@ import { fetchStatusLabel, fetchStatusTone, priceModeLabel, sortPriceRows } from
 import { Badge, ErrorText } from "../ui.js";
 import { invalidatePrices, PriceHistoryDrawer } from "./PriceHistoryDrawer.js";
 import { PriceStatusChip } from "./PriceStatusChip.js";
+import { confirmDiscard } from "../../lib/unsavedGuard.js";
 
 const MODES: readonly PriceSource[] = ["provider", "implied", "manual"];
 
@@ -81,7 +82,7 @@ export function PriceStatusTable({
                 <Fragment key={r.securityId}>
                   <tr>
                     <td className="name">
-                      <button type="button" className="inv-expand" aria-expanded={open} onClick={() => setExpanded(open ? null : r.securityId)}>
+                      <button type="button" className="inv-expand" aria-expanded={open} onClick={() => confirmDiscard("price") && setExpanded(open ? null : r.securityId)}>
                         {r.ticker ? <strong>{r.ticker}</strong> : r.name}
                       </button>
                       {r.ticker && <span className="muted small hide-narrow"> {r.name}</span>}
@@ -168,7 +169,7 @@ export function PriceStatusTable({
                         </button>
                       )}
                       {!isCash && (
-                        <button type="button" className="link small" onClick={() => setExpanded(open ? null : r.securityId)}>
+                        <button type="button" className="link small" onClick={() => confirmDiscard("price") && setExpanded(open ? null : r.securityId)}>
                           {open ? "hide" : viewer ? "history" : "history / set a price"}
                         </button>
                       )}
