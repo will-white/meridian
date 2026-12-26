@@ -5,8 +5,8 @@ import { account, importLog, investmentTxn, lotPick, transaction, transactionAli
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
 import { FILE_IMPORT_KINDS, namedImportAccount } from "./csvImport.js";
 import { handOnImportDay, requestValuation, restoreImportDay, type ImportDayRecord } from "./holdings.js";
-import { chunks, Journal, journaled } from "./importJournal.js";
-import { releaseFromLaterImports, RowRestore, type RestoreCounts } from "./importRestore.js";
+import { chunks, currentImages, followInJournals, Journal, journaled } from "./importJournal.js";
+import { CATEGORY, GROUP, releaseFromLaterImports, RowRestore, type RestoreCounts } from "./importRestore.js";
 import { restoreBankRows, restoreMarkedRows, restoreTradeRows, type MarkedLedgerRow, type UpdatedBankRow, type UpdatedTradeRow } from "./importUndoLegacy.js";
 import { removeCreatedMasters, type MastersResult } from "./importUndoMasters.js";
 import { feedCategory } from "./investmentIncome.js";
@@ -197,19 +197,25 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
 
   // Rows left without their other half: the pair goes, and the rules run again (`releaseTransferPairs`).
   const alone = await releaseFromLaterImports(tx, [...restore.pairs], restore.unfit);
+  const pairedRows = await currentImages(tx, "transaction", alone);
   const released = await releaseTransferPairs(tx, alone, await loadRules(tx));
+  for (const [id, now] of await currentImages(tx, "transaction", alone)) await followInJournals(tx, "transaction", id, CATEGORY, pairedRows.get(id)!, now);
   await restore.waitForPartners(tx);
   const lonely: string[] = [];
   for (const ids of chunks([...restore.groups])) lonely.push(...(await tx.execute<{ id: string }>(sql`select transfer_group_id::text as id from investment_txn where transfer_group_id in ${ids} group by transfer_group_id having count(*) = 1`)).map((r) => r.id));
   const freed: IsoDate[] = [];
   for (const ids of chunks(lonely)) {
-    const legs = await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(inArray(investmentTxn.transferGroupId, ids)).returning({ accountId: investmentTxn.accountId, date: investmentTxn.date });
+    const legs = await tx
+      .select({ id: investmentTxn.id, accountId: investmentTxn.accountId, date: investmentTxn.date })
+      .from(investmentTxn)
+      .where(inArray(investmentTxn.transferGroupId, ids));
+    const pairedLegs = await currentImages(tx, "investment_txn", legs.map((l) => l.id));
+    await tx.update(investmentTxn).set({ transferGroupId: null, counterpartyAccountId: null, updatedAt: new Date() }).where(inArray(investmentTxn.transferGroupId, ids));
     for (const l of legs) {
       touched.add(l.accountId);
       freed.push(l.date);
+      await followInJournals(tx, "investment_txn", l.id, GROUP, pairedLegs.get(l.id)!, {});
     }
-    // A later import that made such a pair finds its row unpaired when it is undone.
-    await tx.execute(sql`update import_change set after = after || '{"transfer_group_id": null, "counterparty_account_id": null}'::jsonb where table_name = 'investment_txn' and after ->> 'transfer_group_id' in ${ids}`);
   }
 
   // Rows that came after the import may be the other half of one that is free again. Such a pair belongs to the newest import: undoing that one takes it back.
@@ -225,7 +231,9 @@ async function takeBack(tx: DbOrTx, importLogId: string, audit: AuditContext, fo
   });
 
   // Lots, and picks on them, that go now but come back once that import is undone too, are kept with it.
-  if (touched.size > 0) await journaled(tx, newest?.id, () => rebuildLotsForAccounts(tx, [...touched]));
+  const rebuild = () => journaled(tx, newest?.id, () => rebuildLotsForAccounts(tx, [...touched]));
+  if (touched.size > 0) await rebuild();
+  if (await restore.pickAgain(tx)) await rebuild();
   for (const id of touched) fed.add(id);
   if (fed.size > 0) {
     // A removed reinvestment leaves its dividend paid in cash: the next feed pass sees it (as `deleteInvestmentTxn`).

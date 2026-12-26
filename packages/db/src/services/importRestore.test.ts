@@ -7,6 +7,7 @@ import type { AuditContext } from "./audit.js";
 import { importCsvFile } from "./csvImport.js";
 import { importHoldingSnapshot } from "./holdings.js";
 import { previewImportUndo, undoImport } from "./importUndo.js";
+import { runInvestmentIncomeFeed } from "./investmentIncome.js";
 import { createInvestmentTxn, importTrades } from "./investmentTxns.js";
 import { setLotPicks } from "./lots.js";
 import { setTransactionSplits, updateTransaction } from "./transactions.js";
@@ -171,6 +172,25 @@ describe.skipIf(!TEST_DATABASE_URL)("what an import undo puts back", () => {
       await setLotPicks(t.db, sold!.id, [{ lotId: second!.id, quantity: f8("5") }], AUDIT);
       expect(await previewImportUndo(t.db, log, AUDIT)).toMatchObject({ tradesRemoved: 1, picksLost: 1 });
     });
+  });
+
+  it("a cash transfer gets its bank row back, although the income feed linked the trade to another row in between", async () => {
+    const bank = await newAccount("brokerage");
+    const cash: MappedTrade = { ...trade("l1", "buy", "2026-09-10", "1", "40.00", "TFF"), type: "transfer", kind: "transfer_out", ticker: null, name: null, quantity: null, price: null, amountCents: -4000n, transferDirection: "out" };
+    await runTrades(bank, [cash]);
+    const stored = async () => (await t.db.select().from(investmentTxn).where(eq(investmentTxn.externalId, "csvid:l1")))[0]!;
+    const first = await stored();
+    expect(first.ledgerTransactionId).not.toBeNull();
+    const [paid] = await t.db.select().from(transaction).where(eq(transaction.id, first.ledgerTransactionId!));
+    // The broker corrects it to a dividend of 40.00; the feed then writes a register row for that dividend.
+    const log = await runTrades(bank, [{ ...cash, type: "dividend", kind: "dividend", ticker: "TFF", name: "TFF fund", amountCents: 4000n, transferDirection: null }]);
+    await t.db.update(account).set({ investmentIncomeFeed: "create" }).where(eq(account.id, bank));
+    await runInvestmentIncomeFeed(t.db);
+    expect((await stored()).ledgerTransactionId).not.toBe(first.ledgerTransactionId);
+    await undo(log);
+    await runInvestmentIncomeFeed(t.db);
+    expect({ ...(await stored()), updatedAt: null }).toEqual({ ...first, updatedAt: null });
+    expect((await t.db.select().from(transaction).where(eq(transaction.accountId, bank))).map((r) => ({ ...r, updatedAt: null }))).toEqual([{ ...paid!, updatedAt: null }]);
   });
 
   describe("securities, payees and tags the import created", () => {

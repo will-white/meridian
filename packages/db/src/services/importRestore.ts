@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { IsoDate } from "@meridian/shared";
 import type { DbOrTx } from "../index.js";
 import type { JournalTable, RowImage } from "../schema/index.js";
-import { changedColumns, chunks, currentImages, existingIds, insertImage, writeColumns, type Journal, type JournalEntry, type Standing } from "./importJournal.js";
+import { changedColumns, chunks, currentImages, existingIds, followInJournals, insertImage, writeColumns, type Journal, type JournalEntry, type Standing } from "./importJournal.js";
 import { dropSplitsAfterAmountChange } from "./transactions.js";
 
 /**
@@ -18,7 +18,7 @@ export const CATEGORY = ["category_id", "category_locked", "is_transfer", "trans
 const LEDGER_OTHER = [["payee_id", "payee_locked"], ["notes"], ["bucket_override"], ["recurring_id"], ["source", "external_id", "import_log_id"]];
 /** The trade itself, as a file states it. */
 const TRADE = ["date", "sequence", "type", "security_id", "quantity", "price", "amount_cents", "fee_cents", "split_num", "split_den", "transfer_direction", "raw_description", "cost_basis_cents", "acquired_date"];
-const GROUP = ["transfer_group_id", "counterparty_account_id"];
+export const GROUP = ["transfer_group_id", "counterparty_account_id"];
 const LINK = ["ledger_transaction_id"];
 
 const SAME: Standing = { at: "same" };
@@ -45,6 +45,8 @@ interface Group {
   entry: JournalEntry;
   columns: readonly string[];
   standing: Standing;
+  /** Columns that go back with these, whatever wrote them since. */
+  along?: readonly string[];
 }
 
 const get = (image: RowImage | null | undefined, column: string): string | null => image?.[column] ?? null;
@@ -102,11 +104,12 @@ export class RowRestore {
         const former = get(entry.before, "security_id");
         const lost = get(row, "user_edited") === "true" || (former !== null && !securities.has(former));
         fate = lost ? SINCE : this.journal.standing(entry, TRADE, row);
-        this.tradeGroups.push({ entry, columns: TRADE, standing: fate });
+        // Its register row goes back with it: the income feed may have linked the changed trade to another since. A link made by hand marks the trade as edited.
+        this.tradeGroups.push({ entry, columns: TRADE, standing: fate, along: LINK });
       }
-      for (const columns of [GROUP, LINK]) {
+      for (const columns of shaped ? [GROUP] : [GROUP, LINK]) {
         if (changedColumns(entry, columns).length === 0) continue;
-        // The pair and the ledger row belong to the trade: they go back only with it.
+        // The pair belongs to the trade: it goes back only with it.
         const standing = shaped && fate.at !== "same" ? fate : this.journal.standing(entry, columns, row);
         this.tradeGroups.push({ entry, columns, standing });
         if (!shaped && fate.at === "same") fate = standing;
@@ -222,13 +225,15 @@ export class RowRestore {
     const images = [...values.values()];
     const accounts = await existingIds(tx, "account", images.map((v) => get(v, "counterparty_account_id")));
     const ledger = await existingIds(tx, "transaction", images.map((v) => get(v, "ledger_transaction_id")));
+    // A bank row can move from one trade to another: every link lets go before any takes hold.
+    for (const ids of chunks([...values].filter(([, v]) => "ledger_transaction_id" in v).map(([id]) => id))) await tx.execute(sql`update investment_txn set ledger_transaction_id = null where id in ${ids}`);
     const taken = new Set<string>();
     for (const ids of chunks([...ledger])) for (const r of await tx.execute<{ id: string }>(sql`select ledger_transaction_id::text as id from investment_txn where ledger_transaction_id in ${ids}`)) taken.add(r.id);
     for (const [id, v] of values) {
       const counterparty = get(v, "counterparty_account_id");
       if (counterparty && !accounts.has(counterparty)) v["counterparty_account_id"] = null;
       const link = get(v, "ledger_transaction_id");
-      if (link && (!ledger.has(link) || taken.has(link))) delete v["ledger_transaction_id"];
+      if (link && (!ledger.has(link) || taken.has(link))) v["ledger_transaction_id"] = null;
       await writeColumns(tx, "investment_txn", id, v);
     }
   }
@@ -354,12 +359,8 @@ export class RowRestore {
       let complete = fate.at === "same" && trades.has(sell) && !repicked;
       if (complete) {
         for (const e of picks) {
-          const known = lots.get(get(e.before, "lot_id")!)?.before;
-          const [lot] = await tx.execute<{ id: string }>(sql`
-            select id::text as id from lot
-            where id = ${get(e.before, "lot_id")}::uuid or (opened_by_txn_id = ${get(known, "opened_by_txn_id")}::uuid and ordinal = ${get(known, "ordinal")}::int)
-            order by id = ${get(e.before, "lot_id")}::uuid desc limit 1`);
-          if (!lot || !(await insertImage(tx, "lot_pick", { ...e.before!, lot_id: lot.id }))) complete = false;
+          const lot = await this.pickedLot(tx, e);
+          if (!lot || !(await insertImage(tx, "lot_pick", { ...e.before!, lot_id: lot }))) complete = false;
           else this.pickIds.push(e.key);
         }
         const [row] = await tx.execute<{ account_id: string }>(sql`select account_id::text as account_id from investment_txn where id = ${sell}::uuid`);
@@ -370,7 +371,32 @@ export class RowRestore {
     }
   }
 
-  /** After the lots were rebuilt: which picks they still carry. */
+  /** The lot a dropped pick named: under its own id, or as the same part of the same purchase. */
+  private async pickedLot(tx: DbOrTx, e: JournalEntry): Promise<string | null> {
+    const id = get(e.before, "lot_id")!;
+    const known = this.gone.lot.find((l) => l.key === id)?.before;
+    const [lot] = await tx.execute<{ id: string }>(sql`
+      select id::text as id from lot
+      where id = ${id}::uuid or (opened_by_txn_id = ${get(known, "opened_by_txn_id")}::uuid and ordinal = ${get(known, "ordinal")}::int)
+      order by id = ${id}::uuid desc limit 1`);
+    return lot?.id ?? null;
+  }
+
+  /**
+   * After the lots were rebuilt: put back the picks that fell with a lot in between. Accounts with
+   * share transfers both ways are built twice, and a lot can be missing after the first time. True
+   * when the lots must be rebuilt once more.
+   */
+  async pickAgain(tx: DbOrTx): Promise<boolean> {
+    let any = false;
+    for (const e of this.gone.lot_pick.filter((x) => this.pickSells.has(x.key))) {
+      const lot = await this.pickedLot(tx, e);
+      if (lot && (await insertImage(tx, "lot_pick", { ...e.before!, lot_id: lot }))) any = true;
+    }
+    return any;
+  }
+
+  /** Then: which picks they still carry. */
   async countPicks(tx: DbOrTx): Promise<void> {
     const kept = new Set<string>();
     for (const ids of chunks(this.pickIds)) for (const r of await tx.execute<{ id: string }>(sql`select id::text as id from lot_pick where id in ${ids}`)) kept.add(r.id);
@@ -386,11 +412,11 @@ export class RowRestore {
   private async settle(tx: DbOrTx, groups: readonly Group[], seen: (g: Group, at: Standing["at"]) => void): Promise<Map<string, RowImage>> {
     const values = new Map<string, RowImage>();
     for (const g of groups) {
-      await this.journal.handOn(tx, g.entry, g.columns, g.standing);
+      await this.journal.handOn(tx, g.entry, g.columns, g.standing, g.along);
       seen(g, g.standing.at);
       if (g.standing.at !== "same") continue;
       const row = values.get(g.entry.key) ?? {};
-      for (const c of g.columns) if (c in g.entry.before!) row[c] = g.entry.before![c]!;
+      for (const c of [...g.columns, ...(g.along ?? [])]) if (c in g.entry.before!) row[c] = g.entry.before![c]!;
       values.set(g.entry.key, row);
     }
     return values;
@@ -468,7 +494,7 @@ export async function releaseFromLaterImports(tx: DbOrTx, pairIds: readonly stri
         Object.assign(back, { transfer_pair_id: null, is_transfer: get(back, "transfer_locked") });
       }
       await writeColumns(tx, "transaction", id, back);
-      await tx.execute(sql`update import_change set after = after || ${JSON.stringify(back)}::text::jsonb where import_log_id = ${made.import_log_id}::uuid and table_name = 'transaction' and row_key = ${id}`);
+      await followInJournals(tx, "transaction", id, CATEGORY, now, back);
       const lines = await tx.execute<{ before: RowImage }>(sql`delete from import_change where import_log_id = ${made.import_log_id}::uuid and table_name = 'split' and after is null and before ->> 'transaction_id' = ${id} returning before`);
       for (const l of lines) {
         const line = get(l.before, "category_id");

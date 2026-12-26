@@ -47,10 +47,11 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
   /**
    * Every row of the tables an import can touch, without times of writing and the ids of rows that
    * are rewritten whole. The income feed's own rows are among those: the worker writes them again.
-   * `lotIds: false` names a lot by the purchase it came from: a lot that one import removed and a
-   * later one brought back has a new id, which nothing but picks and other lots refers to.
+   * A lot is named by the purchase it came from: one that a file removes, or that is missing
+   * between the two builds of accounts with transfers both ways, comes back with a new id, which
+   * nothing but picks and other lots refers to.
    */
-  const dump = async ({ lotIds = true } = {}) => {
+  const dump = async () => {
     const without: Record<string, string[]> = {
       transaction: [],
       split: [],
@@ -85,11 +86,9 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
       return JSON.stringify(rest);
     });
     out["investment_txn"] = out["investment_txn"]!.map((row) => row.replace(/("ledger_transaction_id": ")([^"]+)/, (all, key: string, id: string) => (fed.has(id) ? `${key}${fed.get(id)!}` : all)));
-    if (!lotIds) {
-      const lots = out["lot"]!.map((row) => JSON.parse(row) as Record<string, string>);
-      const names = new Map(lots.map((l) => [l["id"]!, `${l["opened_by_txn_id"]}#${l["ordinal"]}`]));
-      for (const table of ["lot", "lot_pick", "lot_disposal"]) out[table] = out[table]!.map((row) => row.replace(/"[0-9a-f-]{36}"/g, (id) => `"${names.get(id.slice(1, -1)) ?? id.slice(1, -1)}"`));
-    }
+    const lots = out["lot"]!.map((row) => JSON.parse(row) as Record<string, string>);
+    const names = new Map(lots.map((l) => [l["id"]!, `${l["opened_by_txn_id"]}#${l["ordinal"]}`]));
+    for (const table of ["lot", "lot_pick", "lot_disposal"]) out[table] = out[table]!.map((row) => row.replace(/"[0-9a-f-]{36}"/g, (id) => `"${names.get(id.slice(1, -1)) ?? id.slice(1, -1)}"`));
     return out;
   };
   const same = (now: Awaited<ReturnType<typeof dump>>, before: Awaited<ReturnType<typeof dump>>, what: string) => {
@@ -401,12 +400,12 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
   it(`several imports in a random order, comparing at the end (${seeds.length} worlds)`, async () => {
     await inEachWorld(async (seed) => {
       const w = await world(seed + 1_000_000);
-      const before = await dump({ lotIds: false });
+      const before = await dump();
       const logs: string[] = [];
       for (let i = w.int(2, 5); i > 0; i--) logs.push(await w.runFile());
       const order = await undoAll(logs, w.next);
       await runInvestmentIncomeFeed(t.db);
-      same(await dump({ lotIds: false }), before, `undone in the order ${order}`);
+      same(await dump(), before, `undone in the order ${order}`);
       expect(await t.db.execute(sql`select 1 from import_change where import_log_id in ${logs}`)).toHaveLength(0);
     });
   }, 1_800_000);
@@ -477,6 +476,9 @@ describe.skipIf(!TEST_DATABASE_URL)("import, then undo, over random ledgers and 
       const plain = (r: object | undefined) => JSON.stringify(r, (k, v: unknown) => (k === "updatedAt" ? undefined : typeof v === "bigint" ? String(v) : v));
       for (const [id, r] of before) {
         if (near(id) || r.source === "investment") continue;
+        // The former half of a row split by hand is free: the pairing rules may join it to this one.
+        const half = now.get(id)?.transferPairId;
+        if (half && [...now.values()].some((o) => o.id !== id && o.transferPairId === half && near(o.id))) continue;
         expect(plain(now.get(id)), "a row nobody edited").toBe(plain(r));
         expect(await linesOf(id), "its split lines").toEqual(linesBefore.get(id));
       }

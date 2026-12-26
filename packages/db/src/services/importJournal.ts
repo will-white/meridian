@@ -121,19 +121,22 @@ export class Journal {
   /**
    * Hand the entry's former values of `columns` on: to every later import that found and left them
    * alone, and to the one that changed them (or, when its trade changed and this row follows it,
-   * to that import although it did not touch this row).
+   * to that import although it did not touch this row). `along` are columns that go with the others
+   * although something else may have written them in between.
    */
-  async handOn(tx: DbOrTx, e: JournalEntry, columns: readonly string[], standing: Standing): Promise<void> {
+  async handOn(tx: DbOrTx, e: JournalEntry, columns: readonly string[], standing: Standing, along: readonly string[] = []): Promise<void> {
     if (standing.at === "since") return;
-    const value = pick(e.before!, columns);
+    const own = pick(e.before!, columns);
+    const value = { ...own, ...pick(e.before!, along) };
     const left = e.after!;
     for (const l of this.latersOf(e)) {
       if (!same(l.before!, left, columns)) return;
       if (standing.at === "later" && l.seq > standing.by.seq) break;
       const stops = standing.at === "later" && l.importLogId === standing.by.importLogId;
       const unchanged = l.after !== null && same(l.after, left, columns);
+      const followed = l.after === null ? [] : along.filter((c) => (l.before![c] ?? null) === (l.after![c] ?? null));
       l.before = { ...l.before, ...value };
-      if (unchanged && !stops) l.after = { ...l.after, ...value };
+      if (unchanged && !stops) l.after = { ...l.after, ...own, ...pick(value, followed) };
       this.touched.add(l);
       if (stops) return;
     }
@@ -164,6 +167,23 @@ export class Journal {
   /** The import is undone: nothing of it is left to put back. */
   async drop(tx: DbOrTx): Promise<void> {
     await tx.execute(sql`delete from import_change where import_log_id = ${this.importLogId}::uuid`);
+  }
+}
+
+/**
+ * An undo changed columns of a row that imports still to be undone had found or left as they were:
+ * their journals follow, from the newest back to the one that made the values. Without this they
+ * would take the change for the household's.
+ */
+export async function followInJournals(tx: DbOrTx, table: "transaction" | "investment_txn", id: string, columns: readonly string[], was: RowImage, now: RowImage): Promise<void> {
+  if (same(was, now, columns)) return;
+  const value = sql`${JSON.stringify(Object.fromEntries(columns.map((c) => [c, now[c] ?? null])))}::text::jsonb`;
+  const entries = await tx.execute<{ import_log_id: string; before: RowImage | null; after: RowImage | null }>(sql`select import_log_id::text as import_log_id, before, after from import_change where table_name = ${table} and row_key = ${id} order by seq desc`);
+  for (const e of entries) {
+    if (!e.after || !same(e.after, was, columns)) return;
+    const through = e.before !== null && same(e.before, was, columns);
+    await tx.execute(sql`update import_change set after = after || ${value} ${through ? sql`, before = before || ${value}` : sql``} where import_log_id = ${e.import_log_id}::uuid and table_name = ${table} and row_key = ${id}`);
+    if (!through) return;
   }
 }
 
