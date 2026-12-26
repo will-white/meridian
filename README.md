@@ -10,7 +10,7 @@ Phase 2 (spending plan) is built: category groups, a virtualized multi-month pla
 
 Phase 4 (retirement planner v1) is built: a plan prefilled from your accounts, holdings and spending, scenarios, Monte Carlo and historical runs with federal tax, Social Security and required withdrawals, a year-by-year table for any percentile, and a dashboard card. See [Retirement planner](#retirement-planner) below, `docs/phase-4-gate.md` for how it was checked and which figures you should confirm, and `docs/phase-4-plan.md` for the decisions.
 
-Phase 5 (retirement planner v2) is built: Medicare surcharges (IRMAA), the marketplace premium credit and Colorado's income tax in every run, two more withdrawal orders, Roth conversions by a rule, six studies that answer a question about a plan, and a page that compares scenarios. See [Retirement planner](#retirement-planner) below, `docs/phase-5-gate.md` for what the studies answered on the test households and which figures you should confirm, and `docs/phase-5-plan.md` for the decisions.
+Phase 5 (retirement planner v2) is built: Medicare surcharges (IRMAA), the marketplace premium credit and Colorado's income tax in every run, two more withdrawal orders, Roth conversions by a rule, seven studies that answer a question about a plan (the seventh, which combines three of them, came later: `docs/improvements.md`), and a page that compares scenarios. See [Retirement planner](#retirement-planner) below, `docs/phase-5-gate.md` for what the studies answered on the test households and which figures you should confirm, and `docs/phase-5-plan.md` for the decisions.
 
 Phase 6 (polish) is built: five reports with filters and CSV export, one of them the cash-flow Sankey, OFX and QFX import with undo, installing the app, a monthly restore check of the backups, and faster pages on ten years of data. Two independent reviews are done and their findings fixed. Its gate is passed on synthetic data; the simulation, the last part to meet its budget, takes 1.1 to 1.5 s on the build machine against 2 s. See `docs/phase-6-gate.md` for what was checked and what was not, and `docs/phase-6-plan.md` for the decisions.
 
@@ -136,6 +136,7 @@ Results are estimates, not advice. Several Social Security rules could not be ch
    - When should we claim?
    - How much can I spend? (for a chance you choose, 90% by default)
    - How early can I retire?
+   - What works best together? (claiming ages, withdrawal order and Roth conversions at once, with what each part adds and what the answer depends on; it takes minutes, not seconds)
    - What if I'm wrong? (returns, spending and the retirement date, one at a time)
 
    The answer names the choice, how much it gains over the plain one and whether that held on futures the search had not seen. When nothing is better, it says so and why. **Save as a scenario** keeps the choice; your plan itself never changes. A study is marked out of date once the plan has changed.

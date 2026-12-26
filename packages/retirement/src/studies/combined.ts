@@ -36,8 +36,8 @@ import { pairView, type StudyRun, type Track } from "./track.js";
  *
  * All combinations are too many to run, so the search changes one part at a time from several starts,
  * looks at every pair of order and conversions at the best ages, and then steps from the best to
- * their neighbours, on few paths. Whatever it finds has to hold on the
- * full count against its own simpler versions, and then on fresh paths it was not chosen on.
+ * their neighbours, on few paths. Whatever it finds has to hold on the full count against its own
+ * simpler versions, and then on fresh paths it was not chosen on.
  */
 
 type Combined = Extract<CandidateLabel, { type: "combined" }>;
@@ -78,7 +78,7 @@ function changedParts(plan: Combined, label: Combined): CombinedPart[] {
 
 /** The plan with some of a choice's parts: every subset of `parts`, by bit mask. */
 function versions(plan: Combined, choice: Combined, parts: readonly CombinedPart[]): Combined[] {
-  return Array.from({ length: 2 ** parts.length }, (_, mask) => parts.reduce((label, part, i) => ((mask & (1 << i)) === 0 ? label : withPart(label, part, choice)), plan));
+  return Array.from({ length: 1 << parts.length }, (_, mask) => parts.reduce((label, part, i) => ((mask & (1 << i)) === 0 ? label : withPart(label, part, choice)), plan));
 }
 
 /** The best that may be recommended, or, when every one fails too many futures, the one that fails the fewest. */

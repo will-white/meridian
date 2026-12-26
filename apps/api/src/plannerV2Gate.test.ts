@@ -3,7 +3,7 @@ import { realPlannerEnv } from "@meridian/retirement";
 import { type SimOutput } from "@meridian/retirement/node";
 import { createStudyResolver, inputHash, retirementPatch, SAFE_SPENDING_KEY, type RetirementProfileDocInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
 import { TEST_DATABASE_URL } from "./test/helpers.js";
-import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, Gate, id, LONG, mean, ROTH, settings, simulate, spending, WHOLE_GATE, Z } from "./test/plannerGate.js";
+import { afterTax, type Answer, checkComparison, CLAIMING, closeGate, compare, dollars, expectPinned, figures, G1, G2, G3, G4, Gate, id, LONG, ROTH, simulate, WHOLE_GATE, Z } from "./test/plannerGate.js";
 
 /**
  * The Phase 5 gate (docs/phase-5-plan.md §5; docs/design/phase-5/optimizers.md §13): "optimizer

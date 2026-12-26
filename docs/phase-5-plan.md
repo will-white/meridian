@@ -140,7 +140,7 @@ Gate runs are long: run it alone, not beside other suites.
 - *Annual steps only* (spec: "monthly optional"), as in Phase 4.
 - *Claiming ages in whole years*, plus the plan's own age.
 - *Lifetime after-tax income* counts what was spent plus what is left after tax.
-- *Conversion search* is a fixed candidate list with one refinement, one question at a time, not a joint or year-by-year optimum. Gate item 4 measures the loss.
+- *Conversion search* is a fixed candidate list with one refinement, one question at a time, not a joint or year-by-year optimum. Gate item 4 measures the loss. Improved after the hand-over: the refinement goes on until nothing gains, and a seventh study searches ages, order and conversions together (`docs/improvements.md`); a year-by-year optimum is still not searched.
 - *IRMAA-aware ceilings* use the current year's thresholds; those that will judge the income are two years away.
 - *Not modelled*, listed on the rules page: SSA-44 appeals, Medicaid, Colorado's own premium help and credits, TABOR refunds, states other than Colorado (a warning, never a 0), the heirs' Roth clock.
 

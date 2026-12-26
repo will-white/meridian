@@ -26,6 +26,7 @@ import {
 } from "./api.js";
 import { RetirementCard } from "./card.js";
 import { defaultRunSettings } from "./settings.js";
+import { StudyKind } from "./studies.js";
 import * as taxContracts from "./tax.js";
 import { exampleFanSeries, exampleSimSummary, exampleYearTable, fixtureBaseline, fixtureProfileDoc, fixtureSimInput, IDS } from "./testFixtures.js";
 
@@ -166,6 +167,11 @@ describe("request contracts", () => {
     expect(ok(StudyRequestBody, { kind: "withdrawal_order", params: { targetBp: 9000 } })).toBe(false);
     expect(ok(StudyRequestBody, { kind: "safe_spending", params: { targetBp: 9901 } })).toBe(false);
     expect(ok(StudyRequestBody, { kind: "luck", params: {} })).toBe(false);
+    // Every question that exists can be asked.
+    for (const kind of StudyKind.options) {
+      const params = kind === "safe_spending" ? { targetBp: 9000 } : kind === "earliest_retirement" ? { who: "p1", targetBp: 9000 } : {};
+      expect(StudyRequestBody.safeParse({ kind, params }).data, kind).toMatchObject({ kind });
+    }
   });
 
   it("route 26: at most 50; routes 31 and 32: two to four scenarios", () => {

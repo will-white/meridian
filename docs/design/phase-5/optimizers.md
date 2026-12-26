@@ -285,6 +285,8 @@ Expect small effects. In the prototype taxable first was near the best order for
 
 ### 5.2 Roth conversions
 
+*Changed since: the search goes further than steps 1 and 2 below; see `docs/improvements.md`, "Combined retirement study".*
+
 Naive: no conversions (`rothConversions` emptied, `conversions.kind` `schedule`). Every candidate is made by `deps.resolve(patch, settings)`, not by editing `base.settings`: a fill needs the synthetic Roth account that the resolver adds only when the settings ask for one, so without this a household with no Roth account could never convert in the study. The empty account changes no number of a plan that does not use it. Objectives: `after_tax_wealth` (default) or `success`.
 
 1. **Screen**, `n1 = 2,000`: naive; the scenario's own schedule or rule; fill to bracket 0, 1, 2, 3; IRMAA tier 0, 1, 2 alone (only when a person reaches 63 inside the window); bracket 2 with tier 0, bracket 3 with tier 0, bracket 3 with tier 1; bracket 1 under the ACA limit and bracket 2 under it (only with a marketplace premium in the plan); level at 25%, 50% and 100% of `V / m`, where `V` is today's pre-tax balance and `m` the number of window years, rounded to 1,000 dollars, duplicates dropped. At most 18.
@@ -619,7 +621,7 @@ Steps 1 and 2 can start beside charges; 4's driver can start on a fake scorer at
 ## 16. Limits and deviations
 
 - The conversion search is a fixed candidate list with one refinement, not a year-by-year optimum. A dynamic program over wealth, basis and age would be a different engine. Check 5 of the gate measures what this costs.
-- Orders, conversions and claiming are each optimized with the others held as the plan has them. Joint search is not offered; the page suggests saving a winner and studying the next question from there.
+- Orders, conversions and claiming are each optimized with the others held as the plan has them. (Since then a seventh study searches them together: `docs/improvements.md`.) Joint search is not offered; the page suggests saving a winner and studying the next question from there.
 - Claiming ages are whole years. The spec says "every combination of claiming ages"; months would give 9,409 pairs.
 - Lifetime after-tax income counts what is left, not only what was received (§2.1).
 - Success treats a 1-dollar shortfall in one late year like a total failure, as in v1. The p10 figures stand beside it for that reason.

@@ -123,7 +123,7 @@ export const UpdateRunBody = z.object({ pinned: z.boolean().optional(), note: z.
 export type UpdateRunBody = z.infer<typeof UpdateRunBody>;
 
 const studyRequest = { today: IsoDateInput.optional(), refresh: z.boolean().default(true), force: z.boolean().default(false) };
-const [orderQuestion, rothQuestion, claimingQuestion, spendingQuestion, retirementQuestion, sensitivityQuestion] = StudyQuestion.options;
+const [orderQuestion, rothQuestion, claimingQuestion, spendingQuestion, retirementQuestion, sensitivityQuestion, combinedQuestion] = StudyQuestion.options;
 
 /** Route 25: the question (its kind and that kind's own params); `refresh` and `force` as on route 14. */
 export const StudyRequestBody = z.discriminatedUnion("kind", [
@@ -133,6 +133,7 @@ export const StudyRequestBody = z.discriminatedUnion("kind", [
   spendingQuestion.extend(studyRequest),
   retirementQuestion.extend(studyRequest),
   sensitivityQuestion.extend(studyRequest),
+  combinedQuestion.extend(studyRequest),
 ]);
 export type StudyRequestBody = z.infer<typeof StudyRequestBody>;
 

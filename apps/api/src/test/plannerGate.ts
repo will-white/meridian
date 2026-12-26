@@ -9,7 +9,7 @@ import type { z } from "zod";
 import { account, balanceSnapshot, planStudy, type Db } from "@meridian/db";
 import { DATA_VERSION, ENGINE_VERSION } from "@meridian/retirement";
 import { createSimPool, DEV_THREAD_ENTRY, type SimOutput } from "@meridian/retirement/node";
-import { canonicalJson, defaultRunSettings, inputHash, ProfileResponse, RETIREMENT_API_PREFIX, RunRequestResponse, ScenarioInputResponse, ScenarioView, SimInput, SimRunDetail, StudyDetail, StudyInput, StudyRequestResponse, type PairedDifference, type RetirementProfileDocInput, type RunSettingsInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
+import { canonicalJson, defaultRunSettings, ProfileResponse, RETIREMENT_API_PREFIX, RunRequestResponse, ScenarioInputResponse, ScenarioView, SimInput, SimRunDetail, StudyDetail, StudyInput, StudyRequestResponse, type PairedDifference, type RetirementProfileDocInput, type RunSettingsInput, type StudyQuestion, type StudyResult, type StudyVerdict } from "@meridian/shared";
 import { createTestApp, signInOwner, TEST_DATABASE_URL, type TestApp } from "./helpers.js";
 
 /**
@@ -158,23 +158,24 @@ export const figures: Record<string, unknown> = {};
  * the choice. They hold a study to its answer across machines and days, where running it twice holds
  * it only to itself. A new ENGINE_VERSION or DATA_VERSION may move them: then read the new figures,
  * say in docs/phase-5-gate.md what moved and why, and write them here. Under the same versions a
- * changed digest is a defect.
+ * changed digest is a defect, or a search changed on purpose: the Roth answers moved, each to a larger
+ * gain, when that study's search went deeper (docs/phase-5-gate.md, "The deeper Roth search").
  */
 export const PINNED_UNDER = { engine: "2.0.2", data: "2026.12.0" };
 export const PINNED: Record<string, [digest: string, choice: string]> = {
-  "G1 roth": ["5a86f77f", "fill:b3:t0:s7500"],
-  "G1 roth, seed 12345": ["81de440c", "fill:b3:t0:s7500"],
+  "G1 roth": ["774d4cca", "fill:b3:t1:s5000:to83"],
+  "G1 roth, seed 12345": ["aab84144", "fill:b3:t1:s5000:to82"],
   "G1 order": ["ece9f8f3", "order:proportional"],
-  "G1m roth": ["0f97dd55", "fill:t0"],
+  "G1m roth": ["9c4f149b", "fill:b2:t0:aca:to79"],
   "G2 order": ["e85469f8", "order:bracket_fill:1"],
   "G3 claiming": ["d2dff9a5", "claim:p1-69-0:p2-62-0"],
   "G3 claiming, seed 12345": ["8bf9d464", "claim:p1-70-0:p2-62-0"],
   "G3 claiming, asked again": ["beffe2d9", "claim:p1-69-0:p2-62-0"],
-  "G3 roth": ["bcef841e", "level:3400000"],
+  "G3 roth": ["6e48f28c", "fill:b1:s6000:to69"],
   "G3 safe spending": ["972dab35", "7710000"],
   "G3 safe spending, seed 12345": ["eb02a215", "7710000"],
   "G3w earliest retirement": ["d0637f67", "p1-63:p2-61"],
-  "G4 roth": ["c0234d92", "fill:b0:s5000"],
+  "G4 roth": ["5d74eff9", "fill:b0:s8500:to66"],
 };
 export function expectPinned(name: string, r: StudyResult): void {
   const choice = r.answer === undefined ? r.winnerKey : r.answer.kind === "safe_spending" ? r.answer.annualCents : r.answer.kind === "earliest_retirement" ? (r.answer.answerKey ?? "none") : "";
