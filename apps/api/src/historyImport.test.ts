@@ -1,5 +1,5 @@
-import { account, claimNextJob, job, runHistoryImport, transaction } from "@meridian/db";
-import type { HistoryPreviewResponse, HistoryRunView, UndoPreviewResponse } from "@meridian/shared";
+import { account, claimNextJob, ingestTransactions, job, runHistoryImport, transaction } from "@meridian/db";
+import type { HistoryPreviewResponse, HistoryRunView, PurchaseQuestionView, UndoPreviewResponse } from "@meridian/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestApp, signInOwner, TEST_DATABASE_URL, viewerCookies, type TestApp } from "./test/helpers.js";
@@ -79,6 +79,34 @@ suite("another app's history through the API", () => {
     expect((await t.call({ method: "POST", url: `/api/import/${importLogId}/undo`, payload: {} })).statusCode).toBe(200);
     expect(await t.db.db.select().from(transaction)).toEqual([]);
     expect((await preview({ csvText })).json()).toMatchObject({ remembered: false });
+  });
+
+  it("the end of the history: a bank's file lists the row, a sync asks, a viewer only reads, and one answer settles it", async () => {
+    // The history ends on 2024-01-20 with 900.00; the bank has 900.00 on the 21st under another text.
+    const p = (await preview({ csvText })).json() as HistoryPreviewResponse;
+    const { importLogId } = (await t.call({ method: "POST", url: "/api/import/app/commit", payload: { csvText, mapping: p.mapping, accounts: [{ name: "Everyday", action: "existing", accountId: everyday }, { name: "Old card", action: "skip" }], categories: p.categories.map((c) => c.suggestion), options: {} } })).json() as HistoryRunView;
+    await runHistoryImport(t.db.db, importLogId, { today: "2024-03-01" });
+    const text = "Date,Description,Amount\n2024-01-21,DEPOSIT 7781,900.00\n";
+    const file = await t.call({ method: "POST", url: "/api/import/csv/preview", payload: { accountId: everyday, csvText: text } });
+    expect(file.json()).toMatchObject({ suspectCount: 1, suspects: [{ amountCents: "90000", ledger: { date: "2024-01-20" } }] });
+
+    await ingestTransactions(t.db.db, [{ externalId: "f1", date: "2024-01-21", amountCents: 90000n, description: "DEPOSIT 7781", pending: false }], { accountId: everyday, source: "simplefin", rules: [], windowStart: "2024-01-01" });
+    const cookies = await viewerCookies(t);
+    const url = "/api/transactions/same-purchase";
+    const seen = await t.app.inject({ method: "GET", url, cookies });
+    expect(seen.statusCode).toBe(200);
+    const [q] = seen.json() as PurchaseQuestionView[];
+    expect(q).toMatchObject({ accountId: everyday, history: { date: "2024-01-20", amountCents: "90000" }, bank: { date: "2024-01-21", description: "DEPOSIT 7781" }, part: false, withOtherHalf: false });
+    const payload = { historyId: q!.history.id, bankId: q!.bank.id, same: true };
+    expect((await t.app.inject({ method: "POST", url, cookies, payload })).statusCode).toBe(403);
+    expect((await t.call({ method: "GET", url: "/api/dashboard" })).json()).toMatchObject({ review: { samePurchase: 1 } });
+    expect((await t.call({ method: "POST", url, payload: { ...payload, bankId: "x" } })).statusCode).toBe(400);
+    expect((await t.call({ method: "POST", url, payload })).json()).toEqual({ ok: true });
+    expect((await t.call({ method: "GET", url })).json()).toEqual([]);
+    const again = await t.call({ method: "POST", url, payload });
+    expect(again.statusCode).toBe(404);
+    expect(again.json()).toMatchObject({ code: "not_asked" });
+    expect((await t.db.db.select().from(transaction).where(eq(transaction.amountCents, 90000n))).map((r) => r.externalId)).toEqual(["f1"]);
   });
 
   it("lets a viewer change nothing", async () => {

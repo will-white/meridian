@@ -35,7 +35,7 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 2. **Keep `SECRETS_KEY` and `BACKUP_PASSPHRASE` off the server,** and set an off-site copy of the backups (`BACKUP_COPY_CMD`). They are what a new server is set up from (README, "Moving to a new server, or starting again after a loss").
 3. **Trust the certificate and install the app** on each phone and computer (README, "Install the app"). Neither this nor the Tailscale certificate was tried on a real device.
 4. **Connect SimpleFIN** and check three months of real transactions for duplicates and transfer pairing (the Phase 1 gate).
-5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades, and the history of your current app. After the first sync that follows such a history, look at its last days: a purchase can be there twice (README, "Bank sync"). Read the preview before importing. Schwab's positions layout was built from a constructed sample.
+5. **Try one real file of each kind you will import:** bank CSV, OFX or QFX, positions, trades, and the history of your current app. After the first syncs that follow such a history, answer what Transactions asks about its last days (README, "Bank sync"). Read the preview before importing. Schwab's positions layout was built from a constructed sample.
 6. **For each brokerage, import the trade history with its deposits,** before or after connecting it. Then compare the account with its statement on a chosen date, on Investments > Reconcile (the Phase 3 gate).
 7. **Prices:** decide whether to use Tiingo (`PRICE_PROVIDER`, a free key). Without it, values come from statements, trades and prices you type.
 8. **Budget one full month** here beside the current app (the Phase 2 gate).

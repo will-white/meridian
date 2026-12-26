@@ -16,6 +16,7 @@ import {
   monthKey,
   normalizePayee,
   parseDelimited,
+  similarityCache,
   type AccountType,
   type Bucket,
   type HistoryAccountChoice,
@@ -43,6 +44,7 @@ import { asCandidate, DUPLICATE_MAX_DAYS, isHistoryRow, laterForm, PENDING_POSTS
 import { enqueueJob } from "./jobs.js";
 import { lineCandidates, lineOf, linesOf } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
+import { keepBoth } from "./purchaseQuestions.js";
 import { loadRules } from "./rules.js";
 import { getHouseholdSetting } from "./settings.js";
 import { pairTransfersInDb } from "./transfers.js";
@@ -232,9 +234,22 @@ async function matchAccount(db: DbOrTx, accountId: string, rows: readonly Histor
 
     // Every row the bank or the household has, also one that an earlier export named and this one does not.
     const probable = stored.filter((r) => !isHistoryRow(r));
+    // And a row of an earlier export that this one should name and does not: the other app dates or names the purchase otherwise
+    // by now (a pending one that posted). Before this export's first day its absence says nothing; there only another text
+    // counts, as for the bank (a coffee every day keeps its name).
+    const earlier = history.filter((r) => r.date <= dates[dates.length - 1]!);
+    const similarity = similarityCache();
+    const texts = new Map(rows.flatMap((r) => [r, ...(r.apart ?? [])]).map((r) => [r.externalId, r]));
+    const renamed = (row: Candidate, item: Item): number => {
+      const { payee: name, original } = texts.get(item.externalId)!;
+      if (row.date < dates[0]! && (similarity(row.description, original) > 0 || similarity(row.description, name) > 0)) return Number.POSITIVE_INFINITY;
+      return purchaseDays(row, item);
+    };
     const anyText = { ...days, anyText: true };
-    await take(probable, anyText, "suspect", asItem, [...open(), ...[...apart].flatMap((r) => r.apart!).filter((p) => !out.has(p))]);
-    await take(probable, anyText, "suspect", asItem, open().flatMap((r) => r.apart ?? []));
+    for (const [candidates, options] of [[probable, anyText], [earlier, { ...anyText, dayDistance: renamed }]] as const) {
+      await take(candidates, options, "suspect", asItem, [...open(), ...[...apart].flatMap((r) => r.apart!).filter((p) => !out.has(p))]);
+      await take(candidates, options, "suspect", asItem, open().flatMap((r) => r.apart ?? []));
+    }
     for (const r of rows) if (r.apart?.some((p) => out.has(p))) apart.add(r);
   }
   // The ledger has all of its parts, or probably has: that is said of the row as a whole.
@@ -612,6 +627,10 @@ async function write(tx: DbOrTx, importLogId: string, file: HistoryFile, payload
   }
   for (const batch of batches(lines)) await tx.insert(split).values(batch);
   await writeTags(tx, tagNames);
+
+  // Rows that were probably there and came in all the same are other purchases: the feed's row is not asked about again.
+  const idOf = new Map(going.map((r, i) => [r, values[i]!.id!]));
+  await keepBoth(tx, [...match.ledger].flatMap(([row, there]) => (idOf.has(row) && !isHistoryRow(there) ? [{ historyId: idOf.get(row)!, bankId: there.id }] : [])));
 
   // The ids of rows the ledger has point at them, so the next export of the same app knows them.
   const byAccount = new Map<string, Map<string, TxnRow>>();

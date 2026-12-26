@@ -20,15 +20,17 @@ import {
   importLog,
   investmentTxn,
   lot,
+  purchaseQuestion,
   recurring,
   savingsGoal,
   transaction,
   transactionAlias,
 } from "../schema/index.js";
 import { PlanError, writeAudit, type AuditContext } from "./audit.js";
-import { asCandidate, DUPLICATE_MAX_DAYS, historyEnds, inOwnWords, isHistoryRow, type HistoryCover } from "./ingest.js";
+import { asCandidate, DUPLICATE_MAX_DAYS, isHistoryRow, matchHistoryRows, type HistoryCover } from "./ingest.js";
 import { findParts, takeApart } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
+import { askAboutPurchases } from "./purchaseQuestions.js";
 import { loadRules } from "./rules.js";
 import { pairTransfersInDb, releaseTransferPartners } from "./transfers.js";
 
@@ -279,6 +281,8 @@ export interface LinkFeedAccountResult {
   moved: number;
   /** Feed rows whose id the account already had (or the household had deleted). */
   dropped: number;
+  /** Rows of the feed that may be one of the account's under another text: both are there, and the household is asked. */
+  unsure: number;
   transfersPaired: number;
 }
 
@@ -340,17 +344,16 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
     // The account's rows another source made, and its feed rows whose ids the feed no longer uses.
     const candidates = targetRows.filter((r) => r.source === "csv" || r.source === "manual" || (r.source === "simplefin" && (r.externalId === null || !feedIds.has(r.externalId))));
     const matches = matchPendingToPosted(
-      candidates.map((r) => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
+      candidates.filter((r) => !isHistoryRow(r)).map((r) => ({ id: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
       rest.filter((r) => r.externalId !== null && r.source !== "investment").map((r) => ({ externalId: r.id, amountCents: r.amountCents, date: r.date, description: r.rawDescription })),
       { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS },
     );
     // Rows of another app's history name a purchase in that app's words: over its days the amount decides.
-    const taken = new Set(matches.values());
-    const appRows = new Map(candidates.filter((r) => isHistoryRow(r) && !taken.has(r.id)).map((r) => [r.id, r]));
-    if (appRows.size > 0) {
+    const appRows = candidates.filter(isHistoryRow);
+    if (appRows.length > 0) {
       const left = rest.filter((r) => r.externalId !== null && r.source !== "investment" && !matches.has(r.id));
-      const more = matchPendingToPosted([...appRows.values()].map(asCandidate), left.map((r) => ({ ...asCandidate(r), externalId: r.id })), inOwnWords(await historyEnds(tx, target.id), appRows));
-      for (const [id, row] of more) matches.set(id, row);
+      const days = feedRows.map((r) => r.date).sort();
+      for (const [id, row] of await matchHistoryRows(tx, target.id, appRows, left.map((r) => ({ ...asCandidate(r), externalId: r.id })), { from: days[0]!, to: days[days.length - 1]! })) matches.set(id, row.id);
       // What that app joined into one row and the bank has as several.
       const single = left.filter((r) => !matches.has(r.id)).map((r) => ({ ...asCandidate(r), externalId: r.id }));
       for (const [id, row] of await takeApart(tx, await findParts(tx, target.id, single, new Set(matches.values())))) {
@@ -437,6 +440,8 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
         updatedAt: new Date(),
       })
       .where(eq(account.id, target.id));
+    await askAboutPurchases(tx, target.id, { linked: true });
+    const unsure = await tx.$count(purchaseQuestion, and(isNull(purchaseQuestion.twoAt), inArray(purchaseQuestion.bankId, tx.select({ id: transaction.id }).from(transaction).where(eq(transaction.accountId, target.id)))));
     if (audit) {
       await writeAudit(tx, {
         ...audit,
@@ -451,6 +456,6 @@ export async function linkFeedAccount(db: Db, input: { accountId: string; feedAc
 
     const dates = [...feedRows.map((r) => r.date), ...released.map((r) => r.date)].sort();
     const transfersPaired = dates.length > 0 ? await pairTransfersInDb(tx, { since: dates[0]!, until: dates[dates.length - 1]! }) : 0;
-    return { merged, moved: moved.length, dropped: dropped.length, transfersPaired };
+    return { merged, moved: moved.length, dropped: dropped.length, unsure, transfersPaired };
   });
 }

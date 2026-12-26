@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   addDays,
+  alignPurchases,
   classifyInvestmentInflow,
   compareIsoDate,
   csvIdScheme,
@@ -8,6 +9,7 @@ import {
   evaluateRules,
   matchPendingToPosted,
   normalizePayee,
+  similarityCache,
   STRONG_SIMILARITY,
   toIsoDate,
   type AccountType,
@@ -24,6 +26,7 @@ import { PayeeCache } from "./payees.js";
 import { addTransactionTags, tagsForTransactions } from "./tags.js";
 import { findParts, takeApart } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
+import { askAboutPurchases } from "./purchaseQuestions.js";
 import { applyRulesToRow } from "./rules.js";
 import { dropSplitsAfterAmountChange } from "./transactions.js";
 import { releaseTransferPairs, releaseTransferPartners } from "./transfers.js";
@@ -215,6 +218,37 @@ export const inOwnWords = (ends: ReadonlyMap<string | null, IsoDate>, rows: Read
   dayDistance: (row, item) => (item.date <= (ends.get(rows.get(row.id)?.importLogId ?? null) ?? "") ? purchaseDays(row, item) : Number.POSITIVE_INFINITY),
 });
 
+/** The days a bank's list covers, from the first to the last it could name a purchase of. */
+export interface ListedDays {
+  from: IsoDate;
+  to: IsoDate;
+}
+
+/**
+ * Which of these rows of another app's history the bank's items are: the rows of one amount against
+ * the items of it, as sequences (`alignPurchases`). A pair counts when the texts share something,
+ * and without that when the item's day is one the history covers: up to its last one, each purchase of
+ * the account is in it, whatever it calls it. After that day an equal amount alone is a question for
+ * the household (`purchaseQuestions.ts`), so such a pair is left out. `rows` may hold rows of other
+ * sources too, which need a common text: a bank file's coffee of today is not yesterday's.
+ */
+export async function matchHistoryRows(tx: DbOrTx, accountId: string, rows: readonly TxnRow[], items: readonly Item[], listed: ListedDays): Promise<Map<string, TxnRow>> {
+  const out = new Map<string, TxnRow>();
+  if (!rows.some(isHistoryRow) || items.length === 0) return out;
+  const ends = await historyEnds(tx, accountId);
+  const endOf = (r: TxnRow) => ends.get(r.importLogId) ?? r.date;
+  const end = rows.filter(isHistoryRow).map(endOf).reduce((a, b) => (a > b ? a : b));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const itemOf = new Map(items.map((i) => [i.externalId, i]));
+  const similarity = similarityCache();
+  for (const [externalId, id] of alignPurchases(rows.map(asCandidate), items, { maxDays: DUPLICATE_MAX_DAYS, end, listed })) {
+    const row = byId.get(id)!;
+    const item = itemOf.get(externalId)!;
+    if ((isHistoryRow(row) && item.date <= endOf(row)) || similarity(row.rawDescription, item.description) > 0) out.set(externalId, row);
+  }
+  return out;
+}
+
 /** Pending in one source, posted in the other (second round): strongly similar texts, also another amount. */
 export const laterForm = (pendingDate: (row: Candidate, item: Item) => [IsoDate, IsoDate]): MatchPendingOptions<Candidate, Item> => ({
   minSimilarity: STRONG_SIMILARITY,
@@ -252,8 +286,9 @@ export const laterForm = (pendingDate: (row: Candidate, item: Item) => [IsoDate,
  *   and merchant (a re-key seen in part, second round).
  *
  * Rows from another budgeting app's history (`isHistoryRow`) are matched like rows entered by hand,
- * within the days also under `sameDay`, and then, over the days that history covers, by the
- * amount alone (`inOwnWords`). An item that is one part of such a row is found by `findParts`.
+ * within the days also under `sameDay`, and, over the days that history covers, by the amount
+ * alone (`matchHistoryRows`; `listed` are the days the source's list covers, by default its items'). After its last day the amount alone decides nothing: a file's row is
+ * shown as probably there (`probablyInHistory`), a feed's row is asked about (`askAboutPurchases`). An item that is one part of such a row is found by `findParts`.
  *
  * `sameDay` (a bank statement of an OFX file, Phase 6 review OFX-5): only a row dated or posted
  * on the item's own day counts; the caller asks the household about the others (`otherDay.ts`).
@@ -263,7 +298,7 @@ export async function findSameTransactions(
   accountId: string,
   source: "simplefin" | "csv",
   items: readonly IncomingTransaction[],
-  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[]; sameDay?: boolean } = {},
+  options: { exclude?: ReadonlySet<string>; rekeyed?: readonly TxnRow[]; unlisted?: readonly TxnRow[]; sameDay?: boolean; listed?: ListedDays } = {},
 ): Promise<Map<string, TxnRow>> {
   const out = new Map<string, TxnRow>();
   if (items.length === 0) return out;
@@ -358,7 +393,14 @@ export async function findSameTransactions(
   };
 
   const history = open.filter(isHistoryRow);
-  const ownWords = history.length > 0 ? inOwnWords(await historyEnds(tx, accountId), found) : null;
+  const listed = options.listed ?? { from: days[0]!, to: days[days.length - 1]! };
+  const takeHistory = async (candidates: readonly TxnRow[], left: readonly IncomingTransaction[]) => {
+    const waiting = left.filter((i) => !out.has(i.externalId));
+    for (const [ext, row] of await matchHistoryRows(tx, accountId, candidates.filter((r) => !used.has(r.id)), waiting.map(asIncoming), listed)) {
+      out.set(ext, row);
+      used.add(row.id);
+    }
+  };
 
   if (source === "csv") {
     const maxDays = options.sameDay ? 0 : DUPLICATE_MAX_DAYS;
@@ -393,11 +435,7 @@ export async function findSameTransactions(
         group,
         { changedAmounts: false, maxDays, dayDistance: purchaseDays, near: purchaseDates },
       );
-      if (ownWords) {
-        const free = history.filter((r) => !schemesOf(r).has(scheme));
-        take(free, group, { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS, dayDistance: purchaseDays, near: purchaseDates });
-        take(free, group, ownWords);
-      }
+      await takeHistory(history.filter((r) => !schemesOf(r).has(scheme)), group);
       if (options.sameDay) continue;
       // A charge the feed still has pending that the file shows posted, with its tip or weeks later (second round).
       take(
@@ -411,21 +449,26 @@ export async function findSameTransactions(
   const claimed = new Set(pointing.keys());
   // A feed id pointing at a CSV or manual row is a pending copy (a posted item takes the row over), so the posted form may still take it.
   const postedItems = items.filter((i) => !i.pending);
-  take([...open.filter((r) => !r.pending), ...(options.rekeyed ?? []).filter((r) => !exclude.has(r.id))], postedItems, {
+  if (history.length > 0) {
+    // A bank file's own row of the day the item posted is that item, so it is no part of the sequences below.
+    const sameRow = (row: Candidate, item: Item) => (row.date === (item.postedDate ?? item.date) ? 0 : Number.POSITIVE_INFINITY);
+    take(open.filter((r) => r.source === "csv" && !isHistoryRow(r)), postedItems, { changedAmounts: false, maxDays: 0, minSimilarity: STRONG_SIMILARITY, dayDistance: sameRow });
+    await takeHistory(open.filter((r) => !r.pending), postedItems);
+  }
+  take([...open.filter((r) => !r.pending && !isHistoryRow(r)), ...(options.rekeyed ?? []).filter((r) => !exclude.has(r.id))], postedItems, {
     changedAmounts: false,
     maxDays: DUPLICATE_MAX_DAYS,
     dayDistance: purchaseDays,
     near: purchaseDates,
   });
-  if (ownWords) take(history, postedItems, ownWords);
   // A posted row the feed listed by another id before, while it lists other rows of the window by theirs (second round).
   take((options.unlisted ?? []).filter((r) => !exclude.has(r.id)), postedItems, { changedAmounts: false, maxDays: 0, minSimilarity: STRONG_SIMILARITY });
   // The feed may still list a purchase as pending that the bank's CSV or the household already has posted, also with its tip or weeks later.
   const pendingItems = items.filter((i) => i.pending);
   const postedRows = open.filter((r) => !claimed.has(r.id) && !r.pending);
-  take(postedRows, pendingItems, { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS });
+  take(postedRows.filter((r) => !isHistoryRow(r)), pendingItems, { changedAmounts: false, maxDays: DUPLICATE_MAX_DAYS });
+  await takeHistory(postedRows.filter(isHistoryRow), pendingItems);
   take(postedRows, pendingItems, laterForm((row, item) => [item.date, row.date]));
-  if (ownWords) take(history.filter((r) => !claimed.has(r.id)), pendingItems, ownWords);
   return out;
 }
 
@@ -440,7 +483,7 @@ export async function findSameTransactions(
  * investment row linked to it is linked to `into`; its transfer partner is released (the pairing
  * pass after the ingest pairs it again). Then `from` is deleted. Returns `into` as it now is.
  */
-async function foldInto(
+export async function foldInto(
   tx: DbOrTx,
   from: TxnRow,
   into: TxnRow,
@@ -575,6 +618,8 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     }
 
     const fresh: IncomingTransaction[] = [];
+    // Rows of the feed that are new or say something else now: one may be a purchase another app's history has in its own words.
+    const changed: string[] = [];
     for (const item of items) {
       const row = existing.get(item.externalId);
       if (!row) {
@@ -601,7 +646,10 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
         patch.updatedAt = new Date();
         await tx.update(transaction).set(patch).where(eq(transaction.id, row.id));
         // Split lines must add up to the row: a changed amount sends a split row back to review.
-        if (patch.amountCents !== undefined) await dropSplitsAfterAmountChange(tx, row.id);
+        if (patch.amountCents !== undefined) {
+          await dropSplitsAfterAmountChange(tx, row.id);
+          changed.push(row.id);
+        }
         // A pair is no longer equal and opposite (a10-conformance-ledger-06, as for a replaced pending row): both legs are released and may pair again.
         if (patch.amountCents !== undefined && row.transferPairId !== null) {
           const released = await releaseTransferPairs(tx, [row.id], options.rules);
@@ -672,11 +720,14 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
     const replacing = fresh.filter((f) => replacements.has(f.externalId));
     // An OFX file can hold ids of two schemes (its own and content ids): a row one of its ids names is that id's purchase, not another's.
     const named = feed ? [] : [...[...existing.values()].map((r) => r.id), ...aliasedRows];
-    const folds = await findSameTransactions(tx, options.accountId, options.source, replacing, { exclude: replacedIds });
+    const dates = items.map((i) => i.date).sort();
+    const listed = dates.length > 0 ? { listed: { from: options.windowStart !== undefined && options.windowStart < dates[0]! ? options.windowStart : dates[0]!, to: dates[dates.length - 1]! } } : {};
+    const folds = await findSameTransactions(tx, options.accountId, options.source, replacing, { exclude: replacedIds, ...listed });
     const remaining = fresh.filter((f) => !replacements.has(f.externalId));
     const sameAs = await findSameTransactions(tx, options.accountId, options.source, remaining, {
       exclude: new Set([...replacedIds, ...[...folds.values()].map((r) => r.id), ...named]),
       sameDay: options.sameDay ?? false,
+      ...listed,
       rekeyed,
       unlisted: unlistedPosted,
     });
@@ -765,6 +816,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
           noteReleased(releasedByRule);
         }
         stats.replacedPending++;
+        changed.push(local.id);
         continue;
       }
 
@@ -775,7 +827,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
           // A CSV row the ledger has, or the feed's pending copy of a posted row: the id points at the row.
           await tx.insert(transactionAlias).values({ accountId: options.accountId, externalId: item.externalId, transactionId: same.id, source: options.source, importLogId: options.importLogId ?? null }).onConflictDoNothing();
           // Another app's row gets the bank's words now, so the posted form finds it by them, also after the last day the history covers.
-          if (feed && isHistoryRow(same)) await tx.update(transaction).set({ rawDescription: item.description }).where(eq(transaction.id, same.id));
+          if (isHistoryRow(same)) await tx.update(transaction).set({ rawDescription: item.description }).where(eq(transaction.id, same.id));
           continue;
         }
         // The feed's posted item takes the row over; the household's edits stay, the old id points at the row.
@@ -858,6 +910,7 @@ export async function ingestTransactions(db: DbOrTx, incoming: readonly Incoming
         stats.removedPending = stale.length;
       }
     }
+    if (feed) await askAboutPurchases(tx, options.accountId, { changed: [...changed, ...stats.insertedIds], ...(options.replay ? {} : { listed: new Set(byId.keys()) }) });
   });
 
   return stats;

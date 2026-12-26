@@ -4,9 +4,10 @@ import type { DbOrTx } from "../index.js";
 import { account, connection, importLog, investmentTxn, transaction, transactionAlias } from "../schema/index.js";
 import { journaled } from "./importJournal.js";
 import { asIncoming, findSameTransactions, ingestTransactions, type IncomingTransaction, type TxnRow } from "./ingest.js";
-import { findParts } from "./joinedRows.js";
+import { findParts, type Part } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
+import { keepFileRows, leaveOut, probablyInHistory } from "./purchaseQuestions.js";
 import { loadRules } from "./rules.js";
 import { pairTransfersInDb } from "./transfers.js";
 
@@ -77,6 +78,12 @@ export async function csvDuplicateIds(db: DbOrTx, accountId: string, rows: reado
   return (await csvDuplicates(db, accountId, rows)).externalIds;
 }
 
+/** The days a file covers, from its first row to its last, those the ledger has included. */
+const listedDays = (rows: readonly MappedRow[]) => {
+  const days = rows.map((r) => r.date).sort();
+  return days.length > 0 ? { listed: { from: days[0]!, to: days[days.length - 1]! } } : {};
+};
+
 /** `csvDuplicateIds`, with the ledger rows (their ids) that the duplicates are. */
 export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonly MappedRow[], options: { sameDay?: boolean } = {}): Promise<{ externalIds: Set<string>; rowIds: Set<string> }> {
   const out = new Set<string>();
@@ -102,7 +109,7 @@ export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonl
     }
   }
   const unknown = rows.filter((r) => !out.has(r.externalId));
-  const same = await findSameTransactions(db, accountId, "csv", unknown.map(toIncoming), { exclude: named, sameDay: options.sameDay ?? false });
+  const same = await findSameTransactions(db, accountId, "csv", unknown.map(toIncoming), { exclude: named, sameDay: options.sameDay ?? false, ...listedDays(rows) });
   for (const [id, row] of same) {
     out.add(id);
     named.add(row.id);
@@ -117,8 +124,10 @@ export async function csvDuplicates(db: DbOrTx, accountId: string, rows: readonl
 export interface CsvFileMatches {
   /** External ids of the rows the ledger has. */
   duplicates: Set<string>;
-  /** Rows whose purchase an OFX statement probably brought under another day (`matchOtherDays`). */
+  /** Rows whose purchase an OFX statement probably brought under another day (`matchOtherDays`), or another app's history under another text (`probablyInHistory`). */
   suspects: Map<string, TxnRow>;
+  /** Of those, the ones that are one part of a history's joined row. */
+  parts: Map<string, Part>;
 }
 
 /**
@@ -129,13 +138,15 @@ export interface CsvFileMatches {
 export async function matchCsvFile(db: DbOrTx, accountId: string, rows: readonly MappedRow[]): Promise<CsvFileMatches> {
   const { externalIds: duplicates, rowIds: taken } = await csvDuplicates(db, accountId, rows);
   const open = rows.filter((r) => !duplicates.has(r.externalId));
-  if (open.length === 0) return { duplicates, suspects: new Map() };
+  if (open.length === 0) return { duplicates, suspects: new Map(), parts: new Map() };
   const ledger = (await ledgerRowsNear(db, accountId, rows, 0)).filter((r) => !r.pending);
   const ids = await fileIdsOf(db, ledger);
   const days = rows.map((r) => r.date).sort();
   // The feed's rows and the household's were compared above, over the same days.
   const eligible = (r: TxnRow) => r.source === "csv" && ids.get(r.id)!.every((id) => id.startsWith("ofx"));
-  return { duplicates, suspects: matchOtherDays({ rows, open, ledger, taken, eligible, start: days[0]!, end: days[days.length - 1]! }) };
+  const suspects = matchOtherDays({ rows, open, ledger, taken, eligible, start: days[0]!, end: days[days.length - 1]! });
+  const history = await probablyInHistory(db, accountId, open.filter((r) => !suspects.has(r.externalId)), new Set([...taken, ...[...suspects.values()].map((r) => r.id)]));
+  return { duplicates, suspects: new Map([...suspects, ...history.rows]), parts: history.parts };
 }
 
 /** The ids of suspects point at the rows they probably are, so the next import of the file knows them. */
@@ -145,7 +156,7 @@ export async function recordSuspects(tx: DbOrTx, accountId: string, suspects: Re
 }
 
 export interface CsvFileImportResult extends CsvImportResult {
-  /** Rows the ledger probably has from an OFX statement, under another day: recorded, not imported. */
+  /** Rows the ledger probably has under another day or another text: recorded, not imported. */
   suspects: number;
 }
 
@@ -154,12 +165,15 @@ export async function importCsvFile(db: DbOrTx, input: { accountId: string; rows
   const { importSuspects, ...rest } = input;
   return db.transaction(async (tx) => {
     await lockLedger(tx);
-    const suspects = importSuspects ? new Map<string, TxnRow>() : (await matchCsvFile(tx, input.accountId, input.rows)).suspects;
+    const { suspects, parts } = await matchCsvFile(tx, input.accountId, input.rows);
+    const left = importSuspects ? 0 : suspects.size;
     const result = await journaled(tx, input.importLogId, async () => {
-      await recordSuspects(tx, input.accountId, suspects, input.importLogId);
-      return importCsvRows(tx, rest);
+      if (!importSuspects) await leaveOut(tx, input.accountId, suspects, parts, input.rows, input.importLogId);
+      const imported = await importCsvRows(tx, rest);
+      if (importSuspects) await keepFileRows(tx, input.accountId, suspects);
+      return imported;
     });
-    return { ...result, duplicates: result.duplicates - suspects.size, suspects: suspects.size };
+    return { ...result, duplicates: result.duplicates - left, suspects: left };
   });
 }
 

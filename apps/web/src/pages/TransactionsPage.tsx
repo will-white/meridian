@@ -16,6 +16,7 @@ import { useIsViewer } from "../components/investments/queries.js";
 import { MoreFilters } from "../components/transactions/MoreFilters.js";
 import { RowActions } from "../components/transactions/RowActions.js";
 import { RulePrompt } from "../components/transactions/RulePrompt.js";
+import { SamePurchase } from "../components/transactions/SamePurchase.js";
 import { SplitEditor } from "../components/transactions/SplitEditor.js";
 import { Badge, CurrentOption, Empty, ErrorText, LoadErrors } from "../components/ui.js";
 import { confirmDiscard, hasUnsaved, useUnsavedForm } from "../lib/unsavedGuard.js";
@@ -249,6 +250,7 @@ export function TransactionsPage() {
       {adding && !viewer && (
         <AddTransaction accounts={(accounts.data ?? []).filter((a) => !a.closed)} categories={(categories.data ?? []).filter((c) => !c.hidden)} pending={addTransaction.isPending} error={addTransaction.error} onSave={(body) => addTransaction.mutate({ ...body })} />
       )}
+      <SamePurchase viewer={viewer} />
       <div className="row wrap filters">
         <input placeholder="Search payee, description, notes…" aria-label="Search transactions" value={q} onChange={(e) => leaveRows() && setQ(e.target.value)} className="grow" maxLength={SEARCH_MAX_LENGTH} />
         <select value={f.accountId} onChange={(e) => setFilter({ accountId: e.target.value, accountIds: "" })} aria-label="Account">

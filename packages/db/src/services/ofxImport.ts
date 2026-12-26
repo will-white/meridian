@@ -2,12 +2,14 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { csvIdText, sha256Hex, similarityCache, STRONG_SIMILARITY, type IsoDate, type MappedRow, type OfxBankMapping, type OfxBankRow, type OfxStatement } from "@meridian/shared";
 import type { Db, DbOrTx } from "../index.js";
 import { importLog, transaction, transactionAlias } from "../schema/index.js";
-import { csvDuplicates, importCsvRows, namedImportAccount, recordSuspects, type CsvImportResult } from "./csvImport.js";
+import { csvDuplicates, importCsvRows, namedImportAccount, type CsvImportResult } from "./csvImport.js";
 import { importStatementBalance } from "./holdings.js";
 import { journaled } from "./importJournal.js";
 import { DUPLICATE_MAX_DAYS, PENDING_POSTS_WITHIN_DAYS, type TxnRow } from "./ingest.js";
+import type { Part } from "./joinedRows.js";
 import { lockLedger } from "./ledgerLock.js";
 import { daysBetween, fileIdsOf, ledgerRowsNear, matchOtherDays } from "./otherDay.js";
+import { keepFileRows, leaveOut, probablyInHistory } from "./purchaseQuestions.js";
 
 /**
  * Bank and card statements of OFX and QFX files (docs/design/phase-6/polish.md §2.6, §2.8). The
@@ -28,8 +30,10 @@ export interface OfxBankMatches {
   changed: Set<string>;
   /** External ids the ledger has: by id, or the same purchase from the feed, a CSV file or by hand. */
   duplicates: Set<string>;
-  /** Rows whose purchase the ledger probably has: under a bank id this file no longer lists, or under another day. */
+  /** Rows whose purchase the ledger probably has: under a bank id this file no longer lists, under another day, or in another app's words. */
   suspects: Map<string, TxnRow>;
+  /** Of those, the ones that are one part of a history's joined row. */
+  parts: Map<string, Part>;
   /** By the id a correction names: the ledger row, when there is one. */
   corrected: Map<string, TxnRow>;
 }
@@ -148,9 +152,11 @@ async function findSuspects(tx: DbOrTx, accountId: string, rows: readonly Mapped
 export async function matchOfxBankRows(db: DbOrTx, accountId: string, mapping: OfxBankMapping, range: Coverage): Promise<OfxBankMatches> {
   const { rows, listedIds, reused, changed } = await ownIds(db, accountId, mapping);
   const { externalIds: duplicates, rowIds } = await csvDuplicates(db, accountId, rows, { sameDay: true });
-  const suspects = await findSuspects(db, accountId, rows, rows.filter((r) => !duplicates.has(r.externalId)), listedIds, range, rowIds);
+  const open = rows.filter((r) => !duplicates.has(r.externalId));
+  const suspects = await findSuspects(db, accountId, rows, open, listedIds, range, rowIds);
+  const history = await probablyInHistory(db, accountId, open.filter((r) => !suspects.has(r.externalId)), new Set([...rowIds, ...[...suspects.values()].map((r) => r.id)]));
   const named = await rowsByFileId(db, accountId, [...new Set(mapping.corrections.map((c) => c.correctsId))]);
-  return { rows, reused, changed, duplicates, suspects, corrected: new Map([...named].map(([id, k]) => [id, k.row])) };
+  return { rows, reused, changed, duplicates, suspects: new Map([...suspects, ...history.rows]), parts: history.parts, corrected: new Map([...named].map(([id, k]) => [id, k.row])) };
 }
 
 export interface OfxBankImportResult extends CsvImportResult {
@@ -178,8 +184,9 @@ export async function importOfxBankRows(db: Db, input: ImportOfxBankInput): Prom
     await lockLedger(tx);
     const found = await matchOfxBankRows(tx, input.accountId, { ...input.mapping, corrections: [] }, input.range);
     const suspects = input.importSuspects ? 0 : found.suspects.size;
-    if (!input.importSuspects) await journaled(tx, input.importLogId, () => recordSuspects(tx, input.accountId, found.suspects, input.importLogId));
+    if (!input.importSuspects) await journaled(tx, input.importLogId, () => leaveOut(tx, input.accountId, found.suspects, found.parts, found.rows, input.importLogId));
     const result = await importCsvRows(tx, { accountId: input.accountId, rows: found.rows, importLogId: input.importLogId, sameDay: true });
+    if (input.importSuspects) await keepFileRows(tx, input.accountId, found.suspects);
     const balanceWritten = input.balance ? await importStatementBalance(tx, { accountId: input.accountId, date: input.balance.date, balanceCents: input.balance.amountCents, importLogId: input.importLogId, today: input.today }) : null;
     return { ...result, duplicates: result.duplicates - suspects, suspects, balanceWritten };
   });

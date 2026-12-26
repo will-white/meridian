@@ -262,7 +262,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
               ))}
             </ul>
           )}
-          <Suspects count={p.suspectCount} of={p.suspects} why="from an OFX statement that gives another day" checked={importSuspects} onChange={setImportSuspects} />
+          <Suspects count={p.suspectCount} of={p.suspects} why="under another text or another day" checked={importSuspects} onChange={setImportSuspects} />
           <table className="table small">
             <thead>
               <tr>

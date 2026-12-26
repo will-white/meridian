@@ -148,8 +148,8 @@ describe.skipIf(!TEST_DATABASE_URL)("the history of another app", () => {
     it("a bank's CSV and an OFX statement of the same days add nothing, and the export after them neither", async () => {
       await run(text);
       const bank: MappedRow[] = [["2026-10-02", -8450n, "RIVER MKT 0231"], ["2026-10-03", -400n, "SQ *CRNR 11"], ["2026-10-06", -400n, "SQ *CRNR 11"], ["2026-10-12", -1500n, "PAGES AND CO"]].map(([date, amountCents, description], rowIndex) => ({ rowIndex, date: date as string, amountCents: amountCents as bigint, description: description as string, externalId: `csv2:${rowIndex}` }));
-      // 2026-10-12 is after the last day the history covers (the 10th), so that one could be another book.
-      expect(await importCsvFile(t.db, { accountId: everyday, rows: bank })).toMatchObject({ created: 1, duplicates: 3 });
+      // 2026-10-12 is after the last day the history covers (the 10th): probably the book of the 10th, so it is listed and left out.
+      expect(await importCsvFile(t.db, { accountId: everyday, rows: bank })).toMatchObject({ created: 0, duplicates: 3, suspects: 1 });
       await undoAll();
       await run(text);
       const rowsOf = bank.slice(0, 3).map((r, i) => ({ ...r, externalId: `ofx:${i}`, note: null }));
