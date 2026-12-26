@@ -247,6 +247,8 @@ The `backup` service (`deploy/backup.Dockerfile`: the Postgres image plus openss
 
 **Off the server.** Set `BACKUP_COPY_CMD` in `.env` (examples there): it runs for every backup file not copied yet, daily and monthly, with the file as `$1` and its folder as `$2`; a file whose copy failed is tried again after the next backup. Remove the setting (and `up -d` again) to stop copying: the healthcheck then no longer reports an earlier failed copy, and says no off-site copy is made. Put the tool's configuration in `deploy/backup-config/` (git-ignored, mounted at `/backup-config`): `rclone.conf` for rclone (`RCLONE_CONFIG` points there; make one with `rclone config` and copy it in), or an ssh key and `known_hosts` for scp. The folder must be readable by uid 70 (`sudo chown -R 70 deploy/backup-config`).
 
+**By hand.** The backup files belong to the container's user, so copy them through Docker: `docker compose -f deploy/docker-compose.yml cp backup:/backups/daily/meridian-20261013T020000Z.sql.gz.enc .` (`docker compose -f deploy/docker-compose.yml exec backup ls /backups/daily` lists them).
+
 **Proof that a backup restores.** On the first night of each month (UTC) the backup container restores the backup it has just made into a throwaway database on the same server, checks that it holds the app's tables, drops it and records the result. A check that fails is repeated every night until one passes, and a server that was off on the first catches up on its next night. It needs free disk space for a second copy of the database while it runs. The live database is not touched. Run one yourself, after a change of passphrase for example, with `docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh`; it counts as this month's. The check proves that the file decrypts and restores, not that a new server can be set up from it: that also takes `.env` with the same `SECRETS_KEY` and passphrase, kept off this server.
 
 **Restore.**
@@ -270,13 +272,21 @@ Have these at hand, all from outside the old server:
 - `deploy/backup-config/`, if the off-site copy uses it. It holds that copy's own keys, so keep it with the passphrase, not in the off-site copy;
 - a checkout **at least as new** as the one the old server ran. A newer one brings an older backup up to date when it starts; an older one cannot run a newer database.
 
-If the old server still runs, make a last backup there (`exec backup /backup.sh`), copy it off, then stop it for good (`docker compose -f deploy/docker-compose.yml down`): two servers would both ask your bank feed. Give the new server its name as in step 1 of "Quick start (home server)"; with the old name, passkeys and bookmarks keep working. Then, in the new checkout:
+If the old server still runs, make a last backup there, copy it out (the backup container owns `deploy/backups`, so a plain `cp` is refused there), and stop it for good: two servers would both ask your bank feed.
+
+```bash
+docker compose -f deploy/docker-compose.yml exec backup /backup.sh      # prints the name of the file it wrote
+docker compose -f deploy/docker-compose.yml cp backup:/backups/daily/meridian-20261013T020000Z.sql.gz.enc .
+docker compose -f deploy/docker-compose.yml down
+```
+
+Take that file to the new server. Give the new server its name as in step 1 of "Quick start (home server)"; with the old name, passkeys and bookmarks keep working. Then, in the new checkout:
 
 ```bash
 cp .env.example .env            # then put the old values in: BACKUP_PASSPHRASE and SECRETS_KEY exactly as they were; the passwords and SESSION_SECRET may be new
-mkdir -p deploy/backups/daily
-cp /path/to/meridian-20261013T020000Z.sql.gz.enc deploy/backups/daily/
 docker compose -f deploy/docker-compose.yml up -d --build db backup      # not the app yet: an empty one lets whoever opens it create the owner
+docker compose -f deploy/docker-compose.yml exec backup mkdir -p /backups/daily
+docker compose -f deploy/docker-compose.yml cp /path/to/meridian-20261013T020000Z.sql.gz.enc backup:/backups/daily/
 docker compose -f deploy/docker-compose.yml exec backup /restore.sh /backups/daily/meridian-20261013T020000Z.sql.gz.enc
 docker compose -f deploy/docker-compose.yml up -d --build                # web applies newer migrations, then the worker starts
 docker compose -f deploy/docker-compose.yml ps                           # every service should become "healthy"
@@ -291,7 +301,7 @@ docker compose -f deploy/docker-compose.yml exec backup /backup.sh
 docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh
 ```
 
-What a backup does not hold, and so is new here: Caddy's certificate authority (trust the new one on each device, "Install the app"; a Tailscale certificate is made again), the older backup files (copy them into `deploy/backups/` before the first `up` if you want them kept), and the container logs.
+What a backup does not hold, and so is new here: Caddy's certificate authority (trust the new one on each device, "Install the app"; a Tailscale certificate is made again), the older backup files (copy them in the same way if you want them kept), and the container logs.
 
 `node scripts/recovery-rehearsal.mjs` plays all of this through with two throwaway servers and invented data, taking the commands from this page; the repository's checks run it.
 
@@ -307,7 +317,7 @@ docker compose -f deploy/docker-compose.yml exec backup /restore-check.sh
 
 Files made before still need the old passphrase: keep it as long as you keep them. If both the server and the passphrase are gone, start again with an empty database, the 93 days the bank feed gives, and the files your bank and broker let you download.
 
-**A wrong `BACKUP_PASSPHRASE`** stops the restore with "wrong BACKUP_PASSPHRASE, not the one it was made with", and nothing is changed. Correct it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d db backup` again (a container keeps the settings it was started with), and repeat the restore. When the restore says instead that the file is damaged or cut short, the passphrase is right: copy the file again, or take the backup before it.
+**A wrong `BACKUP_PASSPHRASE`** stops the restore with "wrong BACKUP_PASSPHRASE, not the one it was made with", and nothing is changed. Correct it in `.env`, run `docker compose -f deploy/docker-compose.yml up -d db backup` again (a container keeps the settings it was started with), and repeat the restore. When the restore says instead that the file is damaged or cut short, the passphrase is right: copy the file in again with the same `cp`, or take the backup before it.
 
 **`SECRETS_KEY`.** The backup restores in full, but the authenticators and the bank connection's access URL cannot be read. See "The encryption key" for what to do again.
 

@@ -18,7 +18,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
@@ -461,7 +461,7 @@ const HEADING = "### Moving to a new server, or starting again after a loss";
 const EXAMPLE = "meridian-20261013T020000Z.sql.gz.enc";
 
 async function newServer(server, backup, settings) {
-  const commands = readmeCommands(HEADING).map((c) => c.replaceAll(`/path/to/${EXAMPLE}`, backup).replaceAll(EXAMPLE, path.basename(backup)));
+  const commands = readmeCommands(HEADING, 1).map((c) => c.replaceAll(`/path/to/${EXAMPLE}`, backup).replaceAll(EXAMPLE, path.basename(backup)));
   let restored = "";
   for (const command of commands) {
     if (command.includes("/restore.sh")) {
@@ -520,16 +520,20 @@ async function main() {
   const seen = await pages(a, OWNER);
   a.compose("stop web worker");
   const before = tables(a);
-  const [backupNow, checkNow] = readmeCommands("**4. Make the first backup** once the owner exists, and prove that it restores:");
+  const [, checkNow] = readmeCommands("**4. Make the first backup** once the owner exists, and prove that it restores:");
+  // The old server's part of "Moving to a new server", with the check of the first backup before it goes.
+  const [backupNow, copyOut, down] = readmeCommands(HEADING);
   for (const command of [backupNow, checkNow]) await succeeds(a, command);
   sameTables(before, tables(a), "the backup and its check changed nothing");
   const newest = readdirIn(a, "/backups/daily").at(-1);
   const kept = path.join(work, "off-site");
   mkdirSync(kept);
   const backup = path.join(kept, newest);
-  a.compose(`cp backup:/backups/daily/${newest} '${backup}'`);
+  await succeeds(a, copyOut.replace(EXAMPLE, newest));
+  renameSync(path.join(a.dir, newest), backup);
   const bytes = readFileSync(backup);
   check(!Object.values(secrets).some((s) => bytes.includes(s)) && bytes.subarray(0, 8).toString() === "Salted__", `the backup file (${statSync(backup).size} bytes) is encrypted and holds none of the keys`);
+  await succeeds(a, down);
   a.destroy();
   same("", run("docker volume ls -q --filter name=meridian-rehearsal-a_").stdout, "server A and its volumes are gone");
 
@@ -556,7 +560,7 @@ async function main() {
   await simulate(b);
   const drop = /^\[restore\] {3}(docker compose .*--drop-kept \S+)$/m.exec(restored)?.[1];
   check(drop && (await b.terminal(drop, [])).code === 0, "the printed command drops the empty database");
-  for (const command of readmeCommands(HEADING, 1)) await succeeds(b, command);
+  for (const command of readmeCommands(HEADING, 2)) await succeeds(b, command);
   await b.healthy();
 
   section("A new BACKUP_PASSPHRASE: README, \"If a key or the passphrase is lost\"");

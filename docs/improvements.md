@@ -82,7 +82,7 @@ Leaving a page with unsaved edits asked already: a link, Back and Forward, closi
 
 ### 1. Checks on GitHub
 
-`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in nine parallel jobs, the deploy scripts and the retirement reference check among them; and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate (`GATE=full`) weekly, by hand, and when that file changes.
+`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in ten parallel jobs, among them the retirement reference check, the deploy scripts (with the one test that needs root) and the built app in Chromium (it installs, and its profile keeps nothing of the ledger); and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate (`GATE=full`) weekly, by hand, and when that file changes.
 
 Decisions:
 
@@ -107,6 +107,7 @@ What it and a rehearsal by hand found, now fixed:
 | A wrong passphrase and a damaged file gave the same message, its parts in either order | `restore.sh` tells them apart: only the right passphrase gives gzip's first two bytes |
 | A backup made by a `pg_dump` older than its 16.16 server stopped on a 16.15 server (`unrecognized parameter "pg_attver"`) | `restore.sh` leaves out that server-internal mark; no row is touched. The README says to rebuild the backup container with `POSTGRES_IMAGE` |
 | The database could count as healthy during its very first start, just before Postgres restarts | The healthcheck asks over TCP |
+| The README copied backup files with a plain `cp`; the container's user owns that folder, so without `sudo` it is refused | `docker compose cp`, out of the old server and into the new one, and the rehearsal takes both commands from the README |
 | Under cgroup v2 Node already rounds a processor limit down, so 1.5 processors gave one simulation thread and not two | The limit is counted once (`machineParallelism`) |
 | No rule kept `.env`, the backups or a checkout's own `node_modules` out of an image build (the Dockerfiles copy named folders, so no secret was in an image) | `.dockerignore`, and one for `deploy/` |
 
