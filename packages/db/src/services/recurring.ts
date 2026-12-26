@@ -362,6 +362,15 @@ function suggestionRewrite(best: StoredRecurring, d: Detection, chargeCount: num
   return set;
 }
 
+/**
+ * Whether an item is the owner's against a detection: the detector leaves its parameters and links
+ * alone. Any item but a suggestion is; so is a suggestion the owner set to twice monthly when the
+ * detection is one of its two days.
+ */
+function isOwners(r: StoredRecurring, d: Detection): boolean {
+  return r.status !== "suggested" || (r.scheduleLocked && r.cadence === "twice_monthly" && d.schedule.cadence !== "twice_monthly");
+}
+
 /** The pure engine threw for one group inside `upsertDetections`, before it wrote anything. */
 class DetectionEngineError extends Error {
   constructor(readonly engineError: unknown) {
@@ -389,7 +398,8 @@ function resubscriptionDetections(cancelled: RecurringRowWithLinks, endedIds: Re
  * rewritten in place (keeping what the owner locked or chose, `suggestionRewrite`) and relinked;
  * a mapped row of any other status only gets `detected_at` (its parameters and links belong to
  * the user and the matcher). An unmapped detection inserts a new suggestion, with a
- * `new_recurring` alert for a new outflow series.
+ * `new_recurring` alert for a new outflow series, unless most of its charges belong to an item of
+ * the owner's that another detection was mapped to (`isOwners`).
  *
  * Then every cancelled row of the group hands the charges after its cancel to detections of
  * their own (`resubscriptionDetections`), mapped the same way: the suggestion of an earlier run
@@ -431,11 +441,17 @@ export async function upsertDetections(
 
   const place = async (d: Detection): Promise<void> => {
     const onCycle = new Set(d.onCycleIds);
+    // Charges that already belong to an item the owner has decided on (confirmed, paused, dismissed or
+    // cancelled, or a suggestion whose schedule they set) are not suggested a second time: an item
+    // confirmed as twice monthly stays one, also when its two days now read as two series. The
+    // largest part takes the item over below, the others stop here.
+    const heldBy = (r: RecurringRowWithLinks) => r.linkedIds.filter((id) => onCycle.has(id)).length;
+    if (candidates.some((r) => claimed.has(r.id) && isOwners(r, d) && 2 * heldBy(r) > d.onCycleIds.length)) return;
     let best: RecurringRowWithLinks | undefined;
     let bestOverlap = 0;
     for (const r of candidates) {
       if (claimed.has(r.id)) continue;
-      const overlap = r.linkedIds.filter((id) => onCycle.has(id)).length;
+      const overlap = heldBy(r);
       if (overlap === 0) continue;
       const older = best !== undefined && (r.createdAt < best.createdAt || (r.createdAt.getTime() === best.createdAt.getTime() && r.id < best.id));
       if (overlap > bestOverlap || (overlap === bestOverlap && older)) {
@@ -447,7 +463,7 @@ export async function upsertDetections(
     if (best) {
       claimed.add(best.id);
       if (best.status !== "cancelled") for (const id of [...d.onCycleIds, ...best.linkedIds]) covered.add(id);
-      if (best.status !== "suggested") {
+      if (isOwners(best, d)) {
         await tx.update(recurring).set({ detectedAt: runStart }).where(eq(recurring.id, best.id));
         return;
       }
@@ -611,6 +627,30 @@ interface SiblingRow {
   payeeId: string;
   expectedCents: bigint;
   accountId: string | null;
+  status: RecurringStatus;
+  lastChargeDate: IsoDate | null;
+  toleranceCents: bigint;
+  cadence: Cadence;
+  anchorDay: number | null;
+  anchorDay2: number | null;
+  anchorMonth: number | null;
+  anchorDate: string | null;
+}
+
+interface ChargeAt {
+  date: IsoDate;
+  amountCents: bigint;
+}
+/** How well a charge fits an item, best first: at its amount (0) or not (1), days from an occurrence, cents from its amount. */
+type Fit = [offAmount: number, days: number, cents: bigint];
+
+function fitOf(item: SiblingRow | StoredRecurring, c: ChargeAt): Fit {
+  const off = absBig(absBig(c.amountCents) - absBig(item.expectedCents));
+  return [off <= item.toleranceCents ? 0 : 1, Math.abs(periodIndex(scheduleOf(item), c.date).residualDays), off];
+}
+
+function fitsBetter(a: Fit, b: Fit): boolean {
+  return a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
 }
 
 /** Link the unlinked charges of one item's payee to free periods (C2); returns the newly linked ids in date order. */
@@ -619,7 +659,7 @@ async function matchOne(tx: DbOrTx, item: StoredRecurring, siblings: readonly Si
   if (validateSchedule(schedule) !== null) return [];
   const sign = signOf(item.expectedCents);
   // Two live items of one payee on different accounts (two Spotify accounts) each keep to their own account.
-  const restrictToAccount = siblings.some((s) => s.id !== item.id && s.payeeId === item.payeeId && signOf(s.expectedCents) === sign && s.accountId !== item.accountId);
+  const restrictToAccount = siblings.some((s) => s.status !== "dismissed" && s.id !== item.id && s.payeeId === item.payeeId && signOf(s.expectedCents) === sign && s.accountId !== item.accountId);
   const period = nominalPeriodDays(item.cadence);
   const dateFilter = item.lastChargeDate
     ? gt(transaction.date, item.lastChargeDate)
@@ -641,6 +681,18 @@ async function matchOne(tx: DbOrTx, item: StoredRecurring, siblings: readonly Si
     )
     .orderBy(asc(transaction.date), asc(transaction.id));
   if (candidates.length === 0) return [];
+  const rivals = siblings.filter(
+    (s) => s.id !== item.id && s.payeeId === item.payeeId && signOf(s.expectedCents) === sign && s.accountId === item.accountId && validateSchedule(scheduleOf(s)) === null,
+  );
+  // Two subscriptions of one payee at close prices: a charge goes to the one it fits better, unless
+  // that one has its charge of the period already, or another charge here suits it more.
+  const takes = (s: SiblingRow, c: ChargeAt, own: Fit): boolean => {
+    const fit = fitOf(s, c);
+    if (!fitsBetter(fit, own)) return false;
+    const { k } = periodIndex(scheduleOf(s), c.date);
+    if (s.lastChargeDate !== null && k <= periodIndex(scheduleOf(s), s.lastChargeDate).k) return false;
+    return !candidates.some((o) => o !== c && periodIndex(scheduleOf(s), o.date).k === k && fitsBetter(fitOf(s, o), fit));
+  };
 
   const expectedAbs = absBig(item.expectedCents);
   const linked = await loadLinks(tx, item.id);
@@ -659,6 +711,7 @@ async function matchOne(tx: DbOrTx, item: StoredRecurring, siblings: readonly Si
   for (const c of candidates) {
     const a = absBig(c.amountCents);
     if (gate * a < gateLow || a > gate * gateHigh) continue;
+    if (rivals.some((s) => takes(s, c, fitOf(item, c)))) continue;
     const { k, residualDays } = periodIndex(schedule, c.date);
     if (!(k > kLast) || taken.has(k)) continue;
     const onTime = Math.abs(residualDays) <= grace;
@@ -693,10 +746,25 @@ export async function matchRecurringItems(tx: DbOrTx, today: IsoDate, now: Date,
     .where(and(inArray(recurring.status, [...LIVE_STATUSES]), opts.ids ? inArray(recurring.id, opts.ids) : undefined))
     .orderBy(asc(recurring.createdAt), asc(recurring.id));
   if (items.length === 0) return 0;
-  const siblings: SiblingRow[] = await tx
-    .select({ id: recurring.id, payeeId: recurring.payeeId, expectedCents: recurring.expectedCents, accountId: recurring.accountId })
-    .from(recurring)
-    .where(inArray(recurring.status, ["active", "paused"]));
+  const loadSiblings = (): Promise<SiblingRow[]> =>
+    tx
+      .select({
+        id: recurring.id,
+        payeeId: recurring.payeeId,
+        expectedCents: recurring.expectedCents,
+        accountId: recurring.accountId,
+        status: recurring.status,
+        lastChargeDate: recurring.lastChargeDate,
+        toleranceCents: recurring.toleranceCents,
+        cadence: recurring.cadence,
+        anchorDay: recurring.anchorDay,
+        anchorDay2: recurring.anchorDay2,
+        anchorMonth: recurring.anchorMonth,
+        anchorDate: recurring.anchorDate,
+      })
+      .from(recurring)
+      .where(inArray(recurring.status, [...LIVE_STATUSES]));
+  let siblings = await loadSiblings();
 
   let matched = 0;
   for (const item of items) {
@@ -704,6 +772,7 @@ export async function matchRecurringItems(tx: DbOrTx, today: IsoDate, now: Date,
     if (newlyLinkedIds.length > 0) matched++;
     const r = await refreshRecurringItem(tx, item.id, today, now, { newlyLinkedIds });
     if (opts.stats) opts.stats.alertsCreated += r.alertsCreated;
+    if (newlyLinkedIds.length > 0) siblings = await loadSiblings();
   }
   return matched;
 }
