@@ -1,4 +1,4 @@
-import { CsvDateFormat, headerKey, matchesToDollar, parseCsvDate, parseLooseMoney } from "@meridian/shared";
+import { CsvDateFormat, CsvMapping, guessBankTable, headerKey, matchesToDollar, parseCsvDate, parseLooseMoney } from "@meridian/shared";
 import type {
   ActionFoundView,
   ColumnRef,
@@ -248,6 +248,28 @@ export function handBuiltBankMapping(sampleRows: readonly (readonly string[])[])
     description: { column: description },
     amount: { mode: "single", column: amount, invert: false },
   };
+}
+
+/** One of the file's first lines in "Table starts at". */
+export function bankLineLabel(row: readonly string[], index: number): string {
+  const text = row.filter((c) => c.trim() !== "").join(", ");
+  return `line ${index + 1}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`;
+}
+
+/** The mapping of a table that starts at line `skipRows`, from the file's first lines: as the server would guess it, else a start to change by hand. */
+export function startBankTableAt(skipRows: number, topRows: readonly (readonly string[])[]): CsvMappingInput {
+  const rows = topRows.map((r) => [...r]);
+  const mapping = guessBankTable(rows, skipRows) ?? handBuiltBankMapping(rows.slice(skipRows));
+  return { ...mapping, skipRows };
+}
+
+/** Whether two mappings read a file the same way (the server fills in what was left out). */
+export function sameBankMapping(a: CsvMappingInput, b: CsvMappingInput): boolean {
+  const normal = (m: CsvMappingInput) => {
+    const r = CsvMapping.safeParse(m);
+    return JSON.stringify(r.success ? r.data : m);
+  };
+  return normal(a) === normal(b);
 }
 
 /** A first mapping when the server could not guess one: symbol in the first column, value in the last, the date from the request. */

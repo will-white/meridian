@@ -8,6 +8,9 @@ import {
   bankColumnOptions,
   bankFirstRow,
   bankHasHeader,
+  bankLineLabel,
+  sameBankMapping,
+  startBankTableAt,
   bankPreviewBody,
   bankResultText,
   columnValue,
@@ -110,6 +113,16 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
   const [csvText, setCsvText] = useState("");
   const [profileId, setProfileId] = useState("");
   const [mapping, setMapping] = useState<Mapping | null>(null);
+  /** The owner changed the mapping: another account no longer replaces it with a new proposal. */
+  const [ownMapping, setOwnMapping] = useState(false);
+  const changeMapping = (m: Mapping) => {
+    setOwnMapping(true);
+    setMapping(m);
+  };
+  const forgetMapping = () => {
+    setOwnMapping(false);
+    setMapping(null);
+  };
   const [saveName, setSaveName] = useState("");
   const [save, setSave] = useState(false);
   const [importSuspects, setImportSuspects] = useState(false);
@@ -146,7 +159,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
     // Read first, then change everything in one render: the old file is never previewed under the new file's key.
     const text = await file.text();
     setFileName(file.name);
-    setMapping(null);
+    forgetMapping();
     setImportSuspects(false);
     setFileKey(nextFileKey());
     commit.reset();
@@ -170,6 +183,8 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
           <select value={accountId} onChange={(e) => {
               setAccountId(e.target.value);
               setImportSuspects(false);
+              // Whether charges are positive is read with the account's kind in view.
+              if (!ownMapping) setMapping(null);
             }}
             required aria-label="Account">
             <option value="">Into account…</option>
@@ -185,7 +200,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
             value={profileId}
             onChange={(e) => {
               setProfileId(e.target.value);
-              setMapping(null);
+              forgetMapping();
             }}
             aria-label="Saved mapping"
           >
@@ -206,6 +221,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
 
       {p && (
         <Card title="2. Column mapping">
+          {p.guess && mapping && <BankGuessNote guess={p.guess} mapping={mapping} onUse={setMapping} />}
           {!mapping && noGuess && <p className="error">Could not guess the date and description columns. Pick them below.</p>}
           {p.sampleRows.length > 0 && (
             <div className="scroll">
@@ -222,7 +238,7 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
               </table>
             </div>
           )}
-          {(mapping || noGuess) && <MappingEditor mapping={mapping} sampleRows={p.sampleRows} firstRow={bankFirstRow(p)} onChange={setMapping} />}
+          {(mapping || noGuess) && <MappingEditor mapping={mapping} sampleRows={p.sampleRows} firstRow={bankFirstRow(p)} topRows={p.topRows} onChange={changeMapping} />}
         </Card>
       )}
 
@@ -319,6 +335,32 @@ function BankImportEditor({ accounts: accountList, connections: connectionList }
   );
 }
 
+/** Why the file is read the way it is, and the way back to the proposal once it was changed. */
+function BankGuessNote({ guess, mapping, onUse }: { guess: NonNullable<CsvPreviewResponse["guess"]>; mapping: Mapping; onUse: (m: Mapping) => void }) {
+  const same = sameBankMapping(mapping, guess.mapping);
+  if (guess.reasons.length === 0) return null;
+  return (
+    <div className="notice imp-guess">
+      <strong>{guess.layout ? `Looks like a ${guess.layout} file` : "What the file looks like"}</strong>
+      <ul>
+        {guess.reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      {same ? (
+        <span className="muted">The mapping below follows this. Check the first rows of the preview and change what is wrong.</span>
+      ) : (
+        <>
+          The mapping below differs from this proposal.{" "}
+          <button type="button" className="link" onClick={() => onUse(guess.mapping)}>
+            Use the proposal
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * The bank mapping editor. Columns are offered by header name while the mapping reads a header
  * row and by position otherwise (the bank mapper reads both); "first row is a header" carries
@@ -329,11 +371,13 @@ function MappingEditor({
   mapping,
   sampleRows,
   firstRow,
+  topRows,
   onChange,
 }: {
   mapping: Mapping | null;
   sampleRows: readonly (readonly string[])[];
   firstRow: readonly string[];
+  topRows: readonly (readonly string[])[];
   onChange: (m: Mapping) => void;
 }) {
   if (!mapping) {
@@ -352,6 +396,17 @@ function MappingEditor({
   const pick = (field: BankColumnField) => (e: React.ChangeEvent<HTMLSelectElement>) => onChange(setBankColumn(mapping, field, e.target.value));
   return (
     <div className="grid2">
+      <label>
+        Table starts at
+        <select value={mapping.skipRows ?? 0} onChange={(e) => onChange(startBankTableAt(Number(e.target.value), topRows))}>
+          {topRows.map((row, i) => (
+            <option key={i} value={i}>
+              {bankLineLabel(row, i)}
+            </option>
+          ))}
+          {(mapping.skipRows ?? 0) >= topRows.length && <option value={mapping.skipRows}>line {(mapping.skipRows ?? 0) + 1}</option>}
+        </select>
+      </label>
       <label>
         Date column
         <select value={columnValue(mapping.date.column)} onChange={pick("date")}>
@@ -429,7 +484,7 @@ function MappingEditor({
         </select>
       </label>
       <label className="inline">
-        <input type="checkbox" checked={hasHeader} onChange={(e) => onChange(setBankHasHeader(mapping, e.target.checked, firstRow))} /> first row is a header
+        <input type="checkbox" checked={hasHeader} onChange={(e) => onChange(setBankHasHeader(mapping, e.target.checked, firstRow))} /> {(mapping.skipRows ?? 0) > 0 ? "that line is a header" : "first row is a header"}
       </label>
     </div>
   );

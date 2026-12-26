@@ -57,7 +57,8 @@ import {
   CsvPreviewBody,
   CsvPreviewResponse,
   formatCents,
-  guessCsvMapping,
+  guessBankCsv,
+  MAX_SUMMARY_LINES,
   previewCells,
   guessBelowTitleLines,
   guessPositionsMapping,
@@ -711,12 +712,16 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       if (!parsed.success) throw badRequest("The saved mapping is no longer valid; rebuild it", "bad_profile");
       mapping = parsed.data;
     }
+    const [acct] = request.body.accountId ? await app.db.select({ type: account.type }).from(account).where(eq(account.id, request.body.accountId)) : [];
+    const proposed = guessBankCsv(rows, acct?.type);
+    const guess = proposed ? { mapping: CsvMapping.parse(proposed.mapping), layout: proposed.layout, reasons: proposed.reasons } : null;
+    if (!mapping) mapping = guess?.mapping;
     // What the preview shows is sanitized (audit a6-text-rules-accounts-15); a mapping built from these names still finds the raw headers (`headerKey`).
-    const headers = previewCells([rows[0]!])[0]!;
-    if (!mapping) mapping = guessCsvMapping(headers, rows.slice(1, 6));
-
-    const sampleRows = previewCells(rows.slice(0, 6));
-    if (!mapping) return { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, suspects: [], suspectCount: 0, errors: [] };
+    const topRows = previewCells(rows.slice(0, MAX_SUMMARY_LINES + 1));
+    // The table as the mapping reads it, below any summary lines.
+    const sampleRows = previewCells(rows.slice(mapping?.skipRows ?? 0, (mapping?.skipRows ?? 0) + 6));
+    const headers = sampleRows[0] ?? topRows[0]!;
+    if (!mapping) return { headers, sampleRows, mapping: null, rows: [], totalRows: Math.max(rows.length - 1, 0), duplicateCount: 0, suspects: [], suspectCount: 0, errors: [], topRows, guess };
 
     let mapped: Awaited<ReturnType<typeof mapCsvRows>>;
     try {
@@ -746,6 +751,8 @@ export async function importRoutes(app: FastifyInstance): Promise<void> {
       suspects: suspects.slice(0, 200),
       suspectCount: suspects.length,
       errors: mapped.errors.slice(0, 50),
+      topRows,
+      guess,
     };
   });
 

@@ -3,6 +3,9 @@ import type { CsvMappingInput, PositionsCsvMapping, TradesCsvMapping } from "@me
 import {
   bankColumnOptions,
   bankFirstRow,
+  bankLineLabel,
+  sameBankMapping,
+  startBankTableAt,
   bankPreviewBody,
   bankResultText,
   columnRef,
@@ -527,3 +530,18 @@ describe("buttons and results", () => {
 // Type-level check that the positions mapping type the editors hold is the parsed contract.
 const _typed: PositionsCsvMapping = handBuiltPositionsMapping(FID_HEADERS);
 void _typed;
+
+describe("where a bank table starts", () => {
+  const top = [["Description", "", "Summary Amt."], ["Total credits", "", "5.00"], ["Date", "Description", "Amount"], ["06/02/2026", "SHOP", "-2.00"]];
+  it("labels the lines and rebuilds the mapping from the chosen one", () => {
+    expect(bankLineLabel(top[1]!, 1)).toBe("line 2: Total credits, 5.00");
+    expect(startBankTableAt(2, top)).toMatchObject({ skipRows: 2, date: { column: "Date", format: "MM/DD/YYYY" }, amount: { column: "Amount" } });
+    expect(startBankTableAt(3, [...top, ["06/03/2026", "CAFE", "-3.00"]])).toMatchObject({ skipRows: 3, hasHeader: false, date: { column: 0 } });
+    expect(startBankTableAt(0, top)).toMatchObject({ skipRows: 0, hasHeader: true });
+  });
+  it("compares mappings by what they mean", () => {
+    const m = startBankTableAt(0, [["Date", "Description", "Amount"]]);
+    expect(sameBankMapping(m, { ...m, hasHeader: true, skipRows: 0 })).toBe(true);
+    expect(sameBankMapping(m, { ...m, skipRows: 1 })).toBe(false);
+  });
+});

@@ -140,3 +140,23 @@ Decisions:
 - *Not put back:* the time a row was last changed; the ids of lots that a rebuild makes again (nothing outside the lots refers to them); the income feed's own rows, which the worker writes again.
 
 Tests: `importUndo.property.test.ts` builds random ledgers and random files of every kind and compares a dump of every table an import can touch. One test undoes the last import first and compares after each undo; one undoes several in a random order and compares at the end; one edits rows by hand in between, and checks that the edits stay and every other row is what it was (a row whose other half was split by hand is free, and the pairing rules may join it to a third one). `UNDO_WORLDS` sets how many worlds (60 in the checks), `UNDO_FROM` skips seeds, `UNDO_SEED` repeats one. On 2026-12-26 the first two passed on 700 worlds each and the third on 700. The cases worked out by hand are in `importRestore.test.ts`.
+
+### 2. Bank and card CSV files read from their content
+
+The bank CSV preview looks at the file itself and proposes the mapping, with its reasons (`guessBankCsv`, `packages/shared/src/bankLayouts.ts`). The owner can change every part, and go back to the proposal.
+
+| Layout | What is recognised | Built from |
+| --- | --- | --- |
+| Bank of America, checking and savings | A summary above the table (up to 15 lines are looked through), a "Running Bal." column, an opening balance line without an amount, which is left out | Constructed sample, after the README of an open-source reader (`muly/bank-tx`). Not checked against a file of the bank |
+| Wells Fargo | No header row: date, amount, an asterisk, check number, description. The columns are told apart by what they hold | Constructed sample, after third-party descriptions. Not checked against a file of the bank |
+| Discover | `Trans. Date, Post Date, Description, Amount, Category`, charges positive | Constructed sample, after the open-source importer `redstreet/beancount_reds_importers`, which turns the amounts around |
+| American Express | `Date, Description, Amount`, charges positive | Constructed sample, after a user's report and a converter vendor's page. Not checked against a file of the issuer |
+
+Decisions:
+
+- *Payments decide the sign.* A file that has the card's own payments as negative amounts has its charges as positive ones. Without payments, the majority of the rows decides, and only when the chosen account is a card or the columns are Discover's. A file going into any other kind of account is not turned around; with no account chosen only an issuer's own words ("thank you", "payment received") count. A loan is left alone, because its payments are positive.
+- *Choosing another account reads the file again*, unless the mapping was changed by hand or a saved one is in use.
+- *The date format is taken from up to 2,000 rows*, not five, so a day after the 12th further down settles day first or month first.
+- *Discover's post date is used*, as for other files that have both dates: it is nearer to the date the bank feed gives.
+
+Tried in Chromium at 1280 and 390 px with the four samples: proposal, change, back to the proposal, import, the same file again.

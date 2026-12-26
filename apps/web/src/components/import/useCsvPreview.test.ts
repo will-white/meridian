@@ -163,6 +163,8 @@ function server() {
       totalRows: isB ? 1 : 2,
       duplicateCount: body.accountId ? 1 : 0, suspects: [], suspectCount: 0,
       errors: [],
+      topRows: [],
+      guess: null,
     };
     return json(200, response);
   });

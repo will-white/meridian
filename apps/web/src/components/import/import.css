@@ -34,3 +34,6 @@
 .imp-undo h3 { font-size: 0.95em; margin: 0.25rem 0; }
 .imp-undo ul { list-style: disc; margin: 0 0 0.5rem; padding-left: 1.2rem; }
 .imp-undo li { border: 0; padding: 0.1rem 0; overflow-wrap: anywhere; }
+/* Improvements: why a bank file is read the way it is. */
+.imp-guess { margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.imp-guess ul { margin: 0.25rem 0; padding-left: 1.2rem; }
