@@ -32,6 +32,38 @@ Live run (2026-12-25): the built API and worker, Postgres 16, the ten-year ledge
 
 With nothing running the plan page took about 100 ms and the dashboard 210 to 220 ms at the median: a study slows the pages on a machine with four processors, as it did before, and a sync beside it does not add to that. Cancelling a study during a sync took 0.3 s. A stop signal with both lanes busy ended the worker in 2.3 s: the study was back in the queue with its attempt, the sync was done.
 
+### 2. Several subscriptions of one payee
+
+Recurring detection fitted one schedule to all charges of a payee, so 10.99 on the 5th and 12.99 on the 20th read as one item of 12.99 twice a month. It now takes a payee's outflows apart (`packages/shared/src/recurringDetect.ts`):
+
+- *By day of month.* An item that fits "twice a month" is two monthly ones when each of its two days keeps its own account, or its own price: the prices of the two days usually differ by 25 cents or more (1% of the price, if that is more), and within a day the price stays put, but for price changes.
+- *By price*, when no schedule fits (days close together, such as the 5th and the 8th): each price that recurs to the cent on a month-based cadence, three charges at least. A new price that carries a series on, on its day, belongs to it.
+- *By cadence*: what the main schedule leaves over is searched by price again, so a quarterly charge beside a monthly one, or a second subscription begun lately, is found.
+
+Decisions:
+
+- *Money in is never taken apart.* Pay on the 1st and 15th stays one item, also when every second paycheck has a deduction.
+- *Two subscriptions at one and the same price on one account stay "twice a month".* Nothing in the data tells them from one that is billed twice; the yearly cost is the same.
+- *A payment twice a month at two steady prices reads as two monthly items.* The cost is the same.
+- *With two charges at each price nothing is proposed yet.* The third month decides. Before, the wrong item was offered after two.
+- *An item you confirmed, paused, dismissed or cancelled stays as it is*, and nothing is suggested beside it for the charges it holds. The same goes for a suggestion whose schedule you set to twice monthly yourself. To have a confirmed twice-monthly item split, delete it on the Recurring page: the next nightly run proposes the two.
+- *With two confirmed items of one payee, a new charge goes to the one it fits better*: first by price, then by day (`matchOne`, `packages/db/src/services/recurring.ts`). An item could take the other's charge before, when the prices lay within a dollar.
+- *A subscription in a foreign currency*, whose amount moves every month, is still taken apart by day of month, not by price.
+
+Old and new detection compared:
+
+| Ledgers | Result |
+| --- | --- |
+| Ten-year ledger, two seeds, 36 dates each: 39,582 payee checks | one differs: four purchases of different amounts in one shop, once offered as "twice a month, varying", are no longer offered (the rule on two charges each) |
+| Plan, retirement, investment and bank-feed fixtures | no difference |
+| Made-up payees, 400 of each kind: one monthly charge with price rises and late posts; a bill whose amount varies; weekly; every other week; pay twice a month; a bill twice a month at one price or varying; a shop at random dates; fares of a few fixed prices | no difference |
+| Two monthly charges half a month apart, close prices | two items in 380 of 400, none before. The others: prices less than 25 cents apart, prices that became equal, or too few charges so far |
+| Two monthly charges up to 8 days apart | two items in all 400, 83 before |
+| A monthly and a quarterly charge | two items in 399 of 400, 19 before |
+| A subscription among up to 12 other purchases | one differs: a purchase that had made it "twice a month" is left out |
+
+The ten-year ledger's detection takes about 10% longer in the engine.
+
 ## Operations lane
 
 ### 1. Checks on GitHub
