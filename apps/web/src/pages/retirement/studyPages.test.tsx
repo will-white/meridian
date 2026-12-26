@@ -119,7 +119,7 @@ describe("a study's page", () => {
   });
 
   it("running, stalled, failed, cancelled and out of date", () => {
-    expect(page(activeStudy(rothResult()))).toContain("Bank syncs wait until this finishes.");
+    expect(page(activeStudy(rothResult()))).toContain("Bank syncs go on meanwhile; other runs and studies wait until this finishes.");
     expect(page(activeStudy(rothResult(), { stalled: true }))).toContain("The worker stopped answering Cancel");
     const failed = study(rothResult(), { status: "failed", errorCode: "worker_crashed", result: null });
     expect(page(failed)).toContain("Run again");

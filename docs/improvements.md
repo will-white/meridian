@@ -126,9 +126,9 @@ Not covered: a real phone or browser that trusts the new certificate authority, 
 
 A seventh question on Retirement > Decisions. It searches claiming ages, withdrawal order and Roth conversions at once, against the plan as it is (`packages/retirement/src/studies/combined.ts`, migration `0018_combined_study`). The answer page says what to change, what each part does, and what the gain becomes under other assumptions.
 
-How it searches. All pairs of ages, orders and conversion rules are 9,072 combinations for the couple of the live check, before any refinement. The study runs 350 to 700 of them:
+How it searches. All pairs of ages, orders and conversion rules come to 1,296 to 14,580 combinations on the test households, before any refinement. The study ran 347 to 668 combinations there:
 
-1. On 1,000 futures: one part at a time from the plan, then from three other pairs of ages (all early, all late, one of each); every pair of order and conversion rule at the best ages; then steps to the neighbours of the best three until nothing gains.
+1. On 1,000 futures: one part at a time from the plan, then from three other pairs of ages (all early, all late, one of each); every pair of order and conversion rule at the best ages; the Roth study's own steps from rule to rule, at the plan's ages and order and at the best; then steps to the neighbours of the best three until nothing gains.
 2. On 2,000 futures: the best 20 again, the same steps from there, then finer ones.
 3. On the full count: the best eight, the plan, and the simpler versions of the leader, those that change fewer parts.
 4. The winner and the plan again on 10,000 futures the search has not used. Only these give the verdict and the figures.
@@ -147,6 +147,8 @@ Compared with running every combination of the first lists (after-tax wealth; th
 
 So the lists matter less than the steps after them: the best rules lie between the lists' entries. Starts alone missed G2's best, because order and conversions draw on the same pre-tax money and hide each other's worth.
 
+The gate found two faults in the first version, on the couples G1 and G1m, where it gained less than the Roth study alone. One limit of 700 combinations covered the whole search, and the broad part used it up before the fine steps began; each part now has its own. And many ages of one good conversion rule crowded out a better rule; hence the Roth study's steps, and one more rule in the first lists (below).
+
 Decisions:
 
 - *Against the lucky winner:* the full count decides among the finalists, choices level with the leader (99%, or within 0.1% of what the plan leaves) count as equal, and of equals the one that changes the fewest parts wins. The figures shown are those of the fresh futures.
@@ -158,7 +160,7 @@ Decisions:
 
 ### 2. The deeper Roth search
 
-The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. Six finalists instead of four.
+The Roth study refined the best two rules of its first look, once. It now also tries half the room of every fill in its first list, steps from the best two rules (and from a leader that fails too many futures) until nothing gains, and takes the finer steps last: the share by 10 points, the last age by a year. With marketplace cover the first list also holds the room below the first IRMAA tier within the credit's limit. Six finalists instead of four.
 
 Gain over converting nothing, fresh futures of seed 1, and the two choices against each other on a third set (seed 777):
 

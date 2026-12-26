@@ -24,6 +24,22 @@ The conditions are those of `docs/phase-5-plan.md` §5. The studies run in `apps
 | 8 | Hand cases | `packages/retirement/src/gate.test.ts` runs O1 to O26, I1 to I10, A1 to A11, S1 to S7, K1 to K6 and H1 (and K7 to K9 and H2 of the fix round, K10 and K11 of the last check) and holds them to the designs' figures |
 | 9 | Review and fixes | Two reviews by agents who built none of it: nine findings, all fixed, then every suite and this gate again (`docs/phase-5-plan.md` §7, last section) |
 
+## The deeper Roth search
+
+*After the hand-over, 2026-12-26.* The Roth study searches further than when the tables below were made (`docs/improvements.md`, "Combined retirement study"). Its answers moved on every household, each to a larger gain; no other study's answer or digest changed, and the engine is the same. The current answers, held by the same suite:
+
+| Study | Study's choice now | Gain on fresh futures | Before | Funded, naive and choice, fresh |
+| --- | --- | --- | --- | --- |
+| G1 | 50% of the room under the 24% bracket, below the second IRMAA tier, to age 83 | $1,323,624 ± 10,787; median 1,043,355 | $1,316,198 | 10,000 and 10,000 |
+| G1, seed 12345 | the same, to age 82 | $1,313,712 ± 10,721; median 1,037,408 | $1,307,338 | 9,999 and 10,000 |
+| G1m | all the room below the first IRMAA tier and within the marketplace credit's limit, to age 79 | $1,040,521 ± 9,014; median 812,693 | $955,851 | 10,000 and 10,000 |
+| G3 | 60% of the room under the 12% bracket, to age 69 | $185,174 ± 3,540; median 90,352 | $154,474 | 8,568 and 8,581 (48 won, 35 lost: chance) |
+| G4 | 85% of the room under the 10% bracket, to age 66 | $48,798 ± 679; median 24,876 | $43,463 | 6,973 and 7,064 (93 won, 2 lost) |
+
+The rows and notes on Roth conversions below are those of 2026-12-24.
+
+The study that searches claiming ages, order and conversions together has a suite of its own, `apps/api/src/combinedGate.test.ts`; its figures are in `docs/improvements.md`.
+
 ## The households
 
 `docs/design/phase-5/optimizers.md` §13. All live in Colorado, start in January 2027 with a 60/40 portfolio, pay every charge, and run on 10,000 futures of resampled history with seed 1. Heirs pay 22% on pre-tax money, except in G4 (12%).
@@ -169,11 +185,11 @@ Each has a default that is built; tell us if you want another.
 | How are claiming ages ranked? | by funded futures |
 | What is lifetime income after tax? | what was spent plus what is left after tax |
 | What does ±1% of return move? | stocks, bonds and cash; inflation stays |
-| May a study hold up a bank sync? | yes, for at most 15 minutes |
+| May a study hold up a bank sync? | it no longer does (`docs/improvements.md`) |
 
 ## Known limits
 
-- A study compares a fixed list with one refinement and answers one question at a time. It does not search for the best mix of conversions, order and claiming ages. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
+- A study compares a list of choices and those near the best of them. Each of the first six answers one question at a time; the seventh searches conversions, order and claiming ages together, with one conversion rule for the whole window, not one per year. For G1 the check above bounds what the conversion list misses against level amounts; the other households have no such check.
 - Claiming ages are whole years, plus the plan's own.
 - A fill that respects IRMAA uses this year's thresholds; those that will judge the income are published two years later.
 - `assess`, the innermost tax function, takes about 1.35 times its time without charges. The design allowed 1.25. A whole run takes at most about a quarter longer, so this was accepted.

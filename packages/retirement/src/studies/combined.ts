@@ -50,7 +50,10 @@ const NARROW_PATHS = 2_000;
 const NARROWED = 20;
 const FINALISTS = 8;
 const MAX_SWEEPS = 6;
-/** The most combinations the steps may add on few paths, around the best on more, and in the last fine steps. They end before that on every plan tried; each has its own share, so that a long broad search cannot use up the fine one. */
+/**
+ * The most combinations the steps may add from rule to rule, on few paths, around the best on more, and in the last
+ * fine steps. Each has its own share, so that a long broad search cannot use up the fine one.
+ */
 const MAX_STEPS = { rules: 100, broad: 300, narrow: 120, fine: 60 } as const;
 /** Combinations a progress bar expects before the search is done, and those of its last steps. */
 const EXPECTED_TRIED = 550;
@@ -154,7 +157,8 @@ export async function combinedStudy(run: StudyRun, frozen: Extract<StudyInput, {
       ...some(label.conversions).map((c) => ({ ...label, conversions: c })),
     ]);
   };
-  // The conversion rules around the best ones as the Roth study would find them, at the plan's ages and order and at the best: variants of one good rule at many ages must not crowd out the others.
+  // The conversion rules around the best ones as the Roth study would find them, at the plan's ages and
+  // order and at the best: variants of one good rule at many ages must not crowd out the others.
   for (const at of [plan, labelOf(lead(field, field.scored()))]) {
     const same = (label: Combined) => candidateKey({ ...label, conversions: plan.conversions }) === candidateKey({ ...at, conversions: plan.conversions });
     await climb(field, { steps: near(steps.near, false), among: (spec) => same(labelOf(spec)), beam: 2, beyond: 1, stage: "screen", paths: n1, limit: field.entries.length + MAX_STEPS.rules, after: narrowBudget + lastBudget });

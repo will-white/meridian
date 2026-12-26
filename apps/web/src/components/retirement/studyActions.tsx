@@ -42,7 +42,7 @@ export function StudyProgress({ study, isViewer }: { study: StudyView; isViewer:
       </div>
       <ProgressBar bp={p.progressBp} label="Paths simulated" />
       <p className="muted small">{p.detail}</p>
-      <p className="muted small">Bank syncs wait until this finishes.</p>
+      <p className="muted small">Bank syncs go on meanwhile; other runs and studies wait until this finishes.</p>
       <ErrorText error={cancel.error} />
     </div>
   );
