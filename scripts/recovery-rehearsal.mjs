@@ -437,7 +437,7 @@ async function offsite(server) {
     const here = readdirIn(server, "/backups/daily");
     same(here, run(`docker exec ${dav} ls /srv/daily`).stdout.trim().split("\n").sort(), "every daily backup reached the other server");
     check(health().code === 0, "the backup container is healthy");
-    run(`docker rm -f ${dav}`);
+    run(`docker rm -f -v ${dav}`);
     const failed = server.compose("exec -T backup /backup.sh", { fails: true });
     same(3, failed.code, "with the other server gone the backup is made and the copy reported as failed");
     check(health().code !== 0 && health().out.includes("the off-site copy is failing"), "its healthcheck says the off-site copy is failing");
@@ -452,7 +452,7 @@ async function offsite(server) {
     await server.healthy();
     check(health().out.includes("no off-site copy is made"), "with the setting removed it says that no copy is made");
   } finally {
-    run(`docker rm -f ${dav}`, { fails: true });
+    run(`docker rm -f -v ${dav}`, { fails: true });
   }
 }
 const readdirIn = (server, dir) => server.compose(`exec -T backup ls ${dir}`).stdout.trim().split("\n").filter((f) => f.endsWith(".enc")).sort();
