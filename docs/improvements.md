@@ -82,7 +82,7 @@ Leaving a page with unsaved edits asked already: a link, Back and Forward, closi
 
 ### 1. Checks on GitHub
 
-`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.15, in ten parallel jobs, among them the retirement reference check, the deploy scripts (with the one test that needs root) and the built app in Chromium (it installs, and its profile keeps nothing of the ledger); and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate and that of the combined study (`GATE=full`) weekly, by hand, and when that file changes.
+`.github/workflows/checks.yml` runs on every pull request and on pushes to `main`: types, lint and build; every package's suite against Postgres 16.16 (16.15 until 2026-12-28), in ten parallel jobs, among them the retirement reference check, the deploy scripts (with the one test that needs root) and the built app in Chromium (it installs, and its profile keeps nothing of the ledger); and the Docker stack with the recovery rehearsal (below). `long-gate.yml` runs the whole Phase 5 gate and that of the combined study (`GATE=full`) weekly, by hand, and when that file changes.
 
 Decisions:
 

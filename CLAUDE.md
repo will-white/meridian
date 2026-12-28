@@ -15,9 +15,10 @@ apps/worker     Sync scheduler, price fetch, recurring detection, simulations
 packages/db     Drizzle schema + migrations
 packages/shared Zod schemas, types and pure engines shared by web, api and worker
 packages/retirement  Simulation engine, tax and Social Security rules, data files
-scripts/        esbuild bundling for api and worker
+scripts/        esbuild bundling for api and worker, recovery rehearsal, fake SimpleFIN server
+.github/        Checks on every pull request and push to main; weekly long gate
 deploy/         docker-compose.yml, Caddyfile, backup and restore scripts
-docs/           Phase plans (binding decisions), gates, designs, completion plan
+docs/           Phase plans (binding decisions), gates, designs, audit, improvements, completion plan (what is left for the owner)
 ```
 
 ## Fixed decisions (don't change these without asking)
