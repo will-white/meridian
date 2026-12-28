@@ -587,7 +587,7 @@ describe.skipIf(!TEST_DATABASE_URL || !haveTools)("deploy scripts: backup, resto
     const { file } = goodBackup();
     const mark = "ALTER TABLE ONLY public.account ALTER COLUMN id SET (pg_attver=26835680);";
     const plain = decrypt(file).stdout;
-    // On a server before 16.16 (the checks on GitHub run 16.15) the marks would stop the restore.
+    // On a server before 16.16 the marks would stop the restore.
     const root = newDir("marks");
     const marked = path.join(root, "marked.sql.gz.enc");
     encrypt(plain.replace(MARKER, () => `${mark}\nCREATE TABLE public.probe (t text);\nCOPY public.probe (t) FROM stdin;\n${mark}\n\\.\n${mark}\n${MARKER}`), marked);

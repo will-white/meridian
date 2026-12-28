@@ -1,6 +1,6 @@
 ## summary
 
-Merged specification for Phase 2 month-plan math (Meridian, /home/user/meridian). One pure engine `computePlan` in packages/shared/src/plan.ts (bigint only, no DB), persistence in packages/db/src/services/plan.ts and goals.ts, Fastify routes under /api/plan, /api/category-groups, /api/goals, one worker job `plan.close_month`.
+Merged specification for Phase 2 month-plan math (Meridian). One pure engine `computePlan` in packages/shared/src/plan.ts (bigint only, no DB), persistence in packages/db/src/services/plan.ts and goals.ts, Fastify routes under /api/plan, /api/category-groups, /api/goals, one worker job `plan.close_month`.
 
 Conventions. Transaction amounts stay signed (income +, outflow −). Every grid number is a "bucket-natural" bigint (positive is good): planned is a non-negative magnitude; actual = bucketSign(bucket) × Σ signed cents (income +1n, bills/savings/spending −1n), converted exactly once; carriedIn may be negative. One formula per cell for every bucket: available = planned + carriedIn; remaining = available − actual; overspend = max(0, −remaining) (0 for income).
 

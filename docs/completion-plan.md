@@ -1,6 +1,6 @@
 # Completion plan
 
-What is left between the repository on 2026-12-23 and the design spec, in what order, and how it is built. The spec stays the source of truth; each phase's own plan (`docs/phase-N-plan.md`) holds its binding decisions.
+What was built between 2026-12-23 and the hand-over, and what is left for the owner. The spec stays the source of truth; each phase's own plan (`docs/phase-N-plan.md`) holds its binding decisions.
 
 ## Where the project stands
 
@@ -15,7 +15,7 @@ What is left between the repository on 2026-12-23 and the design spec, in what o
 | 6 Polish | Built, reviewed and fixed (2026-12-24): two independent reviews, whose 13 findings are fixed (`docs/phase-6-plan.md` §7). The gate suite passes on synthetic data. The gate is passed (`docs/phase-6-gate.md`): the simulation's speed, the last condition open, meets its budget on the build machine since the engine was made faster (`docs/phase-6-plan.md` §9). |
 | Improvements after the hand-over | Done (2026-12-26): syncs during a study, subscriptions told apart, warnings before unsaved edits are lost, checks on GitHub, recovery on a new server, complete undo, more bank CSV layouts, the history of another app, the combined retirement study and a deeper Roth search. Reviewed, fixed and checked again. The two faults that check left open, a Roth study without an answer and a purchase added twice at the end of an imported history, are fixed, reviewed and verified as well: `docs/improvements.md`. |
 
-## Work, in order
+## Work, in the order it was done
 
 **W1. Close the Phase 1 to 3 audit.** Done; what stays open and why is in `docs/audit/phases-1-3/README.md`. It covered: batch b8 (items 12, 13, and the "Can't reach Meridian" notice that stays after the API is back); batch b9 (items 03, 08, and the trade-price fallback that ignores splits); batch a9 (two low items: the memory cost of `--enable-source-maps`, and the a9-02 stack test's fixture sources left on disk); the nightly-backup test that fails near midnight UTC. Then the final verification and `docs/audit/phases-1-3/README.md`.
 
@@ -45,17 +45,16 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 
 ## Open
 
-- **The weekly long gate** starts once the workflow file is on `main`.
 - What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan; the limits of the two last fixes are in `docs/improvements.md`, "Combined retirement study", 3, and import lane, 4.
 
-## Working rules for every builder
+## Working rules for changes
 
-1. Work in your own worktree and local branch. Integrate with `git fetch origin claude/hopeful-brahmagupta-r18aif && git merge --no-edit FETCH_HEAD`, before you start and before each push; push with `git push origin HEAD:claude/hopeful-brahmagupta-r18aif`. Push to no other branch. No rebase, no force-push, no pull request. Containers get replaced: commit and push each finished piece.
-2. Stage by explicit path. Never commit secrets, `.env`, or scratch files.
+1. Work on a branch and open a pull request: the checks run there and again on `main`. The long gate runs weekly, and by hand from the repository's Actions page.
+2. Stage by explicit path. Never commit secrets or `.env`.
 3. Tests first or alongside. Money, tax and matching logic needs hand-calculated cases with the derivation in a comment. An expected value is never changed to match the code without a derivation. Never skip or weaken a test to get green.
 4. Before each push: `pnpm typecheck`, `pnpm lint`, the suites you touched, and `pnpm --filter <app> build` when an app changed. Web changes are also checked in headless Chromium, at desktop width and at 390 px.
-5. Database suites need `TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meridian_test`; each makes its own throwaway database. Several builders share this 4-core machine: run the suites you touched, shard long ones (`npx vitest run --shard=1/2`), use your own ports and scratch database names, and stop only processes you started.
-6. Generate a migration only on a tree that has just merged the branch.
+5. Database suites need a local Postgres 16 and `TEST_DATABASE_URL` (README, "Commands"); each makes its own throwaway database. Long suites can be split (`npx vitest run --shard=1/2`).
+6. Generate a migration only on a tree that has just merged `main`.
 7. No figure from memory. (www.irs.gov, www.cms.gov, www.medicare.gov, aspe.hhs.gov and tax.colorado.gov are reachable since 2026-12-24; www.ecfr.gov refuses automated requests.) Every external figure names its source and carries a `verification` mark (`primary`, `secondary` with two named sources, or `unverified`). Automated requests never pretend to be a browser.
 8. Record what was built, and anything built differently from the design, in the phase's plan document.
 9. Keep `zod` on 3.x; the `deepmerge` advisory is accepted (phase-1 plan, decisions 117 and 118).
