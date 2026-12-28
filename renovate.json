@@ -1,6 +1,65 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The exact Postgres and Node images named where Renovate does not look by itself",
+      "managerFilePatterns": ["/^deploy/services\\.yml$/", "/^\\.env\\.example$/", "/^README\\.md$/"],
+      "matchStrings": ["\\b(?<depName>postgres|node):(?<currentValue>\\d+\\.\\d+(?:\\.\\d+)?-alpine)\\b"],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Small updates of npm packages come together",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "small npm updates",
+      "groupSlug": "small-npm"
+    },
+    {
+      "description": "Big jumps wait until they are ticked on the Dependency Dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Before 1.0 a minor release may break things, so it waits too",
+      "matchManagers": ["npm"],
+      "matchCurrentVersion": "/^[~^]?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "groupSlug": null,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "An override holds one major line of a package on purpose (pnpm-workspace.yaml)",
+      "matchDepTypes": ["pnpm-workspace.overrides"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Zod stays on 3 (docs/phase-1-plan.md, decision 117)",
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["zod"],
+      "allowedVersions": "<4"
+    },
+    {
+      "description": "Postgres stays on 16, and every file names the same release",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "allowedVersions": "/^16\\./",
+      "groupName": "Postgres image",
+      "groupSlug": "postgres-image"
+    },
+    {
+      "description": "Node: the images and .node-version move together",
+      "matchDatasources": ["docker", "node-version"],
+      "matchPackageNames": ["node"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Node.js",
+      "groupSlug": "node"
+    }
   ]
 }

@@ -13,7 +13,7 @@
 # is also on `edge`, the network its published ports need. Which hosts the worker may call is
 # enforced by the worker itself (SIMPLEFIN_ALLOWED_HOSTS, the price provider's host), not here.
 #
-# Images: the defaults below are exact releases, Postgres 16.16 and Node 22.23.4, the ones the
+# Images: the defaults below are exact releases of Postgres and Node, the ones the
 # test suites run on, so a rebuild of the same checkout gets the same versions; an update of the
 # repository moves them. Caddy stays on its major tag, so a pull brings its fixes; the checks start
 # the stack behind whatever 2.x is newest that day. POSTGRES_IMAGE, NODE_IMAGE and
