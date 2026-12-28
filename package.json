@@ -2,8 +2,10 @@
   "name": "meridian",
   "private": true,
   "version": "0.0.1",
-  "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "packageManager": "pnpm@10.28.0+sha512.05df71d1421f21399e053fde567cea34d446fa02c76571441bfc1c7956e98e363088982d940465fd34480d4d90a0668bc12362f8aa88000a64e83d0b0e47be48",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "pnpm -r --parallel --filter ./apps/* dev",
     "build": "pnpm -r build",
@@ -11,13 +13,16 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "db:generate": "pnpm --filter @meridian/db generate",
-    "db:migrate": "pnpm --filter @meridian/db migrate"
+    "db:migrate": "pnpm --filter @meridian/db migrate",
+    "test:db": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:postgres@127.0.0.1:5432/meridian_test} pnpm -r test"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "eslint": "^9.17.0",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.0",
-    "vitest": "^2.1.8"
-  }
+    "vitest": "^4.1.12",
+    "esbuild": "^0.25.12"
+  },
+  "type": "module"
 }

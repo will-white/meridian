@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "years": {
+    "2026": {
+      "standardPartB": 202.9,
+      "thresholds": { "single": [109000, 137000, 171000, 205000, 500000], "mfj": [218000, 274000, 342000, 410000, 750000] },
+      "partB": [81.2, 202.9, 324.6, 446.3, 487.0],
+      "partD": [14.5, 37.5, 60.4, 83.3, 91.0]
+    },
+    "2027": {
+      "standardPartB": 209.4,
+      "thresholds": { "single": [112000, 141000, 177000, 212000, 500000], "mfj": [224000, 282000, 354000, 424000, 750000] },
+      "partB": [83.7, 209.4, 335.0, 460.6, 502.4],
+      "partD": [15.4, 39.7, 64.0, 88.3, 96.4]
+    }
+  },
+  "indexing": { "step": 1000, "topFrozenThrough": 2027, "topJointRatioBp": 15000, "surchargeStep": 0.1 },
+  "verification": {
+    "years.2026": { "status": "primary", "sources": ["CMS fact sheet 2026 Medicare Parts B premiums"] },
+    "years.2027": { "status": "primary", "sources": ["CMS fact sheet 2027 Medicare Parts B premiums"] },
+    "bounds": {
+      "status": "primary",
+      "sources": ["CMS fact sheet 2027 Medicare Parts B premiums", "CMS fact sheet 2026 Medicare Parts B premiums"],
+      "note": "tiers 1 to 4 start above their threshold; the top tier starts at its threshold (\"greater than or equal to\")"
+    },
+    "lookBackStatus": {
+      "status": "secondary",
+      "sources": ["Income Laboratory on IRMAA", "IRMAA Group"],
+      "note": "the filing status of the return of two years before picks the table"
+    },
+    "indexing.step": {
+      "status": "secondary",
+      "sources": ["Retirement Advisor Pro on IRMAA", "IRMAA Group"],
+      "note": "CPI-U, to the nearest 1,000 for a single return and twice that for a joint one; the exact base period was not reached"
+    },
+    "indexing.topFrozenThrough": {
+      "status": "secondary",
+      "sources": ["Kiplinger, projected 2027 IRMAA brackets", "IRMAA Group"],
+      "note": "500,000 and 750,000 through 2027, indexed from 2028"
+    },
+    "indexing.topJointRatioBp": {
+      "status": "unverified",
+      "sources": ["IRMAA Group"],
+      "note": "150% of the single amount as published for 2026 and 2027; how the joint amount is rounded after 2027 was not reached"
+    },
+    "indexing.surchargeStep": { "status": "unverified", "sources": [], "note": "the model's own rounding: every published amount is a multiple of 0.10" }
+  },
+  "sources": [
+    {
+      "title": "CMS fact sheet 2027 Medicare Parts B premiums",
+      "url": "https://www.cms.gov/newsroom/fact-sheets/2027-medicare-parts-b-premiums-deductibles",
+      "retrieved": "2026-12-24",
+      "sha256": "c9892eaf131380537c15083ed33e25cdf56d0398a8c9065edbe69a9a8720855f",
+      "section": "Full Part B Coverage and Part D tables (individual and joint returns); standard premium 209.40"
+    },
+    {
+      "title": "CMS fact sheet 2026 Medicare Parts B premiums",
+      "url": "https://www.cms.gov/newsroom/fact-sheets/2026-medicare-parts-b-premiums-deductibles",
+      "retrieved": "2026-12-24",
+      "sha256": "e2ed00d11a10c0366dd091fc52dc2b29de2848d7c9a4457fcc540bd2dfba9ebd",
+      "section": "Full Part B Coverage and Part D tables (individual and joint returns); standard premium 202.90"
+    },
+    {
+      "title": "Retirement Advisor Pro on IRMAA",
+      "url": "https://retirementadvisorpro.com/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "indexing of the thresholds",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "IRMAA Group",
+      "url": "https://irmaagroup.com/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "quoting section 1839(i) of the Social Security Act: indexing, the top tier, the look-back return",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Income Laboratory on IRMAA",
+      "url": "https://incomelaboratory.com/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the look-back return of a surviving spouse",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Kiplinger, projected 2027 IRMAA brackets",
+      "url": "https://www.kiplinger.com/retirement/medicare/medicare-premiums-irmaa-brackets-and-surcharges-part-b-and-d-2027",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the first four thresholds follow CPI-U; the top one is frozen until 2028",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    }
+  ]
+}

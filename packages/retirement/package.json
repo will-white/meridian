@@ -1,0 +1,26 @@
+{
+  "name": "@meridian/retirement",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "reference:write": "tsx reference/independent.ts --write",
+    "reference:check": "tsx reference/independent.ts --check",
+    "bench": "tsx bench/run.ts"
+  },
+  "dependencies": {
+    "@meridian/shared": "workspace:*",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node/index.ts",
+    "./studies": "./src/studies/index.ts",
+    "./testing": "./src/testing/index.ts"
+  }
+}

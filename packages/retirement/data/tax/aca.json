@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "povertyByCoverageYear": {
+    "2026": { "contiguous": {"one": 15650, "each": 5500} },
+    "2027": { "contiguous": {"one": 15960, "each": 5680}, "AK": {"one": 19950, "each": 7100}, "HI": {"one": 18360, "each": 6530} }
+  },
+  "povertyStep": 10,
+  "ruleSets": {
+    "current_law": {
+      "label": "Current law",
+      "illustrative": false,
+      "cliffRatioBp": 40000,
+      "bandsByYear": {
+        "2026": [
+          { "fromBp": 0, "toBp": 13300, "startBp": 210, "endBp": 210 },
+          { "fromBp": 13300, "toBp": 15000, "startBp": 314, "endBp": 419 },
+          { "fromBp": 15000, "toBp": 20000, "startBp": 419, "endBp": 660 },
+          { "fromBp": 20000, "toBp": 25000, "startBp": 660, "endBp": 844 },
+          { "fromBp": 25000, "toBp": 30000, "startBp": 844, "endBp": 996 },
+          { "fromBp": 30000, "toBp": 40000, "startBp": 996, "endBp": 996 }
+        ],
+        "2027": [
+          { "fromBp": 0, "toBp": 13300, "startBp": 215, "endBp": 215 },
+          { "fromBp": 13300, "toBp": 15000, "startBp": 323, "endBp": 430 },
+          { "fromBp": 15000, "toBp": 20000, "startBp": 430, "endBp": 678 },
+          { "fromBp": 20000, "toBp": 25000, "startBp": 678, "endBp": 866 },
+          { "fromBp": 25000, "toBp": 30000, "startBp": 866, "endBp": 1022 },
+          { "fromBp": 30000, "toBp": 40000, "startBp": 1022, "endBp": 1022 }
+        ]
+      }
+    },
+    "enhanced_restored": {
+      "label": "Enhanced credit of 2021 to 2025 restored (not the law)",
+      "illustrative": true,
+      "bandsByYear": {
+        "2026": [
+          { "fromBp": 0, "toBp": 15000, "startBp": 0, "endBp": 0 },
+          { "fromBp": 15000, "toBp": 20000, "startBp": 0, "endBp": 200 },
+          { "fromBp": 20000, "toBp": 25000, "startBp": 200, "endBp": 400 },
+          { "fromBp": 25000, "toBp": 30000, "startBp": 400, "endBp": 600 },
+          { "fromBp": 30000, "toBp": 40000, "startBp": 600, "endBp": 850 }
+        ]
+      }
+    }
+  },
+  "ageCurve": {
+    "21": 1000,
+    "22": 1000,
+    "23": 1000,
+    "24": 1000,
+    "25": 1004,
+    "26": 1024,
+    "27": 1048,
+    "28": 1087,
+    "29": 1119,
+    "30": 1135,
+    "31": 1159,
+    "32": 1183,
+    "33": 1198,
+    "34": 1214,
+    "35": 1222,
+    "36": 1230,
+    "37": 1238,
+    "38": 1246,
+    "39": 1262,
+    "40": 1278,
+    "41": 1302,
+    "42": 1325,
+    "43": 1357,
+    "44": 1397,
+    "45": 1444,
+    "46": 1500,
+    "47": 1563,
+    "48": 1635,
+    "49": 1706,
+    "50": 1786,
+    "51": 1865,
+    "52": 1952,
+    "53": 2040,
+    "54": 2135,
+    "55": 2230,
+    "56": 2333,
+    "57": 2437,
+    "58": 2548,
+    "59": 2603,
+    "60": 2714,
+    "61": 2810,
+    "62": 2873,
+    "63": 2952,
+    "64": 3000
+  },
+  "statesWithOwnCurve": ["AL", "DC", "MA", "MN", "MS", "OR", "UT"],
+  "verification": {
+    "povertyByCoverageYear.2026": {
+      "status": "primary",
+      "sources": ["ASPE 2025 poverty guidelines computations"],
+      "note": "the 2025 guidelines: coverage year 2026 uses those published before its open enrollment; Alaska and Hawaii were not read"
+    },
+    "povertyByCoverageYear.2027": { "status": "primary", "sources": ["ASPE 2026 poverty guidelines"], "note": "the 2026 guidelines" },
+    "povertyStep": {
+      "status": "unverified",
+      "sources": [],
+      "note": "the model's own rounding of the guidelines it projects; the published amounts are multiples of 10"
+    },
+    "guidelineYear": {
+      "status": "primary",
+      "sources": ["IRS questions and answers on the premium tax credit"],
+      "note": "the most recent guidelines on the first day of open enrollment"
+    },
+    "current_law.cliffRatioBp": {
+      "status": "primary",
+      "sources": ["IRS questions and answers on the premium tax credit"],
+      "note": "at least 100 but no more than 400 percent; the 2021 to 2025 expansion was temporary, and no repayment cap applies after 2025"
+    },
+    "current_law.bandsByYear.2026": { "status": "primary", "sources": ["Rev. Proc. 2025-25"] },
+    "current_law.bandsByYear.2027": { "status": "primary", "sources": ["Rev. Proc. 2026-26"], "note": "held for later years" },
+    "current_law.noExtension": {
+      "status": "secondary",
+      "sources": ["Taxpayers for Common Sense on the premium tax credit", "legis1.com on the premium tax credit in 2027"],
+      "note": "no extension of the enhanced credit found enacted for 2027; searched again on 2026-12-24"
+    },
+    "enhanced_restored.bandsByYear": {
+      "status": "primary",
+      "sources": ["Instructions for Form 8962 (2025)"],
+      "note": "Table 2: 0 to 150%, 2% at 200%, 4% at 250%, 6% at 300%, 8.5% from 400%; an illustration"
+    },
+    "ageCurve": {
+      "status": "primary",
+      "sources": ["CMS State Specific Age Curve Variations"],
+      "note": "column \"Default Premium Ratio\", copied by script; dated 2017, no later table found"
+    },
+    "statesWithOwnCurve": {
+      "status": "primary",
+      "sources": ["CMS State Specific Age Curve Variations"],
+      "note": "the New Jersey column is headed \"Small Group\", so New Jersey is not listed"
+    },
+    "ratingAge": {
+      "status": "secondary",
+      "sources": ["45 CFR 147.102, 2013 edition", "45 CFR 147.102 at Cornell LII"],
+      "note": "the age at issue or renewal, taken as the age on 1 January"
+    }
+  },
+  "sources": [
+    {
+      "title": "Rev. Proc. 2025-25",
+      "url": "https://www.irs.gov/pub/irs-drop/rp-25-25.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": "ba950034c6d6d7f6ca70b9dc94754d923acc34f3d5646593fd12340fb6b67697",
+      "section": "section 3.01, Applicable Percentage Table for 2026"
+    },
+    {
+      "title": "Rev. Proc. 2026-26",
+      "url": "https://www.irs.gov/pub/irs-drop/rp-26-26.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": "b3ce6c8c10450371df5c07921de4c32c8e8ceff79fa57a42e6362c09e727ed60",
+      "section": "section 3.01, Applicable Percentage Table for 2027"
+    },
+    {
+      "title": "IRS questions and answers on the premium tax credit",
+      "url": "https://www.irs.gov/affordable-care-act/individuals-and-families/questions-and-answers-on-the-premium-tax-credit",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "Q7, Q8 and Q31",
+      "note": "Web page, last reviewed or updated 15 December 2026."
+    },
+    {
+      "title": "Instructions for Form 8962 (2025)",
+      "url": "https://www.irs.gov/pub/irs-pdf/i8962.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": "f4ac86ada178e8aaaf98124b3450cad0cd5d84f7b16bcadd2dd47910e07bf9a2",
+      "section": "Table 2, Applicable Figure"
+    },
+    {
+      "title": "ASPE 2026 poverty guidelines",
+      "url": "https://aspe.hhs.gov/topics/poverty-economic-mobility/poverty-guidelines",
+      "retrieved": "2026-12-24",
+      "sha256": "aa844e60b8bc3b0dd1af114acb7ba013a6c03d64709aa8a5fb3e018a6df08eb7",
+      "section": "the 48 contiguous states and DC, Alaska, Hawaii"
+    },
+    {
+      "title": "ASPE 2025 poverty guidelines computations",
+      "url": "https://aspe.hhs.gov/topics/poverty-economic-mobility/poverty-guidelines/prior-hhs-poverty-guidelines-federal-register-references/2025-poverty-guidelines-computations",
+      "retrieved": "2026-12-24",
+      "sha256": "d4eda6abd4349e3a680b77f2d395d5e0525640f8014fc5e22ffbf541d9d8b075",
+      "section": "column 7, January 2025 poverty guidelines (15,650; 21,150 for two)"
+    },
+    {
+      "title": "CMS State Specific Age Curve Variations",
+      "url": "https://www.cms.gov/cciio/programs-and-initiatives/health-insurance-market-reforms/downloads/statespecagecrv053117.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": "08b09f2824b04626b93cdcb5964a6ea068fcba5bce5e38a0f0ea9f92c7f28720",
+      "section": "Default Premium Ratio, ages 21 to 64"
+    },
+    {
+      "title": "45 CFR 147.102, 2013 edition",
+      "url": "https://www.gpo.gov/fdsys/pkg/CFR-2013-title45-vol1/pdf/CFR-2013-title45-vol1-part147.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "(a)(1)(iii), age as of the date of policy issuance or renewal",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "45 CFR 147.102 at Cornell LII",
+      "url": "https://www.law.cornell.edu/cfr/text/45/147.102",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "(a)(1)(iii), age as of the date of policy issuance or renewal",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Taxpayers for Common Sense on the premium tax credit",
+      "url": "https://www.taxpayers.net/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the House passed H.R. 1834; the Senate did not",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "legis1.com on the premium tax credit in 2027",
+      "url": "https://legis1.com/news/premium-tax-credit-survives-2027-on-narrower",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the credit continues in 2027 without the enhancements",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    }
+  ]
+}

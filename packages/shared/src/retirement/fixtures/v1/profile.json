@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "people": {
+    "p1": {
+      "name": "Alex",
+      "birthYear": 1975,
+      "birthMonth": 6,
+      "retirementAge": 60,
+      "longevity": {
+        "mode": "fixed",
+        "age": 95
+      }
+    },
+    "p2": {
+      "name": "Sam",
+      "birthYear": 1977,
+      "birthMonth": 9,
+      "retirementAge": 62,
+      "longevity": {
+        "mode": "fixed",
+        "age": 95
+      }
+    }
+  },
+  "state": "CO",
+  "accounts": {
+    "a0000000-0000-4000-8000-000000000007": {},
+    "a0000000-0000-4000-8000-000000000003": {},
+    "a0000000-0000-4000-8000-000000000009": {},
+    "a0000000-0000-4000-8000-000000000004": {},
+    "a0000000-0000-4000-8000-000000000001": {
+      "owner": "p1"
+    },
+    "a0000000-0000-4000-8000-000000000002": {
+      "owner": "p1"
+    },
+    "a0000000-0000-4000-8000-000000000008": {
+      "owner": "p2"
+    }
+  },
+  "allocation": {},
+  "incomes": {
+    "salary_p1": {
+      "kind": "salary",
+      "personId": "p1",
+      "annualGrossCents": "12000000",
+      "realRaiseBp": 100
+    },
+    "salary_p2": {
+      "kind": "salary",
+      "personId": "p2",
+      "annualGrossCents": "6000000",
+      "realRaiseBp": 0
+    },
+    "pen1": {
+      "kind": "pension",
+      "personId": "p2",
+      "name": "Sam's pension",
+      "monthlyCents": "100000",
+      "dollars": "nominal",
+      "start": {
+        "at": "age",
+        "personId": "p2",
+        "age": 62
+      },
+      "cola": {
+        "mode": "none"
+      },
+      "survivorBp": 5000
+    }
+  },
+  "socialSecurity": {
+    "p1": {
+      "mode": "estimate",
+      "monthlyAtFraCents": "280000",
+      "asOfYear": 2026,
+      "claimAge": {
+        "years": 67,
+        "months": 0
+      }
+    },
+    "p2": {
+      "mode": "estimate",
+      "monthlyAtFraCents": "190000",
+      "asOfYear": 2026,
+      "claimAge": {
+        "years": 67,
+        "months": 0
+      }
+    },
+    "spousal": true,
+    "survivor": true
+  },
+  "spending": {
+    "base": {
+      "mode": "live"
+    },
+    "essential": {
+      "mode": "live"
+    },
+    "excludedCategoryIds": {},
+    "includeUncategorized": true,
+    "survivorBp": 10000,
+    "phaseAnchor": "p1",
+    "phases": [
+      {
+        "label": "Early active years",
+        "fromAge": 60,
+        "multiplierBp": 10000
+      },
+      {
+        "label": "Slower years",
+        "fromAge": 75,
+        "multiplierBp": 10000
+      },
+      {
+        "label": "Late life",
+        "fromAge": 85,
+        "multiplierBp": 10000
+      }
+    ],
+    "goals": {
+      "roof": {
+        "name": "Roof",
+        "year": 2031,
+        "amountCents": "1800000",
+        "dollars": "today"
+      }
+    },
+    "healthcare": {
+      "includedInBase": true,
+      "preMedicareAnnualCents": "0",
+      "medicareAnnualCents": "0",
+      "realGrowthBp": 0
+    },
+    "longTermCare": {
+      "reserveCents": "0",
+      "lastYears": 2,
+      "people": "each"
+    }
+  },
+  "contributions": {},
+  "rothConversions": {
+    "conv1": {
+      "personId": "p1",
+      "fromYear": 2036,
+      "toYear": 2036,
+      "annualCents": "3000000",
+      "dollars": "today"
+    }
+  }
+}

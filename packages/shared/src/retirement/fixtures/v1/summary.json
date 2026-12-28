@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "paths": 10,
+  "successPaths": 8,
+  "fullPlanPaths": 8,
+  "successCi95Bp": [
+    4902,
+    9433
+  ],
+  "endingWealthReal": {
+    "p10": "0",
+    "p25": "35000000",
+    "p50": "98000000",
+    "p75": "150000000",
+    "p90": "210000000",
+    "mean": "101234567"
+  },
+  "endingWealthNominal": {
+    "p10": "0",
+    "p50": "180000000",
+    "p90": "390000000"
+  },
+  "failure": {
+    "paths": 2,
+    "firstDepletionYear": 2028,
+    "medianDepletionYear": 2028,
+    "byYear": [
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  "lifetimeSpendingRealP50": "160000000",
+  "lifetimeTaxesRealP50": "12000000",
+  "shortfallRealP50OfFailures": "4500000",
+  "model": {
+    "kind": "bootstrap",
+    "requestedPaths": 10,
+    "meanBlockYears": 10
+  },
+  "mortalityTable": "fixed",
+  "strategy": "constant_dollar",
+  "startYear": 2026,
+  "firstYearFractionPpm": 250000,
+  "dataChecksum": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "digest": "1a2b3c4d"
+}

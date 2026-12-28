@@ -1,0 +1,50 @@
+/* Import page: the kind switch, the mapping editors, the previews' bars and lines, derived values and the security choice cell. */
+.imp-kinds { margin-bottom: 1rem; }
+.imp-mapping label.inline { align-self: end; }
+.imp-mapping .imp-skip { width: 6rem; }
+.imp-fees { border: 1px solid var(--line); border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0; grid-column: 1 / -1; }
+.imp-fees legend { font-size: 0.9rem; padding: 0 0.25rem; }
+.imp-bar { padding: 0.45rem 0.7rem; border-radius: 6px; margin: 0 0 0.75rem; font-size: 0.95em; }
+.imp-bar-warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.imp-bar-bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.imp-line { font-weight: 600; margin: 0.5rem 0; }
+.imp-table th.num, .imp-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.imp-table tr.imp-date td { background: color-mix(in srgb, var(--accent) 6%, transparent); font-weight: 600; font-size: 0.85em; }
+.imp-table tr.imp-unknown td { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.imp-table td.imp-flags { white-space: nowrap; }
+.imp-derived { font-style: italic; color: var(--muted); }
+.imp-security-edit { margin-top: 0.35rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.imp-security-edit select, .imp-security-edit input { max-width: 100%; }
+.imp-ratio input { width: 3.5rem; padding: 0.2rem 0.4rem; }
+.imp-commit { margin-top: 0.75rem; }
+.imp-commit .imp-total { width: 9rem; }
+.imp-skipped { margin: 0.5rem 0; }
+.imp-skipped ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
+/* Audit a5-ingest-transfers, second round: the Import page's recent bank imports. */
+.imp-history { list-style: none; margin: 0; padding: 0; }
+.imp-history li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.imp-history li:last-child { border-bottom: 0; }
+/* Phase 6: the OFX and QFX flow. */
+.ofx-statement { font-weight: 600; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.ofx-securities { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.ofx-securities li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.imp-bar ul { margin: 0.25rem 0; padding-left: 1.2rem; }
+/* Improvements: what an undo will and will not take back, before it runs. */
+.imp-undo { border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0; }
+.imp-undo h3 { font-size: 0.95em; margin: 0.25rem 0; }
+.imp-undo ul { list-style: disc; margin: 0 0 0.5rem; padding-left: 1.2rem; }
+.imp-undo li { border: 0; padding: 0.1rem 0; overflow-wrap: anywhere; }
+/* Improvements: why a bank file is read the way it is. */
+.imp-guess { margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.imp-guess ul { margin: 0.25rem 0; padding-left: 1.2rem; }
+/* Improvements: the history of another app. Each account and category of the file with where it goes, side by side or, on a phone, one below the other. */
+.imp-map { list-style: none; margin: 0.5rem 0; padding: 0; }
+.imp-map li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.4rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.imp-map li:last-child { border-bottom: 0; }
+.imp-target { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.imp-target > select, .imp-target > input { flex: 1 1 11rem; min-width: 0; max-width: 100%; }
+@media (max-width: 760px) { .imp-map li { grid-template-columns: minmax(0, 1fr); } }
+.imp-notes { margin: 0.25rem 0 0.75rem; padding-left: 1.2rem; }
+.imp-plan { border-left: 3px solid var(--accent); padding: 0.25rem 0.75rem; margin: 0.75rem 0; }
+.imp-plan p { margin: 0.25rem 0; }
+.imp-months { max-height: 20rem; overflow-y: auto; }

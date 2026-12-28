@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "code": "CO",
+  "name": "Colorado",
+  "ruleSets": {
+    "current_law": {
+      "label": "Current law (graduated rates from 2027)",
+      "disputed": true,
+      "schedules": { "2026": [[0, 440]], "2027": [[0, 370], [25000, 420], [100000, 440], [500000, 740], [750000, 790], [1000000, 840]] }
+    },
+    "flat_4_40": { "label": "Flat 4.4% (Amendment 87 struck down)", "disputed": false, "schedules": {"2026": [[0, 440]]} }
+  },
+  "retirement": { "fromAge": 55, "cap": 20000, "fullAge": 65, "fullCap": 24000, "ssFullAgi": {"single": 75000, "mfj": 95000}, "conversionsQualify": true },
+  "deductionAddback": { "fromYear": 2026, "agiOver": 300000, "keep": {"single": 1000, "mfj": 2000} },
+  "verification": {
+    "schedules.2026": {
+      "status": "secondary",
+      "sources": ["Kiplinger Colorado tax guide", "AARP Colorado tax guide"],
+      "note": "4.4% with no temporary reduction; the Department's guide lists rates through 2025 only"
+    },
+    "schedules.2027": {
+      "status": "primary",
+      "sources": ["DR 1098 (11/17/26), 2027 Colorado Withholding Worksheet"],
+      "note": "a withholding form, not the statute; the brackets and rates of Amendment 87, held for later years"
+    },
+    "disputed": {
+      "status": "secondary",
+      "sources": ["KUNC on the suit against Amendment 87", "CPA Practice Advisor on the suit against Amendment 87"],
+      "note": "suits filed in November 2026 are pending"
+    },
+    "flat_4_40": {
+      "status": "secondary",
+      "sources": ["Kiplinger Colorado tax guide", "AARP Colorado tax guide"],
+      "note": "the 2026 rate held: what would remain if the suit succeeds"
+    },
+    "oneScheduleForAllStatuses": {
+      "status": "secondary",
+      "sources": ["DR 1098 (11/17/26), 2027 Colorado Withholding Worksheet", "Business Foundry on Amendment 87"],
+      "note": "the form uses one table for every filing status"
+    },
+    "bracketsNotIndexed": { "status": "secondary", "sources": ["Baker Tilly on Amendment 87", "Forvis Mazars on Amendment 87"] },
+    "retirement.ages": { "status": "primary", "sources": ["Income Tax Topics: Social Security, Pensions and Annuities"] },
+    "retirement.caps": { "status": "primary", "sources": ["Income Tax Topics: Social Security, Pensions and Annuities"] },
+    "retirement.ssFullAgi": { "status": "primary", "sources": ["Income Tax Topics: Social Security, Pensions and Annuities"] },
+    "retirement.notIndexed": { "status": "unverified", "sources": [], "note": "no index is named on the Department's pages" },
+    "retirement.conversionsQualify": {
+      "status": "unverified",
+      "sources": [],
+      "note": "the page counts \"certain IRA distributions reported on line 4b\", where a conversion's taxable part is reported, but names no conversion; commercial guides disagree. Set to false to reverse it"
+    },
+    "deductionAddback": {
+      "status": "primary",
+      "sources": ["Colorado Individual Income Tax Guide"],
+      "note": "2026 and later: 1,000 single, 2,000 joint, over an adjusted gross income of 300,000"
+    },
+    "deductionAddback.seniorDeduction": { "status": "unverified", "sources": [], "note": "the senior deduction is not added back: the guide's list of additions does not name it" },
+    "additions.exemptInterest": { "status": "primary", "sources": ["Colorado Individual Income Tax Guide"], "note": "interest on state and local bonds from outside Colorado" }
+  },
+  "sources": [
+    {
+      "title": "DR 1098 (11/17/26), 2027 Colorado Withholding Worksheet",
+      "url": "https://tax.colorado.gov/sites/default/files/2026-11/DR_1098_2027.pdf",
+      "retrieved": "2026-12-24",
+      "sha256": "afd0c3acf4003d51022c06e053ce0bd1e7fe239953b7f909c0d8b63baa380363",
+      "section": "the rate table: six brackets with the base tax of each"
+    },
+    {
+      "title": "Income Tax Topics: Social Security, Pensions and Annuities",
+      "url": "https://tax.colorado.gov/income-tax-topics-social-security-pensions-and-annuities",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "qualifying taxpayers, Social Security benefits, the joint worksheet, IRA distributions",
+      "note": "Web page generated per request, so no stable hash."
+    },
+    {
+      "title": "Colorado Individual Income Tax Guide",
+      "url": "https://tax.colorado.gov/individual-income-tax-guide",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "Part 2, income tax rate; Part 3, additions to taxable income",
+      "note": "Web page generated per request, so no stable hash."
+    },
+    {
+      "title": "Kiplinger Colorado tax guide",
+      "url": "https://www.kiplinger.com/state-by-state-guide-taxes/colorado",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "income tax rate",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "AARP Colorado tax guide",
+      "url": "https://www.aarp.org/states/colorado/state-taxes-guide/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "income tax rate",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "KUNC on the suit against Amendment 87",
+      "url": "https://www.kunc.org/politics/2026-11-20/advance-colorado-files-lawsuit-to-block-amendment-87",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the suit",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "CPA Practice Advisor on the suit against Amendment 87",
+      "url": "https://www.cpapracticeadvisor.com/2026/11/23/conservative-group-sues-to-overturn-colorados-income-tax-overhaul/194535/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the suit",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Baker Tilly on Amendment 87",
+      "url": "https://www.bakertilly.com/insights/colorado-income-tax-rates-amendment-87",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the brackets",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Forvis Mazars on Amendment 87",
+      "url": "https://www.forvismazars.us/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "the brackets",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    },
+    {
+      "title": "Business Foundry on Amendment 87",
+      "url": "https://businessfoundry.com/",
+      "retrieved": "2026-12-24",
+      "sha256": null,
+      "section": "one schedule for every filing status",
+      "note": "Read as quoted by web search on 2026-12-24; the build host cannot reach the site, so it counts as one secondary source."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+name: Node, pnpm and the dependencies
+description: The versions the repository names (.node-version, packageManager in package.json), pnpm's store from the cache, and the frozen lockfile installed.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .node-version
+        # The store is cached below: pnpm is there only once corepack has read package.json.
+        package-manager-cache: false
+    - id: pnpm
+      shell: bash
+      run: |
+        corepack enable
+        pnpm --version
+        echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm.outputs.store }}
+        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-${{ runner.os }}-
+    - shell: bash
+      run: pnpm install --frozen-lockfile

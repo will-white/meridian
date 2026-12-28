@@ -1,73 +1,15 @@
 name: meridian
 
-services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
+# Four services from the spec (web = API + static UI, worker, db, proxy) plus the nightly backup
+# sidecar, defined in services.yml. This file only includes it, so that the ${...} values there
+# are read from the repository's .env (../.env), whichever directory compose is run from:
+#
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Needs Docker Compose 2.20 or later (`include` with `env_file`). A value set in the shell that
+# runs compose wins over .env. Development adds docker-compose.dev.yml (the database on
+# 127.0.0.1:5432); docker-compose.secrets.yml reads SECRETS_KEY and TIINGO_API_KEY from Docker
+# secret files instead of .env.
+include:
+  - path: ./services.yml
     env_file: ../.env
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    ports:
-      - "127.0.0.1:5432:5432"
-
-  web:
-    build:
-      context: ..
-      dockerfile: apps/api/Dockerfile
-    restart: unless-stopped
-    env_file: ../.env
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    depends_on:
-      db:
-        condition: service_healthy
-    expose:
-      - "3000"
-
-  worker:
-    build:
-      context: ..
-      dockerfile: apps/worker/Dockerfile
-    restart: unless-stopped
-    env_file: ../.env
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    depends_on:
-      db:
-        condition: service_healthy
-
-  proxy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    env_file: ../.env
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - web
-
-  backup:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    env_file: ../.env
-    volumes:
-      - ./backup.sh:/backup.sh:ro
-      - ./backups:/backups
-    depends_on:
-      db:
-        condition: service_healthy
-    entrypoint: ["/bin/sh", "-c", "while true; do /backup.sh; sleep 86400; done"]
-
-volumes:
-  pg_data:
-  caddy_data:
-  caddy_config:

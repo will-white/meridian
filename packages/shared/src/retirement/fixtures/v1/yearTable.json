@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "pathIndex": 0,
+  "deathYears": [
+    2056
+  ],
+  "accounts": [
+    {
+      "id": "roth",
+      "name": "Roth IRA",
+      "bucket": "roth",
+      "owner": "p1"
+    }
+  ],
+  "startingTotal": "100000000",
+  "rows": [
+    {
+      "year": 2027,
+      "yearFractionPpm": 1000000,
+      "ages": [
+        65
+      ],
+      "alive": [
+        true
+      ],
+      "phase": "retirement",
+      "filingStatus": "single",
+      "cpiStart": "1.000000000",
+      "cpiEnd": "1.025000000",
+      "inflationBp": 250,
+      "portfolioReturnBp": 500,
+      "income": {
+        "wages": "0",
+        "socialSecurity": [
+          "0"
+        ],
+        "socialSecurityParts": [
+          {
+            "spousal": "0",
+            "survivor": "0",
+            "withheld": "0"
+          }
+        ],
+        "pensionAnnuity": "0",
+        "rental": "0",
+        "other": "0",
+        "total": "0"
+      },
+      "contributions": {
+        "employee": "0",
+        "employer": "0"
+      },
+      "spending": {
+        "planned": "4000000",
+        "funded": "4000000",
+        "core": "4000000",
+        "healthcare": "0",
+        "longTermCare": "0",
+        "goals": "0",
+        "floor": "4000000",
+        "shortfall": "0"
+      },
+      "strategy": {
+        "events": [],
+        "withdrawalRateBp": 400
+      },
+      "withdrawals": {
+        "byAccount": [
+          "4000000"
+        ],
+        "byBucket": {
+          "taxable": "0",
+          "pre_tax": "0",
+          "roth": "4000000",
+          "hsa": "0",
+          "cash": "0"
+        },
+        "total": "4000000",
+        "rmdByAccount": [
+          "0"
+        ],
+        "rmdTotal": "0"
+      },
+      "conversions": "0",
+      "investment": {
+        "realizedGains": "0",
+        "dividends": "0",
+        "coupons": "0"
+      },
+      "tax": {
+        "filingStatus": "single",
+        "totalFederalCents": "0",
+        "incomeTaxCents": "0",
+        "ordinaryTaxCents": "0",
+        "capitalGainsTaxCents": "0",
+        "niitCents": "0",
+        "earlyPenaltyCents": "0",
+        "hsaPenaltyCents": "0",
+        "payrollTaxCents": "0",
+        "agiCents": "0",
+        "taxableIncomeCents": "0",
+        "ordinaryTaxableCents": "0",
+        "taxableSocialSecurityCents": "0",
+        "standardDeductionCents": "0",
+        "seniorDeductionCents": "0",
+        "gainsAt0Cents": "0",
+        "gainsAt15Cents": "0",
+        "gainsAt20Cents": "0",
+        "capitalLossCarryoverCents": "0",
+        "magiIrmaaCents": "0",
+        "magiAcaCents": "0",
+        "bracketRateBp": 0,
+        "nextGainRateBp": 0
+      },
+      "surplusSaved": "0",
+      "growth": "4800000",
+      "ending": {
+        "byAccount": [
+          "100800000"
+        ],
+        "basisByAccount": [
+          "0"
+        ],
+        "byBucket": {
+          "taxable": "0",
+          "pre_tax": "0",
+          "roth": "100800000",
+          "hsa": "0",
+          "cash": "0"
+        },
+        "total": "100800000",
+        "totalReal": "98341463"
+      },
+      "failed": false,
+      "preStart": {
+        "takeHome": "100",
+        "tax": "10"
+      }
+    }
+  ]
+}
