@@ -46,6 +46,7 @@ The phases' gates are met on synthetic data by automated suites. They are not cl
 ## Open
 
 - What each phase leaves out on purpose is under "Known limits" in its gate document and "Deviations" in its plan; the limits of the two last fixes are in `docs/improvements.md`, "Combined retirement study", 3, and import lane, 4.
+- Move to Zod 4, as a project of its own. The advisory GHSA-mrhx-c7xc-m3w5 against Zod 3 is fixed only there. The request guards bound it: only a signed-in member can send enough to matter (phase-1 plan, decision 117). Two of that decision's reasons to revisit it have come true: the scenario routes exist, and the history import accepts 30 MiB instead of 12. The move changes every contract in `packages/shared` and `fastify-type-provider-zod`. Renovate's pull request for it was closed on 2026-12-29, and Renovate will not propose that update again.
 
 ## Working rules for changes
 
