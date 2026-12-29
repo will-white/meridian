@@ -45,7 +45,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
       args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:22.23.4-alpine}
+        NODE_IMAGE: ${NODE_IMAGE:-node:22.24.0-alpine}
     restart: unless-stopped
     environment:
       - NODE_ENV=production
@@ -103,7 +103,7 @@ services:
       context: ..
       dockerfile: apps/worker/Dockerfile
       args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:22.23.4-alpine}
+        NODE_IMAGE: ${NODE_IMAGE:-node:22.24.0-alpine}
     restart: unless-stopped
     # The worker is the only app container that talks to the outside world: SimpleFIN and, with
     # PRICE_PROVIDER=tiingo and TIINGO_API_KEY (or TIINGO_API_KEY_FILE) set in ../.env, Tiingo.
