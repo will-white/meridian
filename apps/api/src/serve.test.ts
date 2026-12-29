@@ -129,12 +129,18 @@ describe.skipIf(!TEST_DATABASE_URL)("serving the built web app", () => {
     expect(post.json().code).toBe("not_found");
   });
 
-  async function expectJson404(method: "GET" | "HEAD", url: string) {
-    const res = await t.app.inject({ method, url });
-    expect(res.statusCode, `${method} ${url}`).toBe(404);
-    expect(res.headers["content-type"], `${method} ${url}`).toMatch(/^application\/json/);
-    // (inject hands back what Fastify wrote even for HEAD; Node's server sends no body for HEAD.)
-    expect(res.json(), `${method} ${url}`).toEqual({ error: "Not found", code: "not_found" });
+  /** GET gets the JSON 404; HEAD gets the same status and headers, the length of that JSON among them. */
+  async function expectJson404(url: string) {
+    const body = { error: "Not found", code: "not_found" };
+    const get = await t.app.inject({ method: "GET", url });
+    expect(get.json(), `GET ${url}`).toEqual(body);
+    // Not HEAD's body: the server sends none, and what inject shows of it differs between Fastify releases.
+    const head = await t.app.inject({ method: "HEAD", url });
+    for (const [method, res] of [["GET", get], ["HEAD", head]] as const) {
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+      expect(res.headers["content-type"], `${method} ${url}`).toMatch(/^application\/json/);
+      expect(Number(res.headers["content-length"]), `${method} ${url}`).toBe(JSON.stringify(body).length);
+    }
   }
 
   it("answers a build file that does not exist with a JSON 404, never the shell (a stale chunk, a file this build has not got)", async () => {
@@ -153,15 +159,13 @@ describe.skipIf(!TEST_DATABASE_URL)("serving the built web app", () => {
       "/manifest.json",
       "/plan/report.pdf",
     ]) {
-      await expectJson404("GET", url);
-      await expectJson404("HEAD", url);
+      await expectJson404(url);
     }
   });
 
   it("treats /api itself, with or without a query, as an API path, and gives the shell to no method but GET and HEAD", async () => {
     for (const url of ["/api", "/api?x=1", "/api/", "/api/?x=1", "/api/nope?x=1", "/%61pi/nope"]) {
-      await expectJson404("GET", url);
-      await expectJson404("HEAD", url);
+      await expectJson404(url);
     }
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
       const res = await t.app.inject({ method, url: "/plan", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, payload: "{}" });
